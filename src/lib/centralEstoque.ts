@@ -8,6 +8,21 @@
  */
 
 import { parseISO } from 'date-fns';
+import {
+  RECORTE_PADRAO,
+  selecaoInicial,
+  semRuido,
+  temNaMala,
+  type Reposicao,
+} from '@/lib/reposicaoMala';
+import { LOJAS } from '@/lib/gerarXmlCiclone';
+
+/**
+ * A loja que paga a reposição e serve de saldo para o acerto. A mesma que a aba
+ * Reposição abre por padrão — se divergissem, o quadro diria um número e o clique em
+ * "Repor" mostraria outro.
+ */
+export const LOJA_PADRAO: number = LOJAS[LOJAS.length - 1].codigo;
 
 /** Dias desde a contagem a partir dos quais a mala pede atenção / está vencida. */
 export const DIAS_ATENCAO = 30;
@@ -162,7 +177,8 @@ export function montarCentral(
     const idade = idadeDe(dias);
     const contado = c ? c.quantidade : null;
     const maior = Math.max(erp ?? 0, contado ?? 0);
-    const diferenca = erp !== null && contado !== null && maior > 0 ? (erp - contado) / maior : null;
+    const diferenca =
+      erp !== null && contado !== null && maior > 0 ? (erp - contado) / maior : null;
     const ag = aguardandoPor.get(v.codigo_vendedor) ?? null;
 
     malas.push({
@@ -264,4 +280,143 @@ export function linkPedirContagem(telefone: string | null, nome: string): string
   const primeiroNome = nome.split(' ')[0];
   const texto = `Olá, ${primeiroNome}! Pode fazer a contagem da sua mala no OPTISTOCK quando puder? Obrigado.`;
   return `https://wa.me/${numero}?text=${encodeURIComponent(texto)}`;
+}
+
+/**
+ * Falta e sobra da mala, a partir da MESMA conta da Reposição — venda de 30 dias, base
+ * na contagem, loja 2. Usar `montarReposicao` aqui, e não uma soma própria, é o que faz
+ * o número do quadro bater com o que aparece ao clicar em "Repor a mala".
+ */
+export interface GiroMala {
+  /** Óculos vendidos pela mala em 30 dias (tipos de venda padrão). */
+  vendeu: number;
+  /** O que a mala tem pela contagem, já sem acessório nem cor inativa. */
+  tem: number;
+  /** Peças do pedido pronto: as que a loja tem para mandar. */
+  repor: number;
+  /** Peças que a venda pede mas a loja não tem — viram pergunta de compra, não remessa. */
+  semSaldo: number;
+  /** Quantos meses de venda o que está na mala cobre. `null` sem venda. */
+  meses: number | null;
+  /** Tem peça na mala e não vendeu nada em 30 dias. */
+  semVenda: boolean;
+}
+
+export function giroDaMala(reposicao: Reposicao): GiroMala {
+  const base = semRuido(reposicao.linhas, RECORTE_PADRAO);
+  let vendeu = 0;
+  let tem = 0;
+  let semSaldo = 0;
+  for (const l of base) {
+    vendeu += l.vendeu;
+    tem += temNaMala(l, 'inventario');
+    if (l.situacao === 'sem-saldo') semSaldo += l.sugestao;
+  }
+  let repor = 0;
+  // `linhas`, não `base`: é exatamente a seleção com que a Reposição abre.
+  for (const q of selecaoInicial(reposicao.linhas).values()) repor += q;
+  return {
+    vendeu,
+    tem,
+    repor,
+    semSaldo,
+    meses: vendeu > 0 ? tem / vendeu : null,
+    semVenda: vendeu === 0 && tem > 0,
+  };
+}
+
+/**
+ * O ciclo mensal da mala — o "acerto de mala" — em quatro etapas, na ordem em que
+ * precisam acontecer:
+ *
+ *   1. Contar   — o representante conta a mala no app.
+ *   2. Aprovar  — o gerente confere e aprova a contagem.
+ *   3. Acertar  — o que o ERP diz e não está com ele vira retorno/venda (XML).
+ *   4. Repor    — nova remessa pela venda do mês (XML).
+ *
+ * A ordem não é sugestão: repor antes de acertar manda peça para uma mala cujo saldo no
+ * ERP está errado, e acertar antes de aprovar usa a contagem velha. Por isso só uma
+ * etapa fica "agora" — a primeira que não está feita. As outras continuam clicáveis,
+ * porque a vida real pula etapa, mas sem destaque.
+ */
+export type EtapaCiclo = 'contar' | 'aprovar' | 'acertar' | 'repor';
+export type EstadoEtapa = 'feita' | 'agora' | 'depois';
+
+export interface PassoDoCiclo {
+  etapa: EtapaCiclo;
+  estado: EstadoEtapa;
+  /** Uma linha, em português de gente: o que está acontecendo nesta etapa. */
+  texto: string;
+  /** A etapa está feita, mas pede atenção (contagem envelhecendo). */
+  atencao?: boolean;
+}
+
+export function cicloDaMala(
+  m: LinhaMala,
+  giro: GiroMala | undefined,
+  erpCarregado: boolean
+): PassoDoCiclo[] {
+  const dias = m.diasDesdeContagem;
+  const contarFeito = !!m.aguardando || (dias !== null && dias <= DIAS_VENCIDA);
+  const contar = {
+    feito: contarFeito,
+    texto: m.aguardando
+      ? `Contagem nova em ${formatarDia(m.aguardando.data_inventario)}`
+      : dias === null
+        ? 'Nunca contou a mala no app'
+        : `Contou há ${dias} ${dias === 1 ? 'dia' : 'dias'}`,
+    atencao: !m.aguardando && dias !== null && dias > DIAS_ATENCAO,
+  };
+
+  const aprovar = {
+    feito: !m.aguardando && !!m.inventarioAprovado,
+    texto: m.aguardando
+      ? `${m.aguardando.itens_contados} produtos esperando você`
+      : m.inventarioAprovado
+        ? 'Nada esperando aprovação'
+        : 'Nenhuma contagem aprovada ainda',
+  };
+
+  const longe = m.diferenca !== null && Math.abs(m.diferenca) >= DIFERENCA_RELEVANTE;
+  const diferencaPecas = m.erp !== null && m.contado !== null ? m.erp - m.contado : null;
+  const acertar = {
+    feito: erpCarregado && !!m.inventarioAprovado && !longe,
+    texto: !erpCarregado
+      ? 'Consultando o ERP…'
+      : diferencaPecas === null
+        ? 'Precisa de uma contagem aprovada'
+        : longe
+          ? `ERP com ${Math.abs(diferencaPecas).toLocaleString('pt-BR')} ${diferencaPecas > 0 ? 'a mais' : 'a menos'} que a contagem`
+          : 'ERP perto da contagem',
+  };
+
+  const repor = {
+    feito: !!giro && giro.repor === 0,
+    texto: !m.inventarioAprovado
+      ? 'Precisa de uma contagem aprovada'
+      : !giro
+        ? 'Calculando pela venda…'
+        : giro.repor > 0
+          ? `${giro.repor.toLocaleString('pt-BR')} ${giro.repor === 1 ? 'peça' : 'peças'} pela venda de 30 dias`
+          : 'Nada a repor pela venda do mês',
+  };
+
+  const ordem: [EtapaCiclo, { feito: boolean; texto: string; atencao?: boolean }][] = [
+    ['contar', contar],
+    ['aprovar', aprovar],
+    ['acertar', acertar],
+    ['repor', repor],
+  ];
+  const atual = ordem.findIndex(([, e]) => !e.feito);
+  return ordem.map(([etapa, e], i) => ({
+    etapa,
+    estado: e.feito ? 'feita' : i === atual ? 'agora' : 'depois',
+    texto: e.texto,
+    atencao: e.atencao,
+  }));
+}
+
+function formatarDia(iso: string): string {
+  const d = parseISO(iso);
+  return `${String(d.getDate()).padStart(2, '0')}/${String(d.getMonth() + 1).padStart(2, '0')}`;
 }

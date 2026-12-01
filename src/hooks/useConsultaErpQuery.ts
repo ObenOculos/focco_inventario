@@ -212,8 +212,17 @@ export function useErpPedidosQuery(parametros: ParametrosPedidos | null) {
  * para existir uma cópia só da fórmula.
  */
 export function useErpMovimentosQuery(parametros: ParametrosMovimentos | null) {
-  return useQuery<MovimentoErp[], ErroErp>({
-    queryKey: ['erp', 'movimentos', parametros],
+  return useQuery<MovimentoErp[], ErroErp>(opcoesMovimentos(parametros));
+}
+
+/**
+ * As opções da consulta, fora do hook, para a Central do estoque pedir a venda de várias
+ * malas com `useQueries` usando a MESMA chave. Assim, abrir a Reposição de uma mala logo
+ * depois reaproveita a venda já trazida em vez de ir de novo ao ERP.
+ */
+export function opcoesMovimentos(parametros: ParametrosMovimentos | null) {
+  return {
+    queryKey: ['erp', 'movimentos', parametros] as const,
     queryFn: async () => {
       const r = await chamarErp<RespostaErp<MovimentoErp>>('movimentos', {
         ...parametros,
@@ -224,5 +233,5 @@ export function useErpMovimentosQuery(parametros: ParametrosMovimentos | null) {
     staleTime: 5 * 60 * 1000,
     retry: repetirSeTransitorio,
     retryDelay: esperaEntreTentativas,
-  });
+  };
 }

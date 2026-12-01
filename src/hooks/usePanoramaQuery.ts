@@ -505,8 +505,13 @@ export interface ParametrosEstoqueExterno extends ParametrosEstoque {
  * linhas (5 MB), grande demais para uma resposta de entrada; por categoria são 399.
  */
 export function useEstoqueExternoQuery(parametros: ParametrosEstoqueExterno | null) {
-  return useQuery<EstoqueExterno[], ErroErp>({
-    queryKey: ['erp', 'panorama', 'estoque-externo', parametros],
+  return useQuery<EstoqueExterno[], ErroErp>(opcoesEstoqueExterno(parametros));
+}
+
+/** Fora do hook para a Central pedir a mala de vários terceiros com `useQueries`. */
+export function opcoesEstoqueExterno(parametros: ParametrosEstoqueExterno | null) {
+  return {
+    queryKey: ['erp', 'panorama', 'estoque-externo', parametros] as const,
     queryFn: async () => {
       const r = await chamarErp<RespostaErp<EstoqueExterno>>('estoque-externo', {
         ...parametros,
@@ -518,5 +523,5 @@ export function useEstoqueExternoQuery(parametros: ParametrosEstoqueExterno | nu
     staleTime: TEMPO_FRESCO,
     retry: repetirSeTransitorio,
     retryDelay: esperaEntreTentativas,
-  });
+  };
 }

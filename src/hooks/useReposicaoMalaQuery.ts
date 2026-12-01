@@ -64,8 +64,13 @@ export function useCatalogoDeGradesQuery(habilitado: boolean) {
 
 /** O que o inventário escolhido contou, em lotes. */
 export function useItensContadosQuery(inventarioId: string | null) {
-  return useQuery<ItemContado[], Error>({
-    queryKey: ['itens-inventario', 'contados', inventarioId],
+  return useQuery<ItemContado[], Error>(opcoesItensContados(inventarioId));
+}
+
+/** Fora do hook pelo mesmo motivo de `opcoesMovimentos`: a Central pede várias de uma vez. */
+export function opcoesItensContados(inventarioId: string | null) {
+  return {
+    queryKey: ['itens-inventario', 'contados', inventarioId] as const,
     enabled: !!inventarioId,
     staleTime: 60_000,
     queryFn: async () => {
@@ -95,5 +100,5 @@ export function useItensContadosQuery(inventarioId: string | null) {
 
       return todos;
     },
-  });
+  };
 }
