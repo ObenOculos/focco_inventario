@@ -1,6 +1,6 @@
 import * as XLSX from 'xlsx';
 import { format } from 'date-fns';
-import { ROTULO_SITUACAO, type LinhaReposicao } from '@/lib/reposicaoMala';
+import { ROTULO_SITUACAO, type BaseDaMala, type LinhaReposicao } from '@/lib/reposicaoMala';
 
 /**
  * Exportação da Reposição da mala — **uma aba só**.
@@ -22,7 +22,7 @@ import { ROTULO_SITUACAO, type LinhaReposicao } from '@/lib/reposicaoMala';
  *
  * ## A ordem das colunas é a ordem da leitura
  *
- * Identidade → os dois números que se comparam → o veredito → a ação → o dinheiro →
+ * Identidade → os números que se comparam (loja, venda, as duas malas) → o veredito → a ação → o dinheiro →
  * a classificação. Quem abre a planilha responde "o que preciso pedir" nas seis primeiras
  * colunas, sem rolar para o lado. O resto é para quem vai dinamizar.
  */
@@ -35,6 +35,10 @@ interface Contexto {
   /** Quantidade marcada por código auxiliar — vira a coluna "A repor". */
   selecao: ReadonlyMap<string, number>;
   tabela: 'venda' | 'remessa';
+  /** Janela de venda usada na sugestão — vai para os metadados. */
+  diasDeVenda: number;
+  /** Qual coluna da mala entrou na conta. */
+  baseMala: BaseDaMala;
 }
 
 const COLUNAS = [
@@ -42,8 +46,12 @@ const COLUNAS = [
   'Produto',
   'Cor',
   'Na loja',
-  'Na mala',
+  'Vendeu',
+  'Ideal',
+  'Mala (contagem)',
+  'Mala (ERP)',
   'Situação',
+  'Sugestão',
   'A repor',
   'Alerta',
   'Disponível',
@@ -65,7 +73,7 @@ export function nomeArquivoReposicao(codigoVendedor: string, agora = new Date())
 
 export function exportarReposicaoExcel(
   linhas: readonly LinhaReposicao[],
-  { nomeVendedor, codigoVendedor, loja, dataInventario, selecao, tabela }: Contexto,
+  { nomeVendedor, codigoVendedor, loja, dataInventario, selecao, tabela, diasDeVenda, baseMala }: Contexto,
   nomeArquivo = nomeArquivoReposicao(codigoVendedor)
 ): string {
   const dados = linhas.map((l) => {
@@ -78,8 +86,14 @@ export function exportarReposicaoExcel(
       // Números saem como NÚMERO para a planilha poder somar; formatá-los aqui os
       // tornaria texto e a soma do Excel devolveria zero.
       'Na loja': l.saldoLoja,
-      'Na mala': l.naMala,
+      Vendeu: l.vendeu,
+      Ideal: l.ideal,
+      // As DUAS colunas da mala, sempre — a diferença entre elas é o que se investiga.
+      'Mala (contagem)': l.naMala,
+      'Mala (ERP)': l.naMalaErp,
       Situação: ROTULO_SITUACAO[l.situacao],
+      // Sugestão (a conta) e A repor (a decisão) separadas: o gestor pode ter mexido.
+      Sugestão: l.sugestao,
       'A repor': aRepor,
       // Coluna própria, e não um valor de Situação: saldo negativo convive com qualquer
       // situação, e quem filtra "cadastro furado" quer as duas leituras ao mesmo tempo.
@@ -104,8 +118,8 @@ export function exportarReposicaoExcel(
 
   // Larguras: o que se lê (código, produto) precisa caber; o resto é número curto.
   ws['!cols'] = [
-    { wch: 16 }, { wch: 34 }, { wch: 16 }, { wch: 9 }, { wch: 9 }, { wch: 18 },
-    { wch: 9 }, { wch: 15 }, { wch: 11 }, { wch: 16 }, { wch: 13 }, { wch: 13 },
+    { wch: 16 }, { wch: 34 }, { wch: 16 }, { wch: 9 }, { wch: 9 }, { wch: 9 },
+    { wch: 15 }, { wch: 11 }, { wch: 18 }, { wch: 10 }, { wch: 9 }, { wch: 15 }, { wch: 11 }, { wch: 16 }, { wch: 13 }, { wch: 13 },
     { wch: 12 }, { wch: 12 }, { wch: 20 }, { wch: 14 }, { wch: 12 },
   ];
   // Filtro automático já ligado no cabeçalho: a coluna `Situação` só serve se der para
@@ -129,7 +143,8 @@ export function exportarReposicaoExcel(
   wb.Props = {
     Title: `Reposição da mala — ${nomeVendedor}`,
     Subject:
-      `Loja ${loja} · inventário de ${dataInventario} · tabela de ${tabela} · ` +
+      `Loja ${loja} · inventário de ${dataInventario} · venda de ${diasDeVenda} dias · ` +
+      `mala por ${baseMala === 'erp' ? 'ERP' : 'contagem'} · tabela de ${tabela} · ` +
       `${dados.length} SKU(s)`,
     CreatedDate: new Date(),
   };

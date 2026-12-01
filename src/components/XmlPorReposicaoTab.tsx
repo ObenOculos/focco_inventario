@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { format } from 'date-fns';
+import { format, subDays } from 'date-fns';
 import { toast } from 'sonner';
 import {
   FileCode,
@@ -52,13 +52,16 @@ import { useIsMobile } from '@/hooks/use-mobile';
 import { usePagination } from '@/hooks/usePagination';
 import { useInventariosParaXmlQuery } from '@/hooks/useInventariosParaXmlQuery';
 import { useCatalogoDeGradesQuery, useItensContadosQuery } from '@/hooks/useReposicaoMalaQuery';
-import { useEstoqueInternoQuery } from '@/hooks/usePanoramaQuery';
+import { useEstoqueExternoQuery, useEstoqueInternoQuery } from '@/hooks/usePanoramaQuery';
+import { useErpMovimentosQuery } from '@/hooks/useConsultaErpQuery';
 import {
   casaComSelecao,
   SELECAO_VAZIA,
   type SelecaoCategorias,
 } from '@/lib/categoriasProduto';
 import {
+  DIAS_DE_COBERTURA,
+  divergeDoErp,
   excedeDisponivel,
   filtrarReposicao,
   montarReposicao,
@@ -67,6 +70,7 @@ import {
   ROTULO_SITUACAO,
   selecaoInicial,
   semRuido,
+  type BaseDaMala,
   type FocoReposicao,
   type LinhaReposicao,
   type SituacaoLinha,
@@ -121,13 +125,24 @@ const VARIANTE_SITUACAO: Record<SituacaoLinha, 'warning' | 'success' | 'neutral'
   repor: 'warning',
   'na-mala': 'success',
   'sem-saldo': 'neutral',
+  'sem-venda': 'neutral',
   inativa: 'neutral',
   'nao-oculos': 'neutral',
+};
+
+/** As janelas de venda oferecidas. 30 é o padrão porque é o ciclo da mala. */
+const JANELAS_DE_VENDA = [7, 30, 60] as const;
+
+const ROTULO_BASE: Record<BaseDaMala, string> = {
+  inventario: 'Contagem',
+  erp: 'ERP',
 };
 
 interface Consulta {
   inventarioId: string;
   loja: number;
+  /** Código do representante no Ciclone — terceiro da mala e vendedor da venda. */
+  vendedor: number;
 }
 
 export function XmlPorReposicaoTab() {
@@ -141,6 +156,12 @@ export function XmlPorReposicaoTab() {
   const [selecaoCategorias, setSelecaoCategorias] = useState<SelecaoCategorias>(SELECAO_VAZIA);
   const [busca, setBusca] = useState('');
   const [recorte, setRecorte] = useState(RECORTE_PADRAO);
+  const [diasDeVenda, setDiasDeVenda] = useState<number>(DIAS_DE_COBERTURA);
+  /**
+   * Contagem por padrão: é o que está fisicamente na mala. O ERP fica a um clique, e a
+   * coluna dele aparece de qualquer jeito — a divergência é para ser vista.
+   */
+  const [baseMala, setBaseMala] = useState<BaseDaMala>('inventario');
   /** Código auxiliar → quantidade a repor. Estar no mapa é estar marcado. */
   const [selecao, setSelecao] = useState<Map<string, number>>(new Map());
 
@@ -157,26 +178,65 @@ export function XmlPorReposicaoTab() {
   );
   const catalogo = useCatalogoDeGradesQuery(!!consulta);
   const contagem = useItensContadosQuery(consulta?.inventarioId ?? null);
+  // A mala pelo ERP: o mesmo `/estoque-externo` do Panorama, recortado num terceiro só.
+  // Todas as empresas (sem `empresas`): a mala é uma só, mesmo que a remessa tenha saído
+  // de lojas diferentes — o recorte por loja vale para o SALDO que paga o pedido.
+  const malaErp = useEstoqueExternoQuery(
+    consulta ? { nivel: 'produto', terceiros: [consulta.vendedor] } : null
+  );
+  // A venda da mala na janela escolhida, terminando hoje. Regras de conciliação no padrão
+  // de `movimentos.py` — as mesmas que a Conferência usa quando ninguém mexe nelas.
+  const janelaDeVenda = useMemo(() => {
+    const hoje = new Date();
+    return {
+      de: format(subDays(hoje, diasDeVenda), 'yyyy-MM-dd'),
+      ate: format(hoje, 'yyyy-MM-dd'),
+    };
+  }, [diasDeVenda]);
+  const vendas = useErpMovimentosQuery(
+    consulta ? { vendedor: consulta.vendedor, ...janelaDeVenda } : null
+  );
 
   // `isFetching`, nunca `isPending`: no react-query v5 uma consulta DESABILITADA fica em
   // `pending` para sempre, e o botão de consultar nasceria desabilitado sem nunca se
   // soltar — a tela inteira travada sem nenhum erro para explicar.
-  const carregando = estoque.isFetching || catalogo.isFetching || contagem.isFetching;
+  const carregando =
+    estoque.isFetching ||
+    catalogo.isFetching ||
+    contagem.isFetching ||
+    malaErp.isFetching ||
+    vendas.isFetching;
 
   const reposicao = useMemo(() => {
-    if (!estoque.data || !catalogo.data || !contagem.data) return null;
-    return montarReposicao(estoque.data, catalogo.data, contagem.data);
-  }, [estoque.data, catalogo.data, contagem.data]);
+    if (!estoque.data || !catalogo.data || !contagem.data || !malaErp.data || !vendas.data) {
+      return null;
+    }
+    return montarReposicao(
+      estoque.data,
+      catalogo.data,
+      contagem.data,
+      malaErp.data,
+      vendas.data.map((m) => ({ codigo_auxiliar: m.codigo_auxiliar, quantidade: m.venda })),
+      { base: baseMala, diasDeVenda }
+    );
+  }, [estoque.data, catalogo.data, contagem.data, malaErp.data, vendas.data, baseMala, diasDeVenda]);
 
-  // Toda linha `repor` nasce marcada com 1 — a sugestão é o ponto da tela, e obrigar a
-  // marcar centenas de caixas antes de ver resultado inverteria o trabalho.
+  // A sugestão nasce marcada, na quantidade que falta — obrigar a marcar centenas de
+  // caixas antes de ver resultado inverteria o trabalho. Trocar a janela ou a base
+  // REFAZ a seleção: a quantidade sugerida mudou, e manter a antiga misturaria duas
+  // contas no mesmo pedido.
   useEffect(() => {
     if (!reposicao) return;
     setSelecao(selecaoInicial(reposicao.linhas));
+  }, [reposicao]);
+
+  // Os filtros só voltam ao padrão numa consulta NOVA. Trocar a janela de venda é
+  // continuar a mesma leitura — perder a busca e as categorias ali seria punição.
+  useEffect(() => {
     setSelecaoCategorias(SELECAO_VAZIA);
     setBusca('');
     setRecorte(RECORTE_PADRAO);
-  }, [reposicao]);
+  }, [consulta]);
 
   const todas = useMemo(() => reposicao?.linhas ?? [], [reposicao]);
   /**
@@ -213,6 +273,9 @@ export function XmlPorReposicaoTab() {
     const repor = conta('repor');
     const naMala = conta('na-mala');
     const semSaldo = conta('sem-saldo');
+    const semVenda = conta('sem-venda');
+    const divergentes = base.filter(divergeDoErp);
+    const soma = (f: (l: LinhaReposicao) => number) => base.reduce((t, l) => t + f(l), 0);
     // Os contados são apurados sobre o RECORTE, como os outros três. Um contador
     // absoluto ao lado de três filtrados é a receita da confusão que esta tela já teve:
     // o usuário soma a coluna, acha menos que o indicador, e conclui que sumiu item. O
@@ -222,13 +285,19 @@ export function XmlPorReposicaoTab() {
     const furados = base.filter((l) => l.cadastroFurado);
     return {
       repor: repor.length,
+      pecasARepor: repor.reduce((t, l) => t + l.sugestao, 0),
       naMala: naMala.length,
-      unidadesNaMala: naMala.reduce((t, l) => t + l.naMala, 0),
       semSaldo: semSaldo.length,
+      pecasSemSaldo: semSaldo.reduce((t, l) => t + l.sugestao, 0),
+      semVenda: semVenda.length,
       cadastro: furados.length,
       unidadesEmTerceiros: furados.reduce((t, l) => t + l.emTerceiro, 0),
       contados: contados.length,
       unidadesContadas: contados.reduce((t, l) => t + l.naMala, 0),
+      vendeu: soma((l) => Math.max(0, l.vendeu)),
+      malaContada: soma((l) => l.naMala),
+      malaErp: soma((l) => l.naMalaErp),
+      divergentes: divergentes.length,
     };
   }, [base]);
 
@@ -272,7 +341,9 @@ export function XmlPorReposicaoTab() {
   const alternar = (codigo: string, marcado: boolean) => {
     setSelecao((atual) => {
       const proximo = new Map(atual);
-      if (marcado) proximo.set(codigo, proximo.get(codigo) ?? 1);
+      // Marcar à mão parte da sugestão quando há uma; sem venda, uma peça de sortimento.
+      const sugestao = todas.find((l) => l.codigo_auxiliar === codigo)?.sugestao ?? 0;
+      if (marcado) proximo.set(codigo, proximo.get(codigo) ?? Math.max(1, sugestao));
       else proximo.delete(codigo);
       return proximo;
     });
@@ -291,7 +362,17 @@ export function XmlPorReposicaoTab() {
 
   const consultar = () => {
     if (inventarioId === NENHUM) return;
-    setConsulta({ inventarioId, loja });
+    const escolhido = inventarios.find((i) => i.id === inventarioId);
+    const vendedor = Number(escolhido?.codigo_vendedor);
+    // Sem código numérico não há como achar a mala nem a venda no Ciclone — e consultar
+    // assim mostraria "não vendeu nada" com cara de resposta.
+    if (!Number.isFinite(vendedor)) {
+      toast.error('Este representante não tem código do Ciclone.', {
+        description: `Código no app: "${escolhido?.codigo_vendedor ?? ''}".`,
+      });
+      return;
+    }
+    setConsulta({ inventarioId, loja, vendedor });
   };
 
   const handleExportar = () => {
@@ -306,6 +387,8 @@ export function XmlPorReposicaoTab() {
         dataInventario: format(new Date(inventario.data_inventario), 'dd/MM/yyyy'),
         selecao,
         tabela,
+        diasDeVenda,
+        baseMala,
       });
       toast.success('Planilha gerada.', { description: arquivo });
     } catch (erro) {
@@ -377,7 +460,7 @@ export function XmlPorReposicaoTab() {
     }
   };
 
-  const erro = estoque.error ?? catalogo.error ?? contagem.error;
+  const erro = estoque.error ?? catalogo.error ?? contagem.error ?? malaErp.error ?? vendas.error;
 
   return (
     <div className="space-y-6">
@@ -451,9 +534,30 @@ export function XmlPorReposicaoTab() {
             </Button>
           </div>
 
+          {/* Os dois critérios da sugestão. Ficam no escopo, e não junto da lista, porque
+              valem na hora (sem "Consultar") e precisam continuar à mão enquanto a venda
+              da janela nova carrega. */}
+          <div className="mt-4 flex flex-wrap items-end gap-x-8 gap-y-3">
+            <Alternador<number>
+              rotulo="Venda dos últimos"
+              opcoes={JANELAS_DE_VENDA.map((d) => ({ valor: d, rotulo: `${d} dias` }))}
+              valor={diasDeVenda}
+              onValor={setDiasDeVenda}
+            />
+            <Alternador<BaseDaMala>
+              rotulo="Na mala, segundo"
+              opcoes={(['inventario', 'erp'] as const).map((b) => ({
+                valor: b,
+                rotulo: ROTULO_BASE[b],
+              }))}
+              valor={baseMala}
+              onValor={setBaseMala}
+            />
+          </div>
+
           <p className="mt-3 text-xs text-muted-foreground">
-            A loja vale para os dois lados: o saldo consultado é o dela, e é para ela que o
-            pedido sai. O saldo vem do Ciclone na hora — a consulta leva alguns segundos.
+            Repor = o que a mala vende em {DIAS_DE_COBERTURA} dias menos o que ela já tem. A loja
+            vale para os dois lados: o saldo consultado é o dela, e é para ela que o pedido sai.
           </p>
         </CardContent>
       </Card>
@@ -501,6 +605,8 @@ export function XmlPorReposicaoTab() {
             indicadores={indicadores}
             contagem={reposicao.contagem}
             inventario={inventario}
+            diasDeVenda={diasDeVenda}
+            baseMala={baseMala}
             foco={recorte.foco}
             onFoco={(f) => setRecorte((r) => ({ ...r, foco: r.foco === f ? null : f }))}
           />
@@ -639,6 +745,7 @@ export function XmlPorReposicaoTab() {
                         <CartaoProduto
                           key={l.codigo_auxiliar}
                           linha={l}
+                          baseMala={baseMala}
                           quantidade={selecao.get(l.codigo_auxiliar)}
                           onAlternar={alternar}
                           onQuantidade={ajustarQuantidade}
@@ -646,7 +753,7 @@ export function XmlPorReposicaoTab() {
                       ))}
                     </div>
                   ) : (
-                    <div className="overflow-hidden rounded-xl border border-border/80">
+                    <div className="overflow-x-auto rounded-xl border border-border/80">
                       <Table>
                         <TableHeader>
                           <TableRow className="bg-muted/40 hover:bg-muted/40">
@@ -657,8 +764,21 @@ export function XmlPorReposicaoTab() {
                               Na loja
                             </TableHead>
                             <TableHead className="text-right text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-                              Na mala
+                              Vendeu
                             </TableHead>
+                            {/* As duas colunas da mala, sempre. A que entra na conta ganha
+                                destaque — trocar a base não esconde a outra, porque a
+                                diferença entre elas é exatamente o que se quer enxergar. */}
+                            {(['inventario', 'erp'] as const).map((b) => (
+                              <TableHead
+                                key={b}
+                                className={`text-right text-xs font-semibold uppercase tracking-wider ${
+                                  b === baseMala ? 'text-foreground' : 'text-muted-foreground'
+                                }`}
+                              >
+                                Mala · {ROTULO_BASE[b]}
+                              </TableHead>
+                            ))}
                             <TableHead className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
                               Situação
                             </TableHead>
@@ -672,6 +792,7 @@ export function XmlPorReposicaoTab() {
                             <LinhaProduto
                               key={l.codigo_auxiliar}
                               linha={l}
+                              baseMala={baseMala}
                               quantidade={selecao.get(l.codigo_auxiliar)}
                               onAlternar={alternar}
                               onQuantidade={ajustarQuantidade}
@@ -854,14 +975,22 @@ export function XmlPorReposicaoTab() {
 
 interface Indicadores {
   repor: number;
+  pecasARepor: number;
   naMala: number;
-  unidadesNaMala: number;
   semSaldo: number;
+  pecasSemSaldo: number;
+  semVenda: number;
   cadastro: number;
   unidadesEmTerceiros: number;
   contados: number;
   unidadesContadas: number;
+  vendeu: number;
+  malaContada: number;
+  malaErp: number;
+  divergentes: number;
 }
+
+const inteiro = (n: number) => n.toLocaleString('pt-BR');
 
 /**
  * Os quatro números que fecham a leitura — e o filtro da tela.
@@ -894,15 +1023,20 @@ function FaixaIndicadores({
   indicadores,
   contagem,
   inventario,
+  diasDeVenda,
+  baseMala,
   foco,
   onFoco,
 }: {
   indicadores: Indicadores;
   contagem: { produtos: number; unidades: number };
   inventario: { nome_vendedor: string; data_inventario: string; status: string } | null;
+  diasDeVenda: number;
+  baseMala: BaseDaMala;
   foco: FocoReposicao | null;
   onFoco: (f: FocoReposicao) => void;
 }) {
+  const diferenca = indicadores.malaErp - indicadores.malaContada;
   return (
     <Card>
       <CardContent className="space-y-4 p-4 sm:p-5">
@@ -933,32 +1067,87 @@ function FaixaIndicadores({
         {/* TRÊS quadros, e eles PARTICIONAM a lista: todo produto visível é exatamente
             um dos três. É o que faz a soma fechar e o usuário poder confiar nos números.
             "Cadastro furado" ficou de fora daqui de propósito — ver o bloco abaixo. */}
+        {/* A conta da tela em três números: o que vendeu, o que tem, o que falta. É a
+            leitura do esboço que o Fábio aprovou — antes da lista, sem precisar dela. */}
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+          <Numero rotulo={`Vendeu em ${diasDeVenda} dias`} valor={indicadores.vendeu} />
+          <Numero
+            rotulo={`Tem na mala · ${ROTULO_BASE[baseMala]}`}
+            valor={baseMala === 'erp' ? indicadores.malaErp : indicadores.malaContada}
+          />
+          <Numero rotulo="Sugestão de reposição" valor={indicadores.pecasARepor} destaque />
+        </div>
+
+        {/* QUATRO quadros, e eles PARTICIONAM a lista: todo produto visível é exatamente
+            um deles. É o que faz a soma fechar e o usuário poder confiar nos números.
+            "Cadastro furado" e "contagem ≠ ERP" ficaram de fora daqui de propósito — ver
+            o bloco abaixo. */}
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
           <Indicador
             rotulo="A repor"
             valor={indicadores.repor}
-            apoio="faltam na mala e a loja tem saldo"
+            apoio={`${inteiro(indicadores.pecasARepor)} peças; vendeu e está abaixo do ideal`}
             tom="acao"
             ativo={foco === 'repor'}
             onClick={() => onFoco('repor')}
           />
           <Indicador
-            rotulo="Já na mala"
+            rotulo="Sem saldo na loja"
+            valor={indicadores.semSaldo}
+            apoio={`precisaria de ${inteiro(indicadores.pecasSemSaldo)} peças; a loja não tem`}
+            tom="neutro"
+            ativo={foco === 'sem-saldo'}
+            onClick={() => onFoco('sem-saldo')}
+          />
+          <Indicador
+            rotulo="Mala em dia"
             valor={indicadores.naMala}
-            apoio={`${indicadores.unidadesNaMala} unidades contadas`}
+            apoio={`já cobre ${DIAS_DE_COBERTURA} dias de venda`}
             tom="neutro"
             ativo={foco === 'na-mala'}
             onClick={() => onFoco('na-mala')}
           />
           <Indicador
-            rotulo="Sem saldo na loja"
-            valor={indicadores.semSaldo}
-            apoio="faltam, e a loja não tem para mandar"
+            rotulo="Sem venda"
+            valor={indicadores.semVenda}
+            apoio="fora da mala e sem venda no período"
             tom="neutro"
-            ativo={foco === 'sem-saldo'}
-            onClick={() => onFoco('sem-saldo')}
+            ativo={foco === 'sem-venda'}
+            onClick={() => onFoco('sem-venda')}
           />
         </div>
+
+        {/* Contagem × ERP atravessa os quatro quadros, como o saldo negativo. É a
+            pergunta que o Erick quer fazer à tela: "por que o ERP diz que ele tem isto e
+            fisicamente tem outra coisa — falta nota de retorno?". */}
+        {indicadores.divergentes > 0 && (
+          <button
+            type="button"
+            onClick={() => onFoco('divergente')}
+            aria-pressed={foco === 'divergente'}
+            className={`flex w-full flex-wrap items-center gap-x-2 gap-y-1 rounded-xl border border-info/30 bg-info-subtle p-3 text-left transition-colors hover:bg-info-subtle/70 ${
+              foco === 'divergente' ? 'ring-2 ring-ring ring-offset-1' : ''
+            }`}
+          >
+            <span className="text-sm text-info-strong">
+              <strong className="tabular-nums">{inteiro(indicadores.divergentes)}</strong>{' '}
+              produtos com <strong>contagem diferente do ERP</strong> — contado{' '}
+              <span className="tabular-nums">{inteiro(indicadores.malaContada)}</span>, ERP{' '}
+              <span className="tabular-nums">{inteiro(indicadores.malaErp)}</span> (
+              <span className="tabular-nums">
+                {diferenca > 0 ? '+' : ''}
+                {inteiro(diferenca)}
+              </span>{' '}
+              no ERP).
+            </span>
+            {inventario && (
+              <span className="text-2xs text-muted-foreground">
+                A contagem é de {format(new Date(inventario.data_inventario), 'dd/MM/yyyy')}; o ERP
+                é de hoje. Parte da diferença pode ser movimento depois da contagem.
+              </span>
+            )}
+          </button>
+        )}
 
         {/* O saldo negativo ATRAVESSA os três acima — um produto pode estar na mala do
             representante E com o cadastro furado na loja. Por isso ele não é um quarto
@@ -993,10 +1182,70 @@ function FaixaIndicadores({
             ? 'Mostrando só o que está marcado para o pedido — o botão “Ver o pedido”, no rodapé, desliga.'
             : foco
               ? 'Filtrando a lista — clique de novo no mesmo lugar para ver tudo.'
-              : 'Os três primeiros somam a lista inteira; clique num deles para filtrar.'}
+              : 'Os quatro quadros somam a lista inteira; clique num deles para filtrar.'}
         </p>
       </CardContent>
     </Card>
+  );
+}
+
+/** Um número grande, sem clique — a conta da sugestão, não um filtro. */
+function Numero({ rotulo, valor, destaque }: { rotulo: string; valor: number; destaque?: boolean }) {
+  return (
+    <div
+      className={`rounded-xl border p-3 ${
+        destaque ? 'border-warning/30 bg-warning-subtle' : 'border-border/80 bg-muted/30'
+      }`}
+    >
+      <span
+        className={`block text-xs font-semibold uppercase tracking-wider ${
+          destaque ? 'text-warning-strong' : 'text-muted-foreground'
+        }`}
+      >
+        {rotulo}
+      </span>
+      <span
+        className={`mt-1 block text-3xl font-bold tabular-nums ${destaque ? 'text-warning-strong' : ''}`}
+      >
+        {inteiro(valor)}
+        <span className="ml-1.5 text-xs font-normal text-muted-foreground">peças</span>
+      </span>
+    </div>
+  );
+}
+
+/**
+ * Escolha exclusiva entre poucas opções, no padrão já usado no diálogo de tabela de
+ * preço: botões com `aria-pressed`, o escolhido em `default` e os outros em `outline`.
+ */
+function Alternador<T extends string | number>({
+  rotulo,
+  opcoes,
+  valor,
+  onValor,
+}: {
+  rotulo: string;
+  opcoes: { valor: T; rotulo: string }[];
+  valor: T;
+  onValor: (v: T) => void;
+}) {
+  return (
+    <div role="group" aria-label={rotulo} className="space-y-1.5">
+      <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">{rotulo}</p>
+      <div className="flex flex-wrap gap-2">
+        {opcoes.map((o) => (
+          <Button
+            key={String(o.valor)}
+            type="button"
+            variant={o.valor === valor ? 'default' : 'outline'}
+            aria-pressed={o.valor === valor}
+            onClick={() => onValor(o.valor)}
+          >
+            {o.rotulo}
+          </Button>
+        ))}
+      </div>
+    </div>
   );
 }
 
@@ -1061,6 +1310,7 @@ function Indicador({
 
 interface LinhaProps {
   linha: LinhaReposicao;
+  baseMala: BaseDaMala;
   quantidade: number | undefined;
   onAlternar: (codigo: string, marcado: boolean) => void;
   onQuantidade: (codigo: string, valor: number) => void;
@@ -1089,6 +1339,48 @@ function SaldoDaLoja({ linha }: { linha: LinhaReposicao }) {
         </span>
       )}
     </>
+  );
+}
+
+/** Venda do período, com o ideal ao lado quando ele difere (janela ≠ 30 dias). */
+function Vendeu({ linha }: { linha: LinhaReposicao }) {
+  if (linha.vendeu === 0) return <span className="text-muted-foreground">—</span>;
+  return (
+    <>
+      <span className="tabular-nums">{linha.vendeu}</span>
+      {linha.ideal !== linha.vendeu && linha.ideal > 0 && (
+        <span className="block text-2xs text-muted-foreground">
+          ideal <span className="tabular-nums">{linha.ideal}</span>
+        </span>
+      )}
+    </>
+  );
+}
+
+/**
+ * Um número da mala. Zero vira traço; a coluna do ERP fica em `info` quando discorda da
+ * contagem — é a marca que leva o olho à pergunta "falta nota de retorno?".
+ */
+function NumeroDaMala({
+  linha,
+  base,
+  baseMala,
+}: {
+  linha: LinhaReposicao;
+  base: BaseDaMala;
+  baseMala: BaseDaMala;
+}) {
+  const valor = base === 'erp' ? linha.naMalaErp : linha.naMala;
+  const diverge = base === 'erp' && divergeDoErp(linha);
+  if (valor === 0 && !diverge) return <span className="text-muted-foreground">—</span>;
+  return (
+    <span
+      className={`tabular-nums ${diverge ? 'font-semibold text-info-strong' : ''} ${
+        base !== baseMala && !diverge ? 'text-muted-foreground' : ''
+      }`}
+    >
+      {valor}
+    </span>
   );
 }
 
@@ -1153,8 +1445,14 @@ function LinhaProduto(props: LinhaProps) {
       <TableCell className="py-3 text-right">
         <SaldoDaLoja linha={linha} />
       </TableCell>
-      <TableCell className="py-3 text-right tabular-nums">
-        {linha.naMala > 0 ? linha.naMala : <span className="text-muted-foreground">—</span>}
+      <TableCell className="py-3 text-right">
+        <Vendeu linha={linha} />
+      </TableCell>
+      <TableCell className="py-3 text-right">
+        <NumeroDaMala linha={linha} base="inventario" baseMala={props.baseMala} />
+      </TableCell>
+      <TableCell className="py-3 text-right">
+        <NumeroDaMala linha={linha} base="erp" baseMala={props.baseMala} />
       </TableCell>
       <TableCell className="py-3">
         <Situacao linha={linha} />
@@ -1195,17 +1493,23 @@ function CartaoProduto(props: LinhaProps) {
       </div>
 
       <div className="mt-3 flex items-end justify-between gap-3">
-        <div className="flex gap-6 text-sm">
+        <div className="flex flex-wrap gap-x-5 gap-y-2 text-sm">
           <div>
             <p className="text-2xs uppercase tracking-wider text-muted-foreground">Na loja</p>
             <SaldoDaLoja linha={linha} />
           </div>
           <div>
-            <p className="text-2xs uppercase tracking-wider text-muted-foreground">Na mala</p>
-            <span className="tabular-nums">
-              {linha.naMala > 0 ? linha.naMala : <span className="text-muted-foreground">—</span>}
-            </span>
+            <p className="text-2xs uppercase tracking-wider text-muted-foreground">Vendeu</p>
+            <Vendeu linha={linha} />
           </div>
+          {(['inventario', 'erp'] as const).map((b) => (
+            <div key={b}>
+              <p className="text-2xs uppercase tracking-wider text-muted-foreground">
+                Mala · {ROTULO_BASE[b]}
+              </p>
+              <NumeroDaMala linha={linha} base={b} baseMala={props.baseMala} />
+            </div>
+          ))}
         </div>
         <ControleRepor {...props} />
       </div>

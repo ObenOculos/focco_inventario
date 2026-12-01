@@ -16,8 +16,17 @@ import type { ComCategorias } from '@/lib/categoriasProduto';
  * SKU vira uma linha, com o saldo (mesmo negativo), a contagem, e um rótulo dizendo o
  * que fazer. Quem recorta é o usuário, por caixa de marcação, sobre uma lista completa.
  *
- * A união é: toda linha de saldo da loja **mais** todo item contado que não casou com
- * nenhuma delas — esses entram com saldo zero, que é o que a loja de fato tem deles.
+ * A união é: toda linha de saldo da loja **mais** todo item contado, na mala pelo ERP ou
+ * vendido que não casou com nenhuma delas — esses entram com saldo zero, que é o que a
+ * loja de fato tem deles.
+ *
+ * ## A quantidade vem da venda (2026-11-30)
+ *
+ * Antes a sugestão era "1 de tudo que a loja tem e a mala não". Hoje é
+ * `ideal − tem na mala`, com `ideal` = venda do período projetada para 30 dias
+ * (`DIAS_DE_COBERTURA`). O "tem na mala" sai da contagem ou do ERP, à escolha
+ * (`BaseDaMala`); as duas colunas aparecem sempre. Pedido do Fábio, planejado em
+ * `PLANO_ESTOQUE_GRUPO.md`.
  *
  * ## As duas perguntas que a linha responde, e por que são campos separados
  *
@@ -79,6 +88,38 @@ export interface ItemContado {
 }
 
 /**
+ * Uma quantidade por SKU vinda do ERP: a venda da mala no período (`/movimentos`, coluna
+ * `venda`) ou o saldo da mala (`/estoque-externo?nivel=produto`, um terceiro só).
+ */
+export interface QuantidadeDoErp {
+  codigo_auxiliar?: string;
+  quantidade: number;
+}
+
+/**
+ * De onde vem o "tem na mala" que entra na conta da sugestão.
+ *
+ * As DUAS colunas aparecem sempre — a escolha só decide qual delas a conta usa. Pedido do
+ * Erick (2026-11-30): a divergência entre a contagem e o ERP é para ser VISTA e
+ * investigada ("está faltando nota de retorno?"), não escondida atrás de uma escolha.
+ * Medido em 27/11: Mister Cláudio 5.295 no ERP × 1.002 contados; Clelton 1.320 × 1.577.
+ */
+export type BaseDaMala = 'inventario' | 'erp';
+
+/**
+ * O ideal da mala é o que ela vende em 30 dias — resposta do Fábio, 2026-11-30 ("mala é
+ * de 30 dias mesmo, mensal"). A JANELA de venda olhada é outra coisa e continua
+ * escolhível: no esboço, a mesma mala dava 348 peças a repor olhando 7 dias e 1 olhando 60.
+ */
+export const DIAS_DE_COBERTURA = 30;
+
+export interface CriterioReposicao {
+  base: BaseDaMala;
+  /** Tamanho da janela de venda consultada no ERP, em dias. */
+  diasDeVenda: number;
+}
+
+/**
  * O que fazer com este produto. **Uma linha, um rótulo** — e a ordem abaixo é a de
  * precedência, deliberada: o que IMPEDE o pedido vem antes do que o motiva.
  */
@@ -87,17 +128,27 @@ export type SituacaoLinha =
   | 'nao-oculos'
   /** Cor inativada no Ciclone. Não se pede uma grade morta. */
   | 'inativa'
-  /** O representante já tem. */
-  | 'na-mala'
-  /** Falta na mala e a loja tem saldo. **É a ação da tela.** */
+  /** Vendeu e a mala está abaixo do ideal, e a loja tem saldo. **É a ação da tela.** */
   | 'repor'
-  /** Falta na mala e a loja está zerada ou negativa. */
-  | 'sem-saldo';
+  /** Vendeu e a mala está abaixo do ideal, mas a loja está zerada ou negativa. */
+  | 'sem-saldo'
+  /** A mala já cobre o ideal. */
+  | 'na-mala'
+  /**
+   * Não está na mala e não vendeu no período.
+   *
+   * Até 2026-11-30 isto era "repor 1": a tela sugeria uma peça de TUDO que a loja tinha e
+   * a mala não — 863 SKUs no Sidcley. Com a sugestão pela venda, o Erick escolheu repor
+   * só o que vendeu; o resto continua na lista, desmarcado, para quem quiser mandar
+   * sortimento à mão.
+   */
+  | 'sem-venda';
 
 export const ROTULO_SITUACAO: Record<SituacaoLinha, string> = {
   repor: 'Repor',
-  'na-mala': 'Já na mala',
   'sem-saldo': 'Sem saldo na loja',
+  'na-mala': 'Mala em dia',
+  'sem-venda': 'Sem venda',
   inativa: 'Cor inativa',
   'nao-oculos': 'Não é óculos',
 };
@@ -107,8 +158,9 @@ const PESO_SITUACAO: Record<SituacaoLinha, number> = {
   repor: 0,
   'sem-saldo': 1,
   'na-mala': 2,
-  inativa: 3,
-  'nao-oculos': 4,
+  'sem-venda': 3,
+  inativa: 4,
+  'nao-oculos': 5,
 };
 
 export interface LinhaReposicao extends ComCategorias {
@@ -126,6 +178,17 @@ export interface LinhaReposicao extends ComCategorias {
   emTerceiro: number;
   /** Unidades no inventário escolhido. */
   naMala: number;
+  /**
+   * Saldo da mala DESTE representante no ERP, hoje. Pode ser negativo (saiu mais do que o
+   * ERP registrou como enviado) e pode divergir muito de `naMala` — ver `BaseDaMala`.
+   */
+  naMalaErp: number;
+  /** Venda da mala no período escolhido (tipos de venda padrão de `movimentos.py`). */
+  vendeu: number;
+  /** O que a mala deveria ter: a venda do período projetada para `DIAS_DE_COBERTURA`. */
+  ideal: number;
+  /** `ideal − tem`, nunca negativa. É a quantidade que nasce no campo "Repor". */
+  sugestao: number;
   ativa: boolean;
   eOculos: boolean;
   valor_produto: number;
@@ -153,6 +216,20 @@ export interface ResumoContagem {
   /** SKUs distintos com quantidade no inventário escolhido. */
   produtos: number;
   unidades: number;
+}
+
+/** O número da mala que a conta usa, conforme a base escolhida. Negativo conta como zero. */
+export const temNaMala = (l: Pick<LinhaReposicao, 'naMala' | 'naMalaErp'>, base: BaseDaMala) =>
+  Math.max(0, base === 'erp' ? l.naMalaErp : l.naMala);
+
+/**
+ * Venda do período projetada para a cobertura. Arredonda PARA CIMA: uma peça vendida em
+ * 60 dias vira meia peça em 30, e meia peça na mala é uma peça — arredondar para baixo
+ * zeraria justamente o produto de giro lento que acabou de vender.
+ */
+export function idealDaMala(vendeu: number, diasDeVenda: number): number {
+  if (vendeu <= 0 || diasDeVenda <= 0) return 0;
+  return Math.ceil((vendeu / diasDeVenda) * DIAS_DE_COBERTURA);
 }
 
 export interface Reposicao {
@@ -192,23 +269,60 @@ const categoria = (v: string | null | undefined): string | null => {
   return s === '' ? null : s;
 };
 
+/**
+ * Os quatro últimos PARTICIONAM o que é óculos ativo: quem precisa (`repor`/`sem-saldo`,
+ * conforme a loja), quem está coberto (`na-mala`), quem nem tem nem vendeu (`sem-venda`).
+ * Não há buraco: sugestão zero com mala vazia implica venda zero, porque qualquer venda
+ * gera ideal ≥ 1.
+ */
 function classificar(
-  eOculos: boolean,
-  ativa: boolean,
-  naMala: number,
-  saldoLoja: number
+  l: Pick<LinhaReposicao, 'eOculos' | 'ativa' | 'saldoLoja' | 'sugestao'>,
+  tem: number
 ): SituacaoLinha {
-  if (!eOculos) return 'nao-oculos';
-  if (!ativa) return 'inativa';
-  if (naMala > 0) return 'na-mala';
-  return saldoLoja > 0 ? 'repor' : 'sem-saldo';
+  if (!l.eOculos) return 'nao-oculos';
+  if (!l.ativa) return 'inativa';
+  if (l.sugestao > 0) return l.saldoLoja > 0 ? 'repor' : 'sem-saldo';
+  return tem > 0 ? 'na-mala' : 'sem-venda';
 }
 
-/** Cruza saldo por SKU × catálogo × contagem numa lista só. */
+/**
+ * Uma fonte de quantidade por SKU, somada nas duas granularidades que o casamento usa.
+ *
+ * As três fontes (contagem, mala no ERP, venda) passam pelo MESMO casamento das linhas de
+ * saldo — exato em chave ambígua, pela chave nas outras. Ver o aviso de `C01`/`C1` no topo.
+ */
+interface Fonte {
+  porGrafia: Map<string, number>;
+  porChave: Map<string, number>;
+}
+
+function somarFonte(itens: Iterable<{ codigo: string; quantidade: number }>): Fonte {
+  const fonte: Fonte = { porGrafia: new Map(), porChave: new Map() };
+  for (const { codigo, quantidade } of itens) {
+    // Zero não entra; NEGATIVO entra — mala com saldo negativo no ERP é achado, não ruído.
+    if (!codigo || !quantidade) continue;
+    const g = normalizarGrafia(codigo);
+    const k = chaveCodigoAuxiliar(codigo);
+    fonte.porGrafia.set(g, (fonte.porGrafia.get(g) ?? 0) + quantidade);
+    fonte.porChave.set(k, (fonte.porChave.get(k) ?? 0) + quantidade);
+  }
+  return fonte;
+}
+
+const doErp = (itens: readonly QuantidadeDoErp[]) =>
+  [...itens].map((i) => ({
+    codigo: (i.codigo_auxiliar ?? '').trim(),
+    quantidade: Number(i.quantidade) || 0,
+  }));
+
+/** Cruza saldo por SKU × catálogo × contagem × mala no ERP × venda numa lista só. */
 export function montarReposicao(
   saldos: readonly SaldoDeGrade[],
   catalogo: readonly ProdutoDoCatalogo[],
-  contagem: readonly ItemContado[]
+  contagem: readonly ItemContado[],
+  malaErp: readonly QuantidadeDoErp[],
+  vendas: readonly QuantidadeDoErp[],
+  criterio: CriterioReposicao
 ): Reposicao {
   // ── Quando o colapso de zero é seguro ────────────────────────────────────────
   //
@@ -239,25 +353,24 @@ export function montarReposicao(
     if (!catalogoPorChave.has(k)) catalogoPorChave.set(k, p);
   }
 
-  const malaPorGrafia = new Map<string, number>();
-  const malaPorChave = new Map<string, number>();
-  for (const it of contagem) {
-    const q = Number(it.quantidade_fisica) || 0;
-    if (q <= 0) continue;
-    const g = normalizarGrafia(it.codigo_auxiliar);
-    const k = chaveCodigoAuxiliar(it.codigo_auxiliar);
-    malaPorGrafia.set(g, (malaPorGrafia.get(g) ?? 0) + q);
-    malaPorChave.set(k, (malaPorChave.get(k) ?? 0) + q);
-  }
+  const contado = somarFonte(
+    contagem
+      .map((it) => ({ codigo: it.codigo_auxiliar, quantidade: Number(it.quantidade_fisica) || 0 }))
+      // Contagem negativa não existe fisicamente; zero é "não contou".
+      .filter((it) => it.quantidade > 0)
+  );
+  const erp = somarFonte(doErp(malaErp));
+  const venda = somarFonte(doErp(vendas));
+  const fontes = [contado, erp, venda];
 
   /** Exato quando a chave é ambígua; pela chave quando não é. */
   const acharNoCatalogo = (grafia: string, k: string) =>
     catalogoPorGrafia.get(grafia) ?? (ambiguas.has(k) ? undefined : catalogoPorChave.get(k));
 
-  const contadoNaMala = (grafia: string, k: string) =>
+  const ler = (fonte: Fonte, grafia: string, k: string) =>
     ambiguas.has(k)
-      ? (malaPorGrafia.get(grafia) ?? 0)
-      : (malaPorChave.get(k) ?? malaPorGrafia.get(grafia) ?? 0);
+      ? (fonte.porGrafia.get(grafia) ?? 0)
+      : (fonte.porChave.get(k) ?? fonte.porGrafia.get(grafia) ?? 0);
 
   // ── As linhas do estoque ─────────────────────────────────────────────────────
   //
@@ -265,7 +378,11 @@ export function montarReposicao(
   // como linha e recebem rótulo; quem some é decisão do usuário, na caixa de marcação.
   // Descartar no meio da conta foi o que criou a segunda aba da planilha.
   const porGrafia = new Map<string, LinhaReposicao>();
-  /** Chaves já cobertas por alguma linha de saldo — evita duplicar o contado. */
+  /**
+   * Chaves NÃO ambíguas já cobertas por uma linha de saldo. A linha leu as três fontes
+   * pela chave, então tudo nelas com esta chave já foi absorvido — e não pode virar linha
+   * própria de novo. Chave ambígua nunca entra aqui: lá o casamento foi por grafia exata.
+   */
   const chavesComLinha = new Set<string>();
 
   for (const s of saldos) {
@@ -287,8 +404,7 @@ export function montarReposicao(
     }
 
     const produto = acharNoCatalogo(grafia, k);
-    const naMala = contadoNaMala(grafia, k);
-    if (naMala > 0) chavesComLinha.add(k);
+    if (!ambiguas.has(k)) chavesComLinha.add(k);
 
     porGrafia.set(grafia, {
       codigo_auxiliar: bruto.trim(),
@@ -299,7 +415,11 @@ export function montarReposicao(
       saldoLoja: quantidade,
       disponivel: Number(s.disponivel) || 0,
       emTerceiro: Number(s.em_terceiro) || 0,
-      naMala,
+      naMala: ler(contado, grafia, k),
+      naMalaErp: ler(erp, grafia, k),
+      vendeu: ler(venda, grafia, k),
+      ideal: 0, // calculados abaixo, junto da situação
+      sugestao: 0,
       // Duas fontes para a mesma pergunta, e as duas contam: o ERP marca a grade como
       // 'I' e o catálogo do app guarda o `ativo` da última sincronização. Se qualquer
       // uma disser que está morta, está morta.
@@ -316,23 +436,36 @@ export function montarReposicao(
     });
   }
 
-  // ── Os contados de que a loja não tem linha nenhuma ──────────────────────────
+  // ── O que está na mala ou vendeu, e a loja não tem linha nenhuma ─────────────
   //
   // O `/estoque` só devolve saldo diferente de zero, então a grade zerada não vem. Ela
   // entra aqui com saldo zero — que é exatamente o que a loja tem dela. Antes esta era
   // a segunda aba da planilha.
-  for (const [grafia, quantidade] of malaPorGrafia) {
-    if (porGrafia.has(grafia)) continue;
-    const k = chaveCodigoAuxiliar(grafia);
-    // Sem isto, o contado que já foi absorvido por uma linha de saldo (via colapso de
-    // grafia) apareceria DE NOVO como linha própria, e o total do inventário na tela
-    // passaria a somar mais que o inventário.
-    //
-    // ⚠️ O `!ambiguas` é obrigatório: em chave ambígua a linha de saldo casou por grafia
-    // EXATA, então ela não absorveu esta contagem — pular aqui perderia as unidades. É o
-    // caso do `OB1107 C01` contado enquanto a loja só tem linha de `OB1107 C1`.
-    if (!ambiguas.has(k) && chavesComLinha.has(k)) continue;
+  //
+  // As três fontes contribuem: um SKU pode estar só no ERP da mala (não foi contado),
+  // só na venda (vendeu tudo que tinha), ou só na contagem. Em chave NÃO ambígua o
+  // agrupamento é pela chave — `X C1` contado e `X C01` vendido são o mesmo produto e
+  // viram UMA linha; em chave ambígua, pela grafia exata.
+  const extras = new Map<string, { grafia: string; k: string }>();
+  for (const fonte of fontes) {
+    for (const grafia of fonte.porGrafia.keys()) {
+      if (porGrafia.has(grafia)) continue;
+      const k = chaveCodigoAuxiliar(grafia);
+      // Sem isto, o que já foi absorvido por uma linha de saldo (via colapso de grafia)
+      // apareceria DE NOVO como linha própria, e o total do inventário na tela passaria
+      // a somar mais que o inventário.
+      //
+      // ⚠️ Em chave ambígua a linha de saldo casou por grafia EXATA, então ela não
+      // absorveu esta grafia — pular aqui perderia as unidades. É o caso do `OB1107 C01`
+      // contado enquanto a loja só tem linha de `OB1107 C1`. Por isso `chavesComLinha`
+      // só guarda chave não ambígua.
+      if (chavesComLinha.has(k)) continue;
+      const id = ambiguas.has(k) ? `g:${grafia}` : `k:${k}`;
+      if (!extras.has(id)) extras.set(id, { grafia, k });
+    }
+  }
 
+  for (const { grafia, k } of extras.values()) {
     const produto = acharNoCatalogo(grafia, k);
     porGrafia.set(grafia, {
       codigo_auxiliar: produto?.codigo_auxiliar ?? grafia,
@@ -343,8 +476,13 @@ export function montarReposicao(
       saldoLoja: 0,
       disponivel: 0,
       emTerceiro: 0,
-      naMala: quantidade,
-      ativa: true,
+      naMala: ler(contado, grafia, k),
+      naMalaErp: ler(erp, grafia, k),
+      vendeu: ler(venda, grafia, k),
+      ideal: 0,
+      sugestao: 0,
+      // A grade não veio no saldo, então a situação dela só pode vir do catálogo.
+      ativa: produto?.ativo ?? true,
       eOculos: produto !== undefined,
       valor_produto: Number(produto?.valor_produto) || 0,
       valor_remessa: Number(produto?.valor_remessa) || 0,
@@ -359,7 +497,10 @@ export function montarReposicao(
 
   const linhas = [...porGrafia.values()];
   for (const l of linhas) {
-    l.situacao = classificar(l.eOculos, l.ativa, l.naMala, l.saldoLoja);
+    const tem = temNaMala(l, criterio.base);
+    l.ideal = idealDaMala(l.vendeu, criterio.diasDeVenda);
+    l.sugestao = Math.max(0, l.ideal - tem);
+    l.situacao = classificar(l, tem);
     l.cadastroFurado = l.saldoLoja < 0;
   }
 
@@ -400,7 +541,24 @@ export function montarReposicao(
  * DECIDIU sobre ele. Existe para tornar a seleção inspecionável na própria tabela — sem
  * isso, "o que exatamente vai no arquivo" só se responderia gerando o arquivo.
  */
-export type FocoReposicao = 'repor' | 'na-mala' | 'sem-saldo' | 'cadastro' | 'pedido';
+export type FocoReposicao =
+  | 'repor'
+  | 'na-mala'
+  | 'sem-saldo'
+  | 'sem-venda'
+  | 'cadastro'
+  /** Contagem ≠ ERP. Outro eixo que atravessa as situações, como `cadastro`. */
+  | 'divergente'
+  | 'pedido';
+
+/**
+ * A contagem e o ERP discordam sobre esta mala.
+ *
+ * Só conta SKU que aparece em pelo menos um dos dois — "zero contado × zero no ERP" não é
+ * divergência, é ausência.
+ */
+export const divergeDoErp = (l: Pick<LinhaReposicao, 'naMala' | 'naMalaErp'>) =>
+  l.naMala !== l.naMalaErp;
 
 export interface RecorteReposicao {
   /** Fora os que não têm cadastro de óculos: estojo, flanela, expositor, sandália… */
@@ -455,6 +613,7 @@ export function filtrarReposicao(
     if (estoqueMinimo > 0 && l.saldoLoja < estoqueMinimo) return false;
     if (foco === 'pedido') return selecao?.has(l.codigo_auxiliar) ?? false;
     if (foco === 'cadastro') return l.cadastroFurado;
+    if (foco === 'divergente') return divergeDoErp(l);
     if (foco !== null && l.situacao !== foco) return false;
     return true;
   });
@@ -471,11 +630,16 @@ export function semRuido(
 /** Dá para transformar esta linha em item de pedido? */
 export const podePedir = (l: LinhaReposicao) => l.eOculos && l.ativa && l.saldoLoja > 0;
 
-/** As sugeridas de saída: tudo que falta na mala e a loja pode mandar, uma unidade cada. */
+/**
+ * As sugeridas de saída: o que vendeu e está abaixo do ideal, na quantidade que falta.
+ *
+ * Não é limitada pelo disponível da loja — o aviso "só N disponível" aparece na linha, e o
+ * gestor decide. Cortar aqui esconderia que a venda pede mais do que a loja tem.
+ */
 export function selecaoInicial(linhas: readonly LinhaReposicao[]): Map<string, number> {
   const selecao = new Map<string, number>();
   for (const l of linhas) {
-    if (l.situacao === 'repor') selecao.set(l.codigo_auxiliar, 1);
+    if (l.situacao === 'repor' && l.sugestao > 0) selecao.set(l.codigo_auxiliar, l.sugestao);
   }
   return selecao;
 }
