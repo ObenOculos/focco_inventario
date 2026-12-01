@@ -17,6 +17,7 @@ const Conferencia = lazy(() => import('./pages/Conferencia'));
 const CompararInventarios = lazy(() => import('./pages/CompararInventarios'));
 const ConsultaErp = lazy(() => import('./pages/ConsultaErp'));
 const Panorama = lazy(() => import('./pages/Panorama'));
+const CentralEstoque = lazy(() => import('./pages/CentralEstoque'));
 const ExportarXml = lazy(() => import('./pages/ExportarXml'));
 const NotFound = lazy(() => import('./pages/NotFound'));
 
@@ -83,6 +84,14 @@ const router = createBrowserRouter(
           element: (
             <ProtectedRoute allowedRoles={['vendedor']}>
               <Historico />
+            </ProtectedRoute>
+          ),
+        },
+        {
+          path: '/central',
+          element: (
+            <ProtectedRoute allowedRoles={['gerente']}>
+              <CentralEstoque />
             </ProtectedRoute>
           ),
         },

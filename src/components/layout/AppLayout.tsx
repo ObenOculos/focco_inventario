@@ -5,6 +5,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip
 import {
   ChartColumn,
   LayoutDashboard,
+  Warehouse,
   ClipboardList,
   LogOut,
   Menu,
@@ -89,6 +90,9 @@ const VENDEDOR_LINKS: NavLink[] = [
 
 const GERENTE_LINKS: NavLink[] = [
   { to: '/dashboard', icon: LayoutDashboard, label: 'Dashboard' },
+  // Logo depois do Dashboard: é a tela que o gestor abre para ver o estoque e agir na
+  // mala, e precisa caber entre os quatro atalhos da barra inferior do celular.
+  { to: '/central', icon: Warehouse, label: 'Central do estoque' },
   { to: '/conferencia', icon: ClipboardCheck, label: 'Conferência' },
   { to: '/comparar-inventarios', icon: GitCompare, label: 'Comparar Inventários' },
   { to: '/consulta-erp', icon: Database, label: 'Consulta ao ERP' },

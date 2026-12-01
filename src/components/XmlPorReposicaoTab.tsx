@@ -145,11 +145,19 @@ interface Consulta {
   vendedor: number;
 }
 
-export function XmlPorReposicaoTab() {
+export function XmlPorReposicaoTab({
+  inventarioInicial,
+}: {
+  /**
+   * Abre já consultando este inventário. É como a Central do estoque abre a reposição
+   * de UMA mala sem fazer o gestor escolher de novo o que ele acabou de clicar.
+   */
+  inventarioInicial?: string;
+} = {}) {
   const { data: inventarios = [], isLoading: carregandoInventarios } =
     useInventariosParaXmlQuery();
 
-  const [inventarioId, setInventarioId] = useState<string>(NENHUM);
+  const [inventarioId, setInventarioId] = useState<string>(inventarioInicial ?? NENHUM);
   const [loja, setLoja] = useState<number>(LOJAS[LOJAS.length - 1].codigo);
   const [consulta, setConsulta] = useState<Consulta | null>(null);
 
@@ -374,6 +382,18 @@ export function XmlPorReposicaoTab() {
     }
     setConsulta({ inventarioId, loja, vendedor });
   };
+
+  // Consulta automática só uma vez, quando a lista chega: depois disso quem manda é o
+  // usuário, e trocar de inventário à mão não pode ser desfeito por este efeito.
+  const [abriuInicial, setAbriuInicial] = useState(false);
+  useEffect(() => {
+    if (!inventarioInicial || abriuInicial || inventarios.length === 0) return;
+    setAbriuInicial(true);
+    const escolhido = inventarios.find((i) => i.id === inventarioInicial);
+    const vendedor = Number(escolhido?.codigo_vendedor);
+    if (!escolhido || !Number.isFinite(vendedor)) return;
+    setConsulta({ inventarioId: inventarioInicial, loja, vendedor });
+  }, [inventarioInicial, abriuInicial, inventarios, loja]);
 
   const handleExportar = () => {
     if (!consulta || !inventario) return;

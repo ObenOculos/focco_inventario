@@ -1,4 +1,5 @@
 import { useState, useMemo, useCallback, useEffect } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { AppLayout } from '@/components/layout/AppLayout';
 import { PageHeader } from '@/components/PageHeader';
 import { supabase } from '@/integrations/supabase/client';
@@ -533,6 +534,24 @@ export default function Conferencia() {
     },
     [selectedInventario]
   );
+
+  // `?inventario=<id>` abre direto a revisão — é o caminho da Central do estoque, onde o
+  // gestor já escolheu a contagem a aprovar. O parâmetro é consumido na primeira vez:
+  // deixá-lo na URL reabriria o mesmo inventário a cada volta para a lista.
+  const [parametrosUrl, setParametrosUrl] = useSearchParams();
+  const inventarioDaUrl = parametrosUrl.get('inventario');
+  useEffect(() => {
+    if (!inventarioDaUrl || inventarios.length === 0) return;
+    const alvo = inventarios.find((i) => i.id === inventarioDaUrl);
+    if (alvo) void handleSelectInventario(alvo);
+    setParametrosUrl(
+      (p) => {
+        p.delete('inventario');
+        return p;
+      },
+      { replace: true }
+    );
+  }, [inventarioDaUrl, inventarios, handleSelectInventario, setParametrosUrl]);
 
   const itensRevisao: ItemRevisao[] = useMemo(() => {
     if (!selectedInventario) return [];
