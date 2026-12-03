@@ -33,6 +33,7 @@ import {
   RotateCcw,
   Search,
   Undo2,
+  X,
 } from 'lucide-react';
 import { useQueryClient } from '@tanstack/react-query';
 import { supabase } from '@/integrations/supabase/client';
@@ -90,6 +91,15 @@ import {
   reconciliarLinhas,
 } from '@/lib/reconciliacao';
 import { pecas } from '@/lib/reposicaoMala';
+import {
+  casaComSelecao,
+  categoriaDa,
+  SELECAO_VAZIA,
+  SEM_CATEGORIA,
+  temSelecao,
+  type SelecaoCategorias,
+} from '@/lib/categoriasProduto';
+import { FiltroCategorias } from '@/components/FiltroCategorias';
 
 type Modo = 'contagens' | 'movimento';
 type Recorte = 'diferencas' | 'tudo';
@@ -148,6 +158,7 @@ export function ConferirContagem({
   contagens,
   inventarioInicial,
   onAprovada,
+  onContagem,
 }: {
   codigo: string;
   nome: string;
@@ -157,13 +168,19 @@ export function ConferirContagem({
   inventarioInicial: string | null;
   /** Depois de aprovar: a página oferece o próximo passo, repor. */
   onAprovada: () => void;
+  /** Avisa a página que a contagem à mostra mudou (ela destaca na lista e guarda no link). */
+  onContagem: (id: string) => void;
 }) {
   const isMobile = useIsMobile();
   const queryClient = useQueryClient();
 
   const [idAtual, setIdAtual] = useState('');
   const [idAnterior, setIdAnterior] = useState('');
-  const [modo, setModo] = useState<Modo>('contagens');
+  // Abre em remessa/venda: a pergunta do dia a dia é "quanto deveria ter e quanto tem".
+  const [modo, setModo] = useState<Modo>('movimento');
+  /** Recorte por Marca › Tipo › Subtipo › Grupo — as mesmas colunas da planilha. */
+  const [selecao, setSelecao] = useState<SelecaoCategorias>(SELECAO_VAZIA);
+  const marca = selecao.marca;
   const [recorte, setRecorte] = useState<Recorte>('diferencas');
   const [busca, setBusca] = useState('');
   /** Correções ainda não gravadas: código → quantidade. */
@@ -187,8 +204,28 @@ export function ConferirContagem({
     setIdAnterior(contagens.find((c) => c.data_inventario < atual.data_inventario)?.id ?? '');
   }, [contagens, idAtual, inventarioInicial]);
 
+  // Clique na lista de contagens da página (fora daqui): troca a contagem à mostra.
+  // Com correção não salva, não troca — perder digitação em silêncio é pior que o clique
+  // não fazer nada; o seletor já avisa o motivo.
+  useEffect(() => {
+    if (!inventarioInicial || !idAtual || inventarioInicial === idAtual) return;
+    if (Object.keys(edicoes).length > 0) return;
+    const nova = contagens.find((c) => c.id === inventarioInicial);
+    if (!nova) return;
+    setIdAtual(nova.id);
+    setIdAnterior(contagens.find((c) => c.data_inventario < nova.data_inventario)?.id ?? '');
+  }, [inventarioInicial, idAtual, contagens, edicoes]);
+
   const atual = contagens.find((c) => c.id === idAtual) ?? null;
   const anterior = contagens.find((c) => c.id === idAnterior) ?? null;
+  /**
+   * "Mala vazia": parte do zero e soma todo o movimento do período — é como a planilha
+   * do Python faz ("mala vazia em 01/01"). Serve quando a contagem anterior não é
+   * confiável ou para ver o ano inteiro de uma vez.
+   */
+  const partidaVazia = idAnterior === MALA_VAZIA;
+  /** Há de onde partir a conta: uma contagem anterior ou a mala vazia. */
+  const temBase = !!anterior || partidaVazia;
   /** Só contagens mais antigas que a atual servem de comparação. */
   const candidatasAnterior = useMemo(
     () => (atual ? contagens.filter((c) => c.data_inventario < atual.data_inventario) : []),
@@ -197,6 +234,7 @@ export function ConferirContagem({
 
   const trocarAtual = (id: string) => {
     setIdAtual(id);
+    onContagem(id);
     setEdicoes({});
     const nova = contagens.find((c) => c.id === id);
     setIdAnterior(
@@ -204,19 +242,29 @@ export function ConferirContagem({
     );
   };
 
-  const comparacao = useComparacaoQuery(idAnterior || null, idAtual || null);
+  // `null` no lado A é o modo "primeiro inventário" da RPC: tudo parte de zero.
+  const comparacao = useComparacaoQuery(partidaVazia ? null : idAnterior || null, idAtual || null);
   const linhas = comparacao.data ?? SEM_LINHAS;
 
   // ── Remessa e venda do ERP (só no segundo modo) ────────────────────────────
-  const comMovimento = modo === 'movimento' && !!anterior && !!atual;
+  const comMovimento = modo === 'movimento' && temBase && !!atual;
   const consultaRegras = useErpRegrasQuery(comMovimento);
-  const janela = useMemo(
+  /** Período automático: do dia seguinte à contagem de partida até a contagem final. */
+  const janelaAuto = useMemo(
     () =>
-      anterior && atual
+      atual && anterior
         ? janelaDeReconciliacao(diaIso(anterior.data_inventario), diaIso(atual.data_inventario))
-        : null,
-    [anterior, atual]
+        : atual && partidaVazia
+          ? // Mala vazia: o ano da contagem final inteiro, como a planilha do Python.
+            { de: `${diaIso(atual.data_inventario).slice(0, 4)}-01-01`, ate: diaIso(atual.data_inventario) }
+          : null,
+    [anterior, atual, partidaVazia]
   );
+  /** Período digitado pelo gerente; `null` = o automático. Volta a ele ao trocar de contagem. */
+  const [periodo, setPeriodo] = useState<{ de: string; ate: string } | null>(null);
+  useEffect(() => setPeriodo(null), [idAnterior, idAtual]);
+  const janela = periodo ?? janelaAuto;
+  const periodoInvalido = !!periodo && !janelaValida(periodo);
   const codigoErp = Number(codigo);
 
   /**
@@ -266,7 +314,10 @@ export function ConferirContagem({
     comMovimento &&
     (consultaRegras.isLoading || consultaMov.isLoading || consultaFichas.isLoading);
   const erroMovimento = comMovimento ? (consultaRegras.error ?? consultaMov.error) : null;
-  const pronto = !comparacao.isLoading && !carregandoMovimento && !erroMovimento;
+  // Data inválida no meio da digitação: sem isto a tela mostraria "deveria = tinha",
+  // como se não houvesse remessa nem venda.
+  const pronto =
+    !comparacao.isLoading && !carregandoMovimento && !erroMovimento && !(comMovimento && periodoInvalido);
 
   const editavel = ehAguardando(atual?.status);
   const totalEdicoes = Object.keys(edicoes).length;
@@ -300,10 +351,46 @@ export function ConferirContagem({
     return { contou, base, faltam, sobram, valorFalta, bateu, produtos: todas.length };
   }, [todas, edicoes]);
 
-  const comDiferenca = useMemo(() => todas.filter((l) => l.diferenca !== 0).length, [todas]);
+  /**
+   * A mesma conta do resumo, por marca (Oben, Power, Core…). É a pergunta que o gerente
+   * faz com o vendedor na frente: "quantas da Oben deveria ter, quantas tem?".
+   */
+  /** Tipo, subtipo e grupo recortam o quadro por marca também; a marca não (senão ele teria uma linha só). */
+  const semMarca = useMemo(
+    () => todas.filter((l) => casaComSelecao(l, { ...selecao, marca: null })),
+    [todas, selecao]
+  );
+  const porMarca = useMemo(() => {
+    const grupos = new Map<string, LinhaMarca>();
+    const total: LinhaMarca = { marca: 'Total', tinha: 0, remessa: 0, venda: 0, deveria: 0, contou: 0 };
+    for (const l of semMarca) {
+      const nomeMarca = categoriaDa(l, 'marca');
+      const g = grupos.get(nomeMarca) ?? { marca: nomeMarca, tinha: 0, remessa: 0, venda: 0, deveria: 0, contou: 0 };
+      const contou = edicoes[l.codigo_auxiliar] ?? l.quantidade_b;
+      for (const alvo of [g, total]) {
+        alvo.tinha += l.quantidade_a;
+        alvo.remessa += l.remessa;
+        alvo.venda += l.venda;
+        alvo.deveria += l.esperado;
+        alvo.contou += contou;
+      }
+      grupos.set(nomeMarca, g);
+    }
+    // A maior marca primeiro; "sem cadastro" sempre no fim.
+    const linhasMarca = [...grupos.values()].sort((a, b) =>
+      a.marca === SEM_CATEGORIA ? 1 : b.marca === SEM_CATEGORIA ? -1 : b.deveria - a.deveria
+    );
+    return { linhas: linhasMarca, total };
+  }, [semMarca, edicoes]);
+
+  const daMarca = useMemo(
+    () => (marca ? semMarca.filter((l) => categoriaDa(l, 'marca') === marca) : semMarca),
+    [semMarca, marca]
+  );
+  const comDiferenca = useMemo(() => daMarca.filter((l) => l.diferenca !== 0).length, [daMarca]);
   const visiveis = useMemo(
-    () => (recorte === 'diferencas' ? todas.filter((l) => l.diferenca !== 0) : todas),
-    [todas, recorte]
+    () => (recorte === 'diferencas' ? daMarca.filter((l) => l.diferenca !== 0) : daMarca),
+    [daMarca, recorte]
   );
   const paginacao = usePagination({
     data: visiveis,
@@ -312,7 +399,11 @@ export function ConferirContagem({
     searchFields: CAMPOS_BUSCA,
   });
 
-  const rotuloAnterior = anterior ? diaCurto(anterior.data_inventario) : 'Antes';
+  const rotuloAnterior = anterior
+    ? diaCurto(anterior.data_inventario)
+    : partidaVazia
+      ? 'Início'
+      : 'Antes';
   const rotuloAtual = atual ? diaCurto(atual.data_inventario) : 'Agora';
   const movimentoNaTela = comMovimento && pronto;
 
@@ -499,54 +590,82 @@ export function ConferirContagem({
 
   return (
     <div className="space-y-6">
-      {/* O que comparar — duas escolhas, em frase. */}
+      {/* O que comparar. Três perguntas, cada uma com rótulo: de onde parte, até onde
+          vai e — no modo remessa/venda — de quando a quando contam as notas. O período
+          das notas vem preenchido com o automático e pode ser digitado. */}
       <Card>
         <CardContent className="space-y-4 p-5">
-          <div className="flex flex-col gap-3 md:flex-row md:items-center">
-            <span className="text-sm font-semibold">Contagem de</span>
-            <SeletorContagem
-              valor={idAtual}
-              opcoes={contagens}
-              onValor={trocarAtual}
-              rotulo="Contagem a conferir"
-              desabilitado={totalEdicoes > 0}
-            />
-            <span className="text-sm font-semibold">comparada com</span>
-            {candidatasAnterior.length > 0 ? (
+          <Segmentado<Modo>
+            nome="Forma de comparar"
+            valor={modo}
+            onValor={setModo}
+            opcoes={[
+              { valor: 'movimento', rotulo: 'Deveria ter × contou' },
+              { valor: 'contagens', rotulo: 'Uma contagem × outra' },
+            ]}
+          />
+
+          <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-[auto_auto_1fr]">
+            <Campo rotulo="Parte da contagem de">
               <SeletorContagem
                 valor={idAnterior}
                 opcoes={candidatasAnterior}
                 onValor={setIdAnterior}
-                rotulo="Contagem anterior"
+                rotulo="Contagem de partida"
+                desabilitado={totalEdicoes > 0}
+                comMalaVazia
+              />
+            </Campo>
+            <Campo rotulo="Até a contagem de">
+              <SeletorContagem
+                valor={idAtual}
+                opcoes={contagens}
+                onValor={trocarAtual}
+                rotulo="Contagem final"
                 desabilitado={totalEdicoes > 0}
               />
-            ) : (
-              <span className="text-sm text-muted-foreground">
-                nenhuma — é a primeira contagem desta mala
-              </span>
+            </Campo>
+            {modo === 'movimento' && janela && (
+              <Campo rotulo="Remessas e vendas no período">
+                <div className="flex flex-wrap items-center gap-2">
+                  <Input
+                    type="date"
+                    aria-label="Período: de"
+                    value={janela.de}
+                    onChange={(e) => setPeriodo({ de: e.target.value, ate: janela.ate })}
+                    className="w-40 tabular-nums"
+                  />
+                  <span className="text-sm text-muted-foreground">até</span>
+                  <Input
+                    type="date"
+                    aria-label="Período: até"
+                    value={janela.ate}
+                    onChange={(e) => setPeriodo({ de: janela.de, ate: e.target.value })}
+                    className="w-40 tabular-nums"
+                  />
+                  {periodo && (
+                    <Button variant="ghost" onClick={() => setPeriodo(null)}>
+                      <RotateCcw className="mr-1.5 h-4 w-4" />
+                      Automático
+                    </Button>
+                  )}
+                </div>
+              </Campo>
             )}
           </div>
 
-          <div className="flex flex-col gap-2 md:flex-row md:items-center md:gap-4">
-            <Segmentado<Modo>
-              nome="Forma de comparar"
-              valor={modo}
-              onValor={setModo}
-              opcoes={[
-                { valor: 'contagens', rotulo: 'Contagem × contagem' },
-                { valor: 'movimento', rotulo: '+ Remessa − Venda' },
-              ]}
-            />
-            <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
-              <Info className="h-3.5 w-3.5 shrink-0" />
-              {modo === 'movimento' && janela
-                ? `Soma o que foi enviado e tira o que foi vendido entre ${format(
-                    new Date(`${janela.de}T12:00:00`),
-                    'dd/MM'
-                  )} e ${format(new Date(`${janela.ate}T12:00:00`), 'dd/MM')}.`
-                : 'Compara uma contagem com a outra, peça a peça.'}
-            </p>
-          </div>
+          <p className="flex items-start gap-1.5 text-xs text-muted-foreground">
+            <Info className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+            {modo === 'movimento'
+              ? periodoInvalido
+                ? 'A data inicial precisa ser antes da final.'
+                : periodo
+                  ? 'Período escolhido à mão. "Automático" volta para o dia seguinte à contagem de partida até a contagem final.'
+                  : partidaVazia
+                    ? 'Mala vazia: deveria ter = remessas − vendas do período. O período começa em 1º de janeiro; mude as datas se quiser outro.'
+                    : 'Deveria ter = contagem de partida + remessas − vendas do período. O período já vem do dia seguinte à contagem de partida até a contagem final; mude as datas se quiser outro.'
+              : 'Compara uma contagem com a outra, peça a peça, sem remessa nem venda.'}
+          </p>
         </CardContent>
       </Card>
 
@@ -596,10 +715,10 @@ export function ConferirContagem({
         </Alert>
       )}
 
-      {modo === 'movimento' && !anterior && (
+      {modo === 'movimento' && !temBase && (
         <Alert variant="info">
           <AlertDescription>
-            Escolha uma contagem anterior: é dela que parte a conta do que deveria ter.
+            Escolha de onde partir a conta: uma contagem anterior ou a mala vazia.
           </AlertDescription>
         </Alert>
       )}
@@ -623,6 +742,34 @@ export function ConferirContagem({
         </Alert>
       )}
 
+      {/* A resposta numa frase, antes de qualquer número solto. */}
+      {movimentoNaTela && janela && (
+        <p className="rounded-2xl border bg-card p-4 text-base leading-relaxed">
+          De <strong>{format(new Date(`${janela.de}T12:00:00`), 'dd/MM')}</strong> a{' '}
+          <strong>{format(new Date(`${janela.ate}T12:00:00`), 'dd/MM')}</strong>, {nome.split(' ')[0]}{' '}
+          recebeu <strong className="tabular-nums">{fmt(porMarca.total.remessa)}</strong> e vendeu{' '}
+          <strong className="tabular-nums">{fmt(porMarca.total.venda)}</strong> unidades. Deveria ter{' '}
+          <strong className="tabular-nums">{fmt(porMarca.total.deveria)}</strong> e contou{' '}
+          <strong className="tabular-nums">{fmt(porMarca.total.contou)}</strong>
+          {porMarca.total.contou !== porMarca.total.deveria && (
+            <>
+              {' '}(
+              <span
+                className={`font-bold tabular-nums ${
+                  porMarca.total.contou < porMarca.total.deveria
+                    ? 'text-destructive-strong'
+                    : 'text-warning-strong'
+                }`}
+              >
+                {comSinal(porMarca.total.contou - porMarca.total.deveria)}
+              </span>
+              )
+            </>
+          )}
+          .
+        </p>
+      )}
+
       {/* Os quatro números que respondem "a mala está certa?". */}
       <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
         <Numero
@@ -632,21 +779,21 @@ export function ConferirContagem({
         />
         <Numero
           rotulo={movimentoNaTela ? 'Deveria ter' : `Tinha ${rotuloAnterior}`}
-          valor={pronto ? (anterior ? fmt(resumo.base) : '—') : null}
-          apoio={anterior ? 'unidades' : 'sem contagem anterior'}
+          valor={pronto ? (temBase ? fmt(resumo.base) : '—') : null}
+          apoio={temBase ? 'unidades' : 'sem contagem temBase'}
         />
         <Numero
           rotulo="Diferença"
-          valor={pronto ? (anterior ? comSinal(resumo.contou - resumo.base) : '—') : null}
+          valor={pronto ? (temBase ? comSinal(resumo.contou - resumo.base) : '—') : null}
           tom={
-            !pronto || !anterior || resumo.contou === resumo.base
+            !pronto || !temBase || resumo.contou === resumo.base
               ? undefined
               : resumo.contou < resumo.base
                 ? 'falta'
                 : 'sobra'
           }
           apoio={
-            anterior
+            temBase
               ? `faltam ${fmt(resumo.faltam)} · sobram ${fmt(resumo.sobram)} unidades${
                   resumo.valorFalta > 0 ? ` · ${reais(resumo.valorFalta)} em falta` : ''
                 }`
@@ -657,14 +804,29 @@ export function ConferirContagem({
           rotulo="Bateu"
           valor={
             pronto
-              ? anterior && resumo.produtos > 0
+              ? temBase && resumo.produtos > 0
                 ? `${Math.round((resumo.bateu / resumo.produtos) * 100)}%`
                 : '—'
               : null
           }
-          apoio={anterior ? `${fmt(resumo.bateu)} de ${pecas(resumo.produtos)}` : undefined}
+          apoio={temBase ? `${fmt(resumo.bateu)} de ${pecas(resumo.produtos)}` : undefined}
         />
       </div>
+
+      {pronto && temBase && porMarca.linhas.length > 0 && (
+        <ResumoPorMarca
+          linhas={porMarca.linhas}
+          total={porMarca.total}
+          comMovimento={movimentoNaTela}
+          rotuloAnterior={rotuloAnterior}
+          rotuloAtual={rotuloAtual}
+          marca={marca}
+          onMarca={(m) =>
+            // Trocar de marca solta tipo/subtipo/grupo que talvez nem existam na nova.
+            setSelecao((s) => ({ ...s, marca: s.marca === m ? null : m }))
+          }
+        />
+      )}
 
       {/* A tabela. */}
       <Card>
@@ -677,10 +839,16 @@ export function ConferirContagem({
                 onValor={setRecorte}
                 opcoes={[
                   { valor: 'diferencas', rotulo: `Só diferenças · ${fmt(comDiferenca)}` },
-                  { valor: 'tudo', rotulo: `Tudo · ${fmt(todas.length)}` },
+                  { valor: 'tudo', rotulo: `Tudo · ${fmt(daMarca.length)}` },
                 ]}
               />
               {atual && <StatusInventarioBadge status={atual.status} />}
+              {temSelecao(selecao) && (
+                <Button variant="ghost" size="sm" onClick={() => setSelecao(SELECAO_VAZIA)}>
+                  <X className="mr-1.5 h-3.5 w-3.5" aria-hidden="true" />
+                  Limpar filtros
+                </Button>
+              )}
             </div>
             <div className="flex flex-wrap items-center gap-2">
               <div className="relative min-w-0 flex-1 lg:w-72 lg:flex-none">
@@ -726,6 +894,18 @@ export function ConferirContagem({
                 </DropdownMenu>
               )}
             </div>
+          </div>
+
+          {/* Marca › Tipo › Subtipo › Grupo, encadeados: escolher OBEN faz o Tipo oferecer
+              só o que existe dentro de OBEN. As mesmas colunas da planilha. */}
+          <div className="flex flex-wrap items-center gap-2">
+            <FiltroCategorias
+              linhas={todas}
+              selecao={selecao}
+              onSelecao={setSelecao}
+              comSeparador={false}
+              quantidadeDa={(l: LinhaExibida) => l.quantidade_b}
+            />
           </div>
 
           {!pronto ? (
@@ -908,18 +1088,139 @@ export function ConferirContagem({
   );
 }
 
+const MALA_VAZIA = '__mala_vazia__';
+
+interface LinhaMarca {
+  marca: string;
+  tinha: number;
+  remessa: number;
+  venda: number;
+  deveria: number;
+  contou: number;
+}
+
+/**
+ * Uma linha por marca. Clicar filtra a tabela de peças embaixo — do "faltam 12 da
+ * Oben" direto para quais são.
+ */
+function ResumoPorMarca({
+  linhas,
+  total,
+  comMovimento,
+  rotuloAnterior,
+  rotuloAtual,
+  marca,
+  onMarca,
+}: {
+  linhas: LinhaMarca[];
+  total: LinhaMarca;
+  comMovimento: boolean;
+  rotuloAnterior: string;
+  rotuloAtual: string;
+  marca: string | null;
+  onMarca: (m: string) => void;
+}) {
+  const celula = 'px-3 py-2.5 text-right tabular-nums';
+  const linha = (l: LinhaMarca, eTotal = false) => {
+    const dif = l.contou - l.deveria;
+    const ativa = marca === l.marca;
+    return (
+      <tr
+        key={l.marca}
+        className={`border-t border-border/60 ${eTotal ? 'bg-muted/40 font-semibold' : ''} ${
+          ativa ? 'bg-primary/5' : ''
+        }`}
+      >
+        <td className="px-3 py-1.5 text-left">
+          {eTotal ? (
+            <span className="px-2">Total</span>
+          ) : (
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() => onMarca(l.marca)}
+              aria-pressed={ativa}
+              className={`font-semibold ${ativa ? 'text-primary' : ''}`}
+            >
+              {l.marca}
+            </Button>
+          )}
+        </td>
+        <td className={celula}>{fmt(l.tinha)}</td>
+        {comMovimento && (
+          <>
+            <td className={`${celula} text-muted-foreground`}>{l.remessa ? `+${fmt(l.remessa)}` : '·'}</td>
+            <td className={`${celula} text-muted-foreground`}>{l.venda ? `−${fmt(l.venda)}` : '·'}</td>
+            <td className={`${celula} font-semibold`}>{fmt(l.deveria)}</td>
+          </>
+        )}
+        <td className={`${celula} font-semibold`}>{fmt(l.contou)}</td>
+        <td className={celula}>
+          <Diferenca valor={dif} />
+        </td>
+      </tr>
+    );
+  };
+
+  return (
+    <Card>
+      <CardContent className="space-y-3 p-5">
+        <h3 className="font-semibold">Por marca</h3>
+        <div className="overflow-x-auto rounded-xl border border-border/80">
+          <table className="w-full text-sm">
+            <thead className="bg-muted/40 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+              <tr>
+                <th className="px-5 py-2.5 text-left">Marca</th>
+                <th className="px-3 py-2.5 text-right">Tinha {rotuloAnterior}</th>
+                {comMovimento && (
+                  <>
+                    <th className="px-3 py-2.5 text-right">+ Remessa</th>
+                    <th className="px-3 py-2.5 text-right">− Venda</th>
+                    <th className="px-3 py-2.5 text-right">= Deveria</th>
+                  </>
+                )}
+                <th className="px-3 py-2.5 text-right">Contou {rotuloAtual}</th>
+                <th className="px-3 py-2.5 text-right">Diferença</th>
+              </tr>
+            </thead>
+            <tbody>
+              {linhas.map((l) => linha(l))}
+              {linhas.length > 1 && linha(total, true)}
+            </tbody>
+          </table>
+        </div>
+        <p className="text-xs text-muted-foreground">
+          Em unidades. Clique numa marca para ver só as peças dela na lista abaixo.
+        </p>
+      </CardContent>
+    </Card>
+  );
+}
+
+function Campo({ rotulo, children }: { rotulo: string; children: React.ReactNode }) {
+  return (
+    <div className="space-y-1.5">
+      <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">{rotulo}</p>
+      {children}
+    </div>
+  );
+}
+
 function SeletorContagem({
   valor,
   opcoes,
   onValor,
   rotulo,
   desabilitado,
+  comMalaVazia,
 }: {
   valor: string;
   opcoes: InventarioOpcao[];
   onValor: (id: string) => void;
   rotulo: string;
   desabilitado?: boolean;
+  /** Oferece "Mala vazia" como ponto de partida, no fim da lista. */
+  comMalaVazia?: boolean;
 }) {
   return (
     <Select value={valor} onValueChange={onValor} disabled={desabilitado}>
@@ -936,6 +1237,7 @@ function SeletorContagem({
             {diaLongo(o.data_inventario)} · {rotuloStatusInventario(o.status)}
           </SelectItem>
         ))}
+        {comMalaVazia && <SelectItem value={MALA_VAZIA}>Mala vazia (começa do zero)</SelectItem>}
       </SelectContent>
     </Select>
   );

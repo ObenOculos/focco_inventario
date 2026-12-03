@@ -8,6 +8,8 @@ import { PageHeader } from '@/components/PageHeader';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import { useVendedoresQuery } from '@/hooks/useVendedoresQuery';
+import { useInventariosOpcoesQuery } from '@/hooks/useCompararInventariosQuery';
+import { StatusInventarioBadge } from '@/components/StatusInventarioBadge';
 import { useInventariosAguardandoQuery } from '@/hooks/useDashboardQuery';
 import { opcoesMovimentos } from '@/hooks/useConsultaErpQuery';
 import { opcoesItensContados, useCatalogoDeGradesQuery } from '@/hooks/useReposicaoMalaQuery';
@@ -416,8 +418,77 @@ export default function CentralEstoque() {
             </div>
           )}
         </section>
+
+        {/* 4 · Todas as contagens, da mais nova para a mais antiga */}
+        <UltimasContagens />
       </div>
     </AppLayout>
+  );
+}
+
+const CONTAGENS_RESUMIDAS = 8;
+
+/**
+ * Todas as contagens de todos os vendedores, por data. Era a lista que a Conferência
+ * dava e que sumiu do menu com ela; sem isto, ver uma contagem antiga exigia saber de
+ * quem era. Clicar abre a mala do vendedor já naquela contagem.
+ */
+function UltimasContagens() {
+  const navigate = useNavigate();
+  const { data: contagens, isLoading, isError } = useInventariosOpcoesQuery();
+  const [todas, setTodas] = useState(false);
+  const lista = contagens ?? [];
+  const visiveis = todas ? lista : lista.slice(0, CONTAGENS_RESUMIDAS);
+
+  return (
+    <section aria-labelledby="ultimas" className="space-y-3 rounded-2xl border bg-card p-4">
+      <h2 id="ultimas" className="text-lg font-semibold">
+        Últimas contagens
+      </h2>
+      {isError ? (
+        <p className="rounded-xl bg-destructive-subtle p-4 text-sm text-destructive-strong">
+          Não foi possível carregar as contagens. Tente atualizar.
+        </p>
+      ) : isLoading ? (
+        <div className="space-y-2">
+          {Array.from({ length: 4 }).map((_, i) => (
+            <Skeleton key={i} className="h-12" />
+          ))}
+        </div>
+      ) : lista.length === 0 ? (
+        <p className="rounded-xl bg-muted p-4 text-sm text-muted-foreground">
+          Nenhuma contagem ainda.
+        </p>
+      ) : (
+        <>
+          <ul className="space-y-1.5">
+            {visiveis.map((c) => (
+              <li key={c.id}>
+                <button
+                  type="button"
+                  onClick={() =>
+                    navigate(`/central/mala/${c.codigo_vendedor}?aba=conferir&inventario=${c.id}`)
+                  }
+                  className="flex w-full items-center gap-3 rounded-xl border border-border/80 px-3 py-2.5 text-left transition-colors hover:border-primary/40 hover:bg-accent/60"
+                >
+                  <span className="w-24 shrink-0 font-semibold tabular-nums">
+                    {format(new Date(c.data_inventario), 'dd/MM/yyyy')}
+                  </span>
+                  <span className="min-w-0 flex-1 truncate">{c.nome_vendedor}</span>
+                  <StatusInventarioBadge status={c.status} className="shrink-0" />
+                  <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+                </button>
+              </li>
+            ))}
+          </ul>
+          {lista.length > CONTAGENS_RESUMIDAS && (
+            <Button variant="outline" className="w-full" onClick={() => setTodas((t) => !t)}>
+              {todas ? 'Mostrar menos' : `Ver todas as ${fmt(lista.length)} contagens`}
+            </Button>
+          )}
+        </>
+      )}
+    </section>
   );
 }
 

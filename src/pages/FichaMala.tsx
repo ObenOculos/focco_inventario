@@ -14,6 +14,7 @@ import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { differenceInCalendarDays, format } from 'date-fns';
 import { ArrowLeft, Check, MessageCircle, PackageSearch } from 'lucide-react';
 import { AppLayout } from '@/components/layout/AppLayout';
+import { StatusInventarioBadge } from '@/components/StatusInventarioBadge';
 import { PageHeader } from '@/components/PageHeader';
 import { PageLoader } from '@/components/PageLoader';
 import { Card, CardContent } from '@/components/ui/card';
@@ -71,11 +72,17 @@ export default function FichaMala() {
       : passos.repor === 'agora'
         ? 'repor'
         : 'conferir';
-  const irPara = (nova: Aba) => {
+  const irPara = (nova: Aba, inventario?: string) => {
     const p = new URLSearchParams(searchParams);
     p.set('aba', nova);
+    if (inventario) p.set('inventario', inventario);
     setSearchParams(p, { replace: true });
   };
+
+  /** A contagem à mostra na conferência — a mesma regra de abertura do ConferirContagem. */
+  const pedida = searchParams.get('inventario');
+  const contagemAberta =
+    contagens.find((c) => c.id === pedida)?.id ?? aguardando?.id ?? ultima?.id ?? null;
 
   if (carregandoOpcoes) return <PageLoader />;
 
@@ -154,6 +161,38 @@ export default function FichaMala() {
           />
         </nav>
 
+        {/* Todas as contagens do vendedor, à vista: antes só existiam dentro do seletor,
+            e o gerente não achava as outras. Clicar abre a conferência daquela contagem. */}
+        {contagens.length > 0 && (
+          <section aria-labelledby="contagens" className="space-y-2">
+            <h2 id="contagens" className="text-sm font-semibold text-muted-foreground">
+              Contagens de {nome.split(' ')[0]} · {contagens.length}
+            </h2>
+            <ul className="flex gap-2 overflow-x-auto pb-1">
+              {contagens.map((c) => {
+                const aberta = aba === 'conferir' && c.id === contagemAberta;
+                return (
+                  <li key={c.id} className="shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => irPara('conferir', c.id)}
+                      aria-pressed={aberta}
+                      className={`flex flex-col items-start gap-1 rounded-xl border px-3 py-2 text-left transition-colors hover:border-primary/50 ${
+                        aberta ? 'border-2 border-primary bg-primary/5' : 'border-border/80 bg-card'
+                      }`}
+                    >
+                      <span className="font-semibold tabular-nums">
+                        {format(new Date(c.data_inventario), 'dd/MM/yyyy')}
+                      </span>
+                      <StatusInventarioBadge status={c.status} />
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          </section>
+        )}
+
         {contagens.length === 0 ? (
           <Card>
             <CardContent className="flex flex-col items-center gap-3 py-12 text-center">
@@ -168,8 +207,9 @@ export default function FichaMala() {
             codigo={codigo}
             nome={nome}
             contagens={contagens}
-            inventarioInicial={searchParams.get('inventario')}
+            inventarioInicial={pedida}
             onAprovada={() => irPara('repor')}
+            onContagem={(id) => id !== pedida && irPara('conferir', id)}
           />
         ) : aprovada ? (
           <>
