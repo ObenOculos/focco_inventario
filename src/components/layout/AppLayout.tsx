@@ -4,7 +4,6 @@ import { useAuth } from '@/contexts/AuthContext';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import {
   ChartColumn,
-  LayoutDashboard,
   Warehouse,
   ClipboardList,
   LogOut,
@@ -87,9 +86,9 @@ const VENDEDOR_LINKS: NavLink[] = [
 ];
 
 const GERENTE_LINKS: NavLink[] = [
-  { to: '/dashboard', icon: LayoutDashboard, label: 'Dashboard' },
-  // Logo depois do Dashboard: é a tela que o gestor abre para ver o estoque e agir na
-  // mala, e precisa caber entre os quatro atalhos da barra inferior do celular.
+  // A Central é a porta de entrada do gerente (login e logo levam para ela). O Dashboard
+  // saiu do menu: fila de aprovação, malas sem contar e aprovados recentes já estão na
+  // Central e na página de cada mala. A rota continua viva para links salvos.
   { to: '/central', icon: Warehouse, label: 'Central do estoque' },
   // Conferência e Comparar Inventários saíram do menu: conferir, aprovar e comparar
   // agora se faz na página de cada mala (Central → mala). As rotas continuam vivas para
@@ -253,7 +252,7 @@ export function AppLayout({ children, semBarraInferior = false }: AppLayoutProps
 
   const marca = (
     <Link
-      to={isGerente ? '/dashboard' : '/inventario'}
+      to={isGerente ? '/central' : '/inventario'}
       className={`flex items-center ${colapsada ? 'justify-center' : 'gap-3 px-1.5'}`}
     >
       <div className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-primary shadow-xs">
@@ -280,7 +279,7 @@ export function AppLayout({ children, semBarraInferior = false }: AppLayoutProps
           >
             {mobileMenuOpen ? <X size={20} /> : <Menu size={20} />}
           </button>
-          <Link to={isGerente ? '/dashboard' : '/inventario'} className="flex items-center gap-2.5">
+          <Link to={isGerente ? '/central' : '/inventario'} className="flex items-center gap-2.5">
             <div className="flex size-8 items-center justify-center rounded-xl bg-primary">
               <QrCode className="text-primary-foreground" size={18} />
             </div>

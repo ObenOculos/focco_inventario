@@ -35,7 +35,7 @@ const HomeRedirect = () => {
     return <Navigate to="/auth" replace />;
   }
 
-  const redirectPath = profile?.role === 'vendedor' ? '/inventario' : '/dashboard';
+  const redirectPath = profile?.role === 'vendedor' ? '/inventario' : '/central';
   return <Navigate to={redirectPath} replace />;
 };
 

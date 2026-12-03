@@ -41,7 +41,7 @@ export function ProtectedRoute({ children, allowedRoles }: ProtectedRouteProps) 
   }
 
   if (allowedRoles && !allowedRoles.includes(profile.role)) {
-    const redirectPath = profile.role === 'vendedor' ? '/inventario' : '/dashboard';
+    const redirectPath = profile.role === 'vendedor' ? '/inventario' : '/central';
     return <Navigate to={redirectPath} replace />;
   }
 

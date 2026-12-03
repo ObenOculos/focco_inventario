@@ -29,7 +29,7 @@ export default function Auth() {
 
   useEffect(() => {
     if (user) {
-      navigate('/dashboard');
+      navigate('/central');
     }
   }, [user, navigate]);
 
@@ -49,7 +49,7 @@ export default function Auth() {
           }
         } else {
           toast.success('Login realizado com sucesso!');
-          navigate('/dashboard');
+          navigate('/central');
         }
       } else {
         const validated = signupSchema.parse({ email, password, nome });
