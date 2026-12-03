@@ -653,3 +653,24 @@ export function selecaoInicial(linhas: readonly LinhaReposicao[]): Map<string, n
  */
 export const excedeDisponivel = (l: LinhaReposicao, quantidade: number) =>
   quantidade > l.disponivel;
+
+/**
+ * O vocabulário do Erick para quantidade, num lugar só: **peça** é o produto distinto
+ * (código auxiliar), **unidade** é a quantidade física. "Repor 1 peça (2 unidades)".
+ *
+ * Existe porque a mesma tela chegou a dizer "2 peças", "1 produtos · 2 peças",
+ * "1 item · 2 unidades" e "2 un" para o mesmo pedido — e quatro palavras para uma
+ * coisa fazem o leitor procurar quatro coisas.
+ */
+export function pecas(n: number): string {
+  return `${n.toLocaleString('pt-BR')} ${n === 1 ? 'peça' : 'peças'}`;
+}
+
+export function unidades(n: number): string {
+  return `${n.toLocaleString('pt-BR')} ${n === 1 ? 'unidade' : 'unidades'}`;
+}
+
+/** "1 peça (2 unidades)". */
+export function pecasEUnidades(nPecas: number, nUnidades: number): string {
+  return `${pecas(nPecas)} (${unidades(nUnidades)})`;
+}

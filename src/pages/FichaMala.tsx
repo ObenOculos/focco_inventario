@@ -419,10 +419,15 @@ export default function FichaMala() {
 
             {/* Os quatro números que respondem "a mala está certa?". */}
             <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
-              <Numero rotulo={`Contou ${rotuloAtual}`} valor={pronto ? fmt(resumo.contou) : '…'} />
+              <Numero
+                rotulo={`Contou ${rotuloAtual}`}
+                valor={pronto ? fmt(resumo.contou) : '…'}
+                apoio={pronto ? 'unidades' : undefined}
+              />
               <Numero
                 rotulo={movimentoNaTela ? 'Deveria ter' : `Tinha ${rotuloAnterior}`}
                 valor={pronto ? (anterior ? fmt(resumo.base) : '—') : '…'}
+                apoio={pronto && anterior ? 'unidades' : undefined}
               />
               <Numero
                 rotulo="Diferença"
@@ -436,7 +441,7 @@ export default function FichaMala() {
                 }
                 apoio={
                   pronto && anterior
-                    ? `faltam ${fmt(resumo.faltam)} · sobram ${fmt(resumo.sobram)}${
+                    ? `faltam ${fmt(resumo.faltam)} · sobram ${fmt(resumo.sobram)} unidades${
                         resumo.valorFalta > 0 ? ` · ${reais(resumo.valorFalta)} em falta` : ''
                       }`
                     : undefined
@@ -453,7 +458,7 @@ export default function FichaMala() {
                 }
                 apoio={
                   pronto && anterior
-                    ? `${fmt(resumo.bateu)} de ${fmt(resumo.produtos)} produtos`
+                    ? `${fmt(resumo.bateu)} de ${fmt(resumo.produtos)} peças`
                     : undefined
                 }
               />
@@ -499,7 +504,7 @@ export default function FichaMala() {
                         ? 'Nada encontrado com essa busca.'
                         : recorte === 'diferencas'
                           ? 'Nenhuma diferença. Tudo bateu.'
-                          : 'Nenhum produto nesta comparação.'}
+                          : 'Nenhuma peça nesta comparação.'}
                     </p>
                     {busca ? (
                       <Button variant="outline" onClick={() => setBusca('')}>
@@ -590,7 +595,7 @@ export default function FichaMala() {
                     endIndex={paginacao.endIndex}
                     onPageChange={paginacao.onPageChange}
                     onItemsPerPageChange={paginacao.onItemsPerPageChange}
-                    unidade="produtos"
+                    unidade="peças"
                   />
                 )}
               </CardContent>

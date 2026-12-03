@@ -9,6 +9,7 @@
 
 import { parseISO } from 'date-fns';
 import {
+  pecasEUnidades,
   RECORTE_PADRAO,
   selecaoInicial,
   semRuido,
@@ -292,8 +293,10 @@ export interface GiroMala {
   vendeu: number;
   /** O que a mala tem pela contagem, já sem acessório nem cor inativa. */
   tem: number;
-  /** Peças do pedido pronto: as que a loja tem para mandar. */
+  /** UNIDADES do pedido pronto: as que a loja tem para mandar. */
   repor: number;
+  /** PEÇAS (produtos distintos) do pedido pronto — "Repor 1 peça (2 unidades)". */
+  reporPecas: number;
   /** Peças que a venda pede mas a loja não tem — viram pergunta de compra, não remessa. */
   semSaldo: number;
   /** Quantos meses de venda o que está na mala cobre. `null` sem venda. */
@@ -314,11 +317,13 @@ export function giroDaMala(reposicao: Reposicao): GiroMala {
   }
   let repor = 0;
   // `linhas`, não `base`: é exatamente a seleção com que a Reposição abre.
-  for (const q of selecaoInicial(reposicao.linhas).values()) repor += q;
+  const selecao = selecaoInicial(reposicao.linhas);
+  for (const q of selecao.values()) repor += q;
   return {
     vendeu,
     tem,
     repor,
+    reporPecas: selecao.size,
     semSaldo,
     meses: vendeu > 0 ? tem / vendeu : null,
     semVenda: vendeu === 0 && tem > 0,
@@ -397,7 +402,7 @@ export function cicloDaMala(
       : !giro
         ? 'Calculando pela venda…'
         : giro.repor > 0
-          ? `${giro.repor.toLocaleString('pt-BR')} ${giro.repor === 1 ? 'peça' : 'peças'} pela venda de 30 dias`
+          ? `${pecasEUnidades(giro.reporPecas, giro.repor)} pela venda de 30 dias`
           : 'Nada a repor pela venda do mês',
   };
 

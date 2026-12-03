@@ -26,7 +26,7 @@ import { useVendedoresQuery } from '@/hooks/useVendedoresQuery';
 import { useInventariosAguardandoQuery } from '@/hooks/useDashboardQuery';
 import { opcoesMovimentos } from '@/hooks/useConsultaErpQuery';
 import { opcoesItensContados, useCatalogoDeGradesQuery } from '@/hooks/useReposicaoMalaQuery';
-import { DIAS_DE_COBERTURA, montarReposicao } from '@/lib/reposicaoMala';
+import { DIAS_DE_COBERTURA, montarReposicao, pecas, pecasEUnidades, unidades } from '@/lib/reposicaoMala';
 import {
   useEstoqueExternoQuery,
   useEstoqueInternoQuery,
@@ -101,7 +101,7 @@ type Filtro = PassoMala | 'repor' | 'sem-venda';
 
 const ROTULO_FILTRO: Record<Filtro, string> = {
   ...ROTULO_PASSO,
-  repor: 'Peças a repor',
+  repor: 'A repor',
   'sem-venda': 'Sem venda em 30 dias',
 };
 
@@ -245,15 +245,17 @@ export default function CentralEstoque() {
   const giro = useGiroDasMalas(central?.malas);
 
   const totaisDeVenda = useMemo(() => {
-    let pecas = 0;
+    let qtdPecas = 0;
+    let qtdUnidades = 0;
     let malasARepor = 0;
     let semVenda = 0;
     for (const g of giro.giros.values()) {
-      pecas += g.repor;
+      qtdPecas += g.reporPecas;
+      qtdUnidades += g.repor;
       if (g.repor > 0) malasARepor += 1;
       if (g.semVenda) semVenda += 1;
     }
-    return { pecas, malasARepor, semVenda };
+    return { pecas: qtdPecas, unidades: qtdUnidades, malasARepor, semVenda };
   }, [giro.giros]);
 
   const contagemPorPasso = useMemo(() => {
@@ -440,7 +442,7 @@ export default function CentralEstoque() {
                   giro.falhou
                     ? 'ERP fora do ar'
                     : giro.pronto
-                      ? `em ${totaisDeVenda.malasARepor} ${totaisDeVenda.malasARepor === 1 ? 'mala' : 'malas'}`
+                      ? `${unidades(totaisDeVenda.unidades)} em ${totaisDeVenda.malasARepor} ${totaisDeVenda.malasARepor === 1 ? 'mala' : 'malas'}`
                       : 'calculando a venda…'
                 }
                 tom="repor"
@@ -676,7 +678,7 @@ function ProximoPasso({ etapa, giro }: { etapa: EtapaCiclo | null; giro: GiroMal
           ? 'Acertar com o ERP'
           : etapa === 'repor'
             ? giro && giro.repor > 0
-              ? `Repor ${fmt(giro.repor)}`
+              ? `Repor ${pecas(giro.reporPecas)}`
               : 'Repor'
             : 'Em dia';
   return (
@@ -1048,7 +1050,10 @@ function PainelMala({
             desabilitado: semContagem,
           },
           repor: {
-            rotulo: giro && giro.repor > 0 ? `Repor ${fmt(giro.repor)} peças` : 'Repor a mala',
+            rotulo:
+              giro && giro.repor > 0
+                ? `Repor ${pecasEUnidades(giro.reporPecas, giro.repor)}`
+                : 'Repor a mala',
             curto: 'Repor',
             icone: PackagePlus,
             onClick: onRepor,
