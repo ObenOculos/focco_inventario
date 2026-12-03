@@ -9,6 +9,7 @@
 
 import { parseISO } from 'date-fns';
 import {
+  pecas,
   pecasEUnidades,
   RECORTE_PADRAO,
   selecaoInicial,
@@ -30,15 +31,6 @@ export const DIAS_ATENCAO = 30;
 export const DIAS_VENCIDA = 90;
 
 /**
- * Diferença ERP × contagem a partir da qual a mala vai para "Conferir".
- *
- * 30% e não 0%: a contagem é uma foto de outra data, e o ERP é de hoje — remessas e
- * vendas depois da contagem já abrem uma diferença honesta. Abaixo disso o alerta
- * apareceria em quase toda mala e deixaria de dizer alguma coisa.
- */
-export const DIFERENCA_RELEVANTE = 0.3;
-
-/**
  * O estoque do grupo é de ÓCULOS. Estojo e flanela somam ~66 mil peças no depósito —
  * mais que os próprios óculos — e misturá-los faria o cartão contar brinde como produto.
  */
@@ -46,12 +38,11 @@ export function ehOculos(tipo: string | null | undefined): boolean {
   return (tipo ?? '').toUpperCase().startsWith('OCULOS');
 }
 
-export type PassoMala = 'aprovar' | 'contar' | 'conferir' | 'em-dia';
+export type PassoMala = 'aprovar' | 'contar' | 'em-dia';
 
 export const ROTULO_PASSO: Record<PassoMala, string> = {
   aprovar: 'Aprovar contagem',
   contar: 'Pedir contagem',
-  conferir: 'ERP × contagem',
   'em-dia': 'Em dia',
 };
 
@@ -84,8 +75,6 @@ export interface LinhaMala {
   codigo_vendedor: string;
   nome: string;
   telefone: string | null;
-  /** Óculos na mala segundo o ERP, hoje. `null` = o ERP não tem este terceiro. */
-  erp: number | null;
   contado: number | null;
   dataContagem: string | null;
   diasDesdeContagem: number | null;
@@ -94,15 +83,11 @@ export interface LinhaMala {
   inventarioAprovado: string | null;
   /** A contagem mais antiga ainda à espera do gerente. */
   aguardando: ContagemAguardando | null;
-  /** (ERP − contado) / maior dos dois. `null` quando falta um dos lados. */
-  diferenca: number | null;
   passo: PassoMala;
 }
 
 export interface ResumoCentral {
   malas: LinhaMala[];
-  /** Terceiros com saldo no ERP que não são vendedor ativo no app (inclui a própria empresa). */
-  foraDoApp: { quantidade: number; terceiros: number };
 }
 
 const UM_DIA = 24 * 60 * 60 * 1000;
@@ -121,34 +106,25 @@ function idadeDe(dias: number | null): IdadeContagem {
 /**
  * A ordem das regras é a ordem do que o gestor precisa fazer primeiro:
  *
- *   1. Contagem esperando aprovação — sem aprovar, a contagem nova nem entra na conta;
- *      decidir "conferir" ou "contar" antes disso seria julgar a mala pela foto velha.
- *   2. Contagem vencida ou inexistente — qualquer comparação seria contra um número
- *      que já não descreve a mala.
- *   3. ERP e contagem longe demais — alguma nota (remessa, retorno, venda) não bate.
- *   4. Em dia.
+ *   1. Contagem esperando aprovação — sem aprovar, a contagem nova nem entra na conta.
+ *   2. Contagem vencida ou inexistente — qualquer conta seria contra um número que já
+ *      não descreve a mala.
+ *   3. Em dia.
+ *
+ * O saldo do ERP NÃO decide nada aqui (decisão do Erick, 2026-12-03): a conferência é
+ * contagem, remessa e venda. O retorno de remessa não é controlado pelo app, então o
+ * saldo do ERP por terceiro não fecha com a mala e só gerava alarme falso.
  */
-function decidirPasso(
-  aguardando: ContagemAguardando | null,
-  idade: IdadeContagem,
-  diferenca: number | null,
-  erp: number | null,
-  contado: number | null
-): PassoMala {
+function decidirPasso(aguardando: ContagemAguardando | null, idade: IdadeContagem): PassoMala {
   if (aguardando) return 'aprovar';
   if (idade === 'vencida' || idade === 'nunca') return 'contar';
-  // ERP zerado com peças contadas também é divergência, e não cabe na razão (divide
-  // por zero do lado do ERP só quando os dois são zero).
-  if (diferenca !== null && Math.abs(diferenca) >= DIFERENCA_RELEVANTE) return 'conferir';
-  if ((erp ?? 0) === 0 && (contado ?? 0) > 0) return 'conferir';
   return 'em-dia';
 }
 
-const PRIORIDADE: Record<PassoMala, number> = { aprovar: 0, contar: 1, conferir: 2, 'em-dia': 3 };
+const PRIORIDADE: Record<PassoMala, number> = { aprovar: 0, contar: 1, 'em-dia': 2 };
 
 export function montarCentral(
   vendedores: VendedorDaCentral[],
-  erpPorTerceiro: Map<number, number>,
   contagens: ContagemAprovada[],
   aguardando: ContagemAguardando[],
   hoje: Date = new Date()
@@ -161,60 +137,40 @@ export function montarCentral(
     if (!aguardandoPor.has(a.codigo_vendedor)) aguardandoPor.set(a.codigo_vendedor, a);
   }
 
-  const terceirosNaLista = new Set<number>();
   const malas: LinhaMala[] = [];
 
   for (const v of vendedores) {
-    // Sem código não há como achar a mala no ERP nem casar a contagem — o cadastro
-    // de Vendedores é onde isso se corrige, não aqui.
+    // Sem código não há como casar a contagem nem buscar a venda — o cadastro de
+    // Vendedores é onde isso se corrige, não aqui.
     if (!v.ativo || !v.codigo_vendedor) continue;
-    const codigoErp = Number(v.codigo_vendedor);
-    const temCodigoErp = Number.isFinite(codigoErp);
-    if (temCodigoErp) terceirosNaLista.add(codigoErp);
-
-    const erp = temCodigoErp ? (erpPorTerceiro.get(codigoErp) ?? 0) : null;
     const c = contagemPor.get(v.codigo_vendedor) ?? null;
     const dias = c ? diasDesde(c.data_inventario, hoje) : null;
     const idade = idadeDe(dias);
     const contado = c ? c.quantidade : null;
-    const maior = Math.max(erp ?? 0, contado ?? 0);
-    const diferenca =
-      erp !== null && contado !== null && maior > 0 ? (erp - contado) / maior : null;
     const ag = aguardandoPor.get(v.codigo_vendedor) ?? null;
 
     malas.push({
       codigo_vendedor: v.codigo_vendedor,
       nome: v.nome,
       telefone: v.telefone,
-      erp,
       contado,
       dataContagem: c?.data_inventario ?? null,
       diasDesdeContagem: dias,
       idade,
       inventarioAprovado: c?.inventario_id ?? null,
       aguardando: ag,
-      diferenca,
-      passo: decidirPasso(ag, idade, diferenca, erp, contado),
+      passo: decidirPasso(ag, idade),
     });
   }
 
   malas.sort(
     (a, b) =>
       PRIORIDADE[a.passo] - PRIORIDADE[b.passo] ||
-      (b.erp ?? 0) - (a.erp ?? 0) ||
+      (b.contado ?? 0) - (a.contado ?? 0) ||
       a.nome.localeCompare(b.nome, 'pt-BR')
   );
 
-  let quantidade = 0;
-  let terceiros = 0;
-  for (const [cod, q] of erpPorTerceiro) {
-    // Saldo negativo é furo de nota no ERP, não mercadoria — somá-lo esconderia peças reais.
-    if (terceirosNaLista.has(cod) || q <= 0) continue;
-    quantidade += q;
-    terceiros += 1;
-  }
-
-  return { malas, foraDoApp: { quantidade, terceiros } };
+  return { malas };
 }
 
 /**
@@ -256,18 +212,6 @@ export function somarContagens(
     }
   }
   return [...por.values()];
-}
-
-/** Soma o saldo do ERP por terceiro, só óculos. */
-export function somarErpPorTerceiro(
-  linhas: { terceiro_cod: number | null; tipo: string; quantidade: number }[]
-): Map<number, number> {
-  const por = new Map<number, number>();
-  for (const l of linhas) {
-    if (l.terceiro_cod === null || !ehOculos(l.tipo)) continue;
-    por.set(l.terceiro_cod, (por.get(l.terceiro_cod) ?? 0) + l.quantidade);
-  }
-  return por;
 }
 
 /**
@@ -331,20 +275,16 @@ export function giroDaMala(reposicao: Reposicao): GiroMala {
 }
 
 /**
- * O ciclo mensal da mala — o "acerto de mala" — em quatro etapas, na ordem em que
- * precisam acontecer:
+ * O ciclo mensal da mala em três etapas, na ordem em que precisam acontecer:
  *
  *   1. Contar   — o representante conta a mala no app.
- *   2. Aprovar  — o gerente confere e aprova a contagem.
- *   3. Acertar  — o que o ERP diz e não está com ele vira retorno/venda (XML).
- *   4. Repor    — nova remessa pela venda do mês (XML).
+ *   2. Conferir — o gerente confere peça a peça e aprova a contagem.
+ *   3. Repor    — nova remessa pela venda do mês (XML).
  *
- * A ordem não é sugestão: repor antes de acertar manda peça para uma mala cujo saldo no
- * ERP está errado, e acertar antes de aprovar usa a contagem velha. Por isso só uma
- * etapa fica "agora" — a primeira que não está feita. As outras continuam clicáveis,
- * porque a vida real pula etapa, mas sem destaque.
+ * Repor antes de aprovar usaria a contagem velha como "tem na mala". Por isso só uma
+ * etapa fica "agora" — a primeira que não está feita.
  */
-export type EtapaCiclo = 'contar' | 'aprovar' | 'acertar' | 'repor';
+export type EtapaCiclo = 'contar' | 'aprovar' | 'repor';
 export type EstadoEtapa = 'feita' | 'agora' | 'depois';
 
 export interface PassoDoCiclo {
@@ -356,11 +296,7 @@ export interface PassoDoCiclo {
   atencao?: boolean;
 }
 
-export function cicloDaMala(
-  m: LinhaMala,
-  giro: GiroMala | undefined,
-  erpCarregado: boolean
-): PassoDoCiclo[] {
+export function cicloDaMala(m: LinhaMala, giro: GiroMala | undefined): PassoDoCiclo[] {
   const dias = m.diasDesdeContagem;
   const contarFeito = !!m.aguardando || (dias !== null && dias <= DIAS_VENCIDA);
   const contar = {
@@ -376,23 +312,10 @@ export function cicloDaMala(
   const aprovar = {
     feito: !m.aguardando && !!m.inventarioAprovado,
     texto: m.aguardando
-      ? `${m.aguardando.itens_contados} produtos esperando você`
+      ? `${pecas(m.aguardando.itens_contados)} esperando você`
       : m.inventarioAprovado
         ? 'Nada esperando aprovação'
         : 'Nenhuma contagem aprovada ainda',
-  };
-
-  const longe = m.diferenca !== null && Math.abs(m.diferenca) >= DIFERENCA_RELEVANTE;
-  const diferencaPecas = m.erp !== null && m.contado !== null ? m.erp - m.contado : null;
-  const acertar = {
-    feito: erpCarregado && !!m.inventarioAprovado && !longe,
-    texto: !erpCarregado
-      ? 'Consultando o ERP…'
-      : diferencaPecas === null
-        ? 'Precisa de uma contagem aprovada'
-        : longe
-          ? `ERP com ${Math.abs(diferencaPecas).toLocaleString('pt-BR')} ${diferencaPecas > 0 ? 'a mais' : 'a menos'} que a contagem`
-          : 'ERP perto da contagem',
   };
 
   const repor = {
@@ -409,7 +332,6 @@ export function cicloDaMala(
   const ordem: [EtapaCiclo, { feito: boolean; texto: string; atencao?: boolean }][] = [
     ['contar', contar],
     ['aprovar', aprovar],
-    ['acertar', acertar],
     ['repor', repor],
   ];
   const atual = ordem.findIndex(([, e]) => !e.feito);

@@ -1,32 +1,17 @@
 import { useMemo, useState } from 'react';
-import { Link } from 'react-router-dom';
-import { format, parseISO, subDays } from 'date-fns';
-import {
-  AlertTriangle,
-  Check,
-  ClipboardCheck,
-  GitCompare,
-  Info,
-  ListChecks,
-  MessageCircle,
-  PackagePlus,
-  RefreshCw,
-  type LucideIcon,
-} from 'lucide-react';
+import { useNavigate } from 'react-router-dom';
+import { format, subDays } from 'date-fns';
+import { AlertTriangle, ChevronRight, RefreshCw } from 'lucide-react';
 import { useQueries, useQueryClient } from '@tanstack/react-query';
 import { AppLayout } from '@/components/layout/AppLayout';
 import { PageHeader } from '@/components/PageHeader';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
-import { XmlPorReposicaoTab } from '@/components/XmlPorReposicaoTab';
-import { AcertoMala } from '@/components/central/AcertoMala';
-import { useIsMobile } from '@/hooks/use-mobile';
 import { useVendedoresQuery } from '@/hooks/useVendedoresQuery';
 import { useInventariosAguardandoQuery } from '@/hooks/useDashboardQuery';
 import { opcoesMovimentos } from '@/hooks/useConsultaErpQuery';
 import { opcoesItensContados, useCatalogoDeGradesQuery } from '@/hooks/useReposicaoMalaQuery';
-import { DIAS_DE_COBERTURA, montarReposicao, pecas, pecasEUnidades, unidades } from '@/lib/reposicaoMala';
+import { DIAS_DE_COBERTURA, montarReposicao, pecas, unidades } from '@/lib/reposicaoMala';
 import {
   useEstoqueExternoQuery,
   useEstoqueInternoQuery,
@@ -35,37 +20,28 @@ import {
 } from '@/hooks/usePanoramaQuery';
 import {
   DIAS_VENCIDA,
-  DIFERENCA_RELEVANTE,
   LOJA_PADRAO,
-  ROTULO_PASSO,
   ehOculos,
   giroDaMala,
-  linkPedirContagem,
   montarCentral,
   somarContagens,
-  somarErpPorTerceiro,
   cicloDaMala,
   type EtapaCiclo,
   type GiroMala,
   type IdadeContagem,
-  type PassoDoCiclo,
   type LinhaMala,
-  type PassoMala,
 } from '@/lib/centralEstoque';
 
 /**
  * Central do estoque — a porta de entrada do gestor.
  *
- * Pedido do Erick para o Fábio, que tem pouca familiaridade com sistemas: uma página só,
- * que mostra o estoque do grupo e deixa agir na mala sem sair dela. Por isso a forma:
+ * Uma lista de malas, cada uma com o próximo passo escrito. Clicar abre a página da mala
+ * (`/central/mala/:codigo`), onde se confere, aprova e repõe — tudo num lugar só. Antes
+ * havia um painel lateral com o ciclo e janelas por cima; para quem usa pouco sistema,
+ * "clico na pessoa e vejo tudo dela" é mais fácil de aprender do que três portas.
  *
- *   1. um cartão por empresa, sem somar — Focco é armação, Power é lente por grau;
- *   2. "Precisa de você": quantas malas pedem cada ação, e o clique filtra a lista;
- *   3. a lista de malas, já ordenada pelo que é mais urgente;
- *   4. o painel da mala, com as ações. A reposição abre aqui mesmo, por cima.
- *
- * Power e Óticas entram quando a importação dos Excels existir. Até lá o cartão diz que
- * espera o arquivo — mostrar zero seria apresentar ausência de dado como estoque vazio.
+ * O saldo do ERP por mala saiu (decisão do Erick, 2026-12-03): a conferência é contagem,
+ * remessa e venda. O ERP fica só no cartão do estoque do grupo, que é visão, não conta.
  */
 
 const fmt = (n: number) => n.toLocaleString('pt-BR');
@@ -73,52 +49,24 @@ const fmtReais = (n: number) =>
   n >= 1_000_000
     ? `R$ ${(n / 1_000_000).toLocaleString('pt-BR', { maximumFractionDigits: 1 })} mi`
     : `R$ ${(n / 1_000).toLocaleString('pt-BR', { maximumFractionDigits: 0 })} mil`;
-const dia = (iso: string) => format(parseISO(iso), 'dd/MM/yy');
-const diaCurto = (iso: string) => format(parseISO(iso), 'dd/MM');
 
-const TOM_PASSO: Record<PassoMala, string> = {
-  aprovar: 'bg-warning-subtle text-warning-strong',
-  contar: 'bg-destructive-subtle text-destructive-strong',
-  conferir: 'bg-info-subtle text-info-strong',
-  'em-dia': 'bg-success-subtle text-success-strong',
-};
-
-/**
- * Borda fina no tom do quadro. Só o fundo claro não separava o quadro do cartão branco
- * ao lado; a borda de 1px no mesmo tom desenha o contorno sem pesar.
- */
-const BORDA_FILTRO: Record<PassoMala | 'repor' | 'sem-venda', string> = {
-  aprovar: 'border-warning/30',
-  contar: 'border-destructive/30',
-  conferir: 'border-info/30',
-  'em-dia': 'border-success/30',
-  repor: 'border-primary/30',
-  'sem-venda': 'border-border',
-};
-
-/** O que o quadro filtra: um passo da mala, ou uma das duas leituras de venda. */
-type Filtro = PassoMala | 'repor' | 'sem-venda';
+/** O que o quadro de "Precisa de você" filtra na lista. */
+type Filtro = 'contar' | 'aprovar' | 'repor' | 'sem-venda';
 
 const ROTULO_FILTRO: Record<Filtro, string> = {
-  ...ROTULO_PASSO,
+  contar: 'Pedir contagem',
+  aprovar: 'Aprovar contagem',
   repor: 'A repor',
   'sem-venda': 'Sem venda em 30 dias',
 };
 
 const TOM_FILTRO: Record<Filtro, string> = {
-  ...TOM_PASSO,
-  repor: 'bg-primary/10 text-primary',
-  'sem-venda': 'bg-card text-foreground',
+  contar: 'bg-destructive-subtle text-destructive-strong border-destructive/30',
+  aprovar: 'bg-warning-subtle text-warning-strong border-warning/30',
+  repor: 'bg-primary/10 text-primary border-primary/30',
+  'sem-venda': 'bg-card text-foreground border-border',
 };
 
-/**
- * Falta e sobra de cada mala: a conta da Reposição, rodada para todas as malas de uma vez.
- *
- * As consultas usam as MESMAS chaves da aba Reposição (venda por vendedor, mala por
- * terceiro, contagem por inventário, saldo da loja), então abrir "Repor a mala" depois
- * não vai de novo ao ERP. O gateway atende em fila, por isso os quadros de venda chegam
- * alguns segundos depois do resto — e mostram que estão calculando.
- */
 /**
  * `combine` estável (fora do componente): o react-query só refaz o resultado quando
  * alguma consulta muda. Sem isso a lista viria nova a cada render e o `useMemo` do
@@ -131,6 +79,14 @@ function soOsDados<T>(resultados: { data?: T; isError: boolean }[]) {
   };
 }
 
+/**
+ * Venda e reposição de cada mala: a conta da aba Repor, rodada para todas de uma vez.
+ *
+ * As consultas usam as MESMAS chaves da Reposição (venda por vendedor, mala por terceiro,
+ * contagem por inventário, saldo da loja), então abrir a mala depois não vai de novo ao
+ * ERP. O gateway atende em fila, por isso os quadros de venda chegam alguns segundos
+ * depois do resto — e mostram que estão calculando.
+ */
 function useGiroDasMalas(malas: LinhaMala[] | undefined) {
   const alvos = useMemo(
     () =>
@@ -159,6 +115,8 @@ function useGiroDasMalas(malas: LinhaMala[] | undefined) {
     queries: alvos.map((m) => opcoesItensContados(m.inventarioAprovado)),
     combine: soOsDados,
   });
+  // `montarReposicao` ainda pede a mala do ERP (é o que a Reposição usa para cor inativa
+  // e grade); a conta da mala aqui é sempre pela contagem.
   const malasErp = useQueries({
     queries: alvos.map((m) =>
       opcoesEstoqueExterno({ nivel: 'produto', terceiros: [Number(m.codigo_vendedor)] })
@@ -193,9 +151,21 @@ function useGiroDasMalas(malas: LinhaMala[] | undefined) {
   return { giros, pronto, falhou };
 }
 
+/** O próximo passo da mala — a primeira etapa do ciclo que não está feita. */
+function proximaEtapa(m: LinhaMala, giro: GiroMala | undefined): EtapaCiclo | null {
+  return cicloDaMala(m, giro).find((p) => p.estado === 'agora')?.etapa ?? null;
+}
+
+const ORDEM_ETAPA: Record<EtapaCiclo | 'em-dia', number> = {
+  contar: 0,
+  aprovar: 1,
+  repor: 2,
+  'em-dia': 3,
+};
+
 export default function CentralEstoque() {
   const queryClient = useQueryClient();
-  const mobile = useIsMobile();
+  const navigate = useNavigate();
 
   // O Ciclone vai sem clique: esta é a tela de abrir e ver. O cache de 10 minutos das
   // consultas do Panorama evita repetir a viagem a cada volta para a página.
@@ -206,10 +176,6 @@ export default function CentralEstoque() {
   const vendedores = useVendedoresQuery();
 
   const [filtro, setFiltro] = useState<Filtro | null>(null);
-  const [selecionada, setSelecionada] = useState<string | null>(null);
-  const [painelMobile, setPainelMobile] = useState(false);
-  const [reposicaoDe, setReposicaoDe] = useState<LinhaMala | null>(null);
-  const [acertoDe, setAcertoDe] = useState<LinhaMala | null>(null);
 
   const focco = useMemo(() => {
     if (!interno.data || !externo.data) return null;
@@ -231,38 +197,25 @@ export default function CentralEstoque() {
 
   const central = useMemo(() => {
     if (!vendedores.data || !contados.data || !fila.data) return null;
-    return montarCentral(
-      vendedores.data,
-      // Sem ERP a lista ainda serve — contagem, idade e fila são do app. As colunas do
-      // ERP ficam vazias em vez de a tela inteira esperar a VPN.
-      externo.data ? somarErpPorTerceiro(externo.data) : new Map(),
-      somarContagens(contados.data),
-      fila.data
-    );
-  }, [vendedores.data, contados.data, fila.data, externo.data]);
+    return montarCentral(vendedores.data, somarContagens(contados.data), fila.data);
+  }, [vendedores.data, contados.data, fila.data]);
 
-  const erpCarregado = !!externo.data;
   const giro = useGiroDasMalas(central?.malas);
 
-  const totaisDeVenda = useMemo(() => {
-    let qtdPecas = 0;
-    let qtdUnidades = 0;
-    let malasARepor = 0;
-    let semVenda = 0;
-    for (const g of giro.giros.values()) {
-      qtdPecas += g.reporPecas;
-      qtdUnidades += g.repor;
-      if (g.repor > 0) malasARepor += 1;
-      if (g.semVenda) semVenda += 1;
+  const totais = useMemo(() => {
+    const t = { contar: 0, aprovar: 0, pecas: 0, unidades: 0, malasARepor: 0, semVenda: 0 };
+    for (const m of central?.malas ?? []) {
+      if (m.passo === 'contar') t.contar += 1;
+      if (m.passo === 'aprovar') t.aprovar += 1;
     }
-    return { pecas: qtdPecas, unidades: qtdUnidades, malasARepor, semVenda };
-  }, [giro.giros]);
-
-  const contagemPorPasso = useMemo(() => {
-    const c: Record<PassoMala, number> = { aprovar: 0, contar: 0, conferir: 0, 'em-dia': 0 };
-    central?.malas.forEach((m) => (c[m.passo] += 1));
-    return c;
-  }, [central]);
+    for (const g of giro.giros.values()) {
+      t.pecas += g.reporPecas;
+      t.unidades += g.repor;
+      if (g.repor > 0) t.malasARepor += 1;
+      if (g.semVenda) t.semVenda += 1;
+    }
+    return t;
+  }, [central, giro.giros]);
 
   const visiveis = useMemo(
     () =>
@@ -278,22 +231,17 @@ export default function CentralEstoque() {
         // por diante. Dentro da mesma etapa, a mala maior primeiro.
         .map((m) => ({
           m,
-          o: ORDEM_ETAPA[
-            proximaEtapa(m, giro.giros.get(m.codigo_vendedor), erpCarregado) ?? 'em-dia'
-          ],
+          o: ORDEM_ETAPA[proximaEtapa(m, giro.giros.get(m.codigo_vendedor)) ?? 'em-dia'],
         }))
-        .sort((a, b) => a.o - b.o || (b.m.erp ?? 0) - (a.m.erp ?? 0))
+        .sort((a, b) => a.o - b.o || (b.m.contado ?? 0) - (a.m.contado ?? 0))
         .map(({ m }) => m),
-    [central, filtro, giro.giros, erpCarregado]
+    [central, filtro, giro.giros]
   );
 
-  // Sem escolha, o painel mostra a primeira da lista — a mais urgente. Painel vazio
-  // seria uma área inteira da tela pedindo um clique antes de dizer qualquer coisa.
-  const mala = central?.malas.find((m) => m.codigo_vendedor === selecionada) ?? visiveis[0] ?? null;
-
-  const escolher = (m: LinhaMala) => {
-    setSelecionada(m.codigo_vendedor);
-    if (mobile) setPainelMobile(true);
+  /** A mala abre na aba do próximo passo: quem tem algo a repor cai direto no pedido. */
+  const abrir = (m: LinhaMala) => {
+    const etapa = proximaEtapa(m, giro.giros.get(m.codigo_vendedor));
+    navigate(`/central/mala/${m.codigo_vendedor}${etapa === 'repor' ? '?aba=repor' : ''}`);
   };
 
   const atualizar = () => {
@@ -312,34 +260,15 @@ export default function CentralEstoque() {
     fila.isFetching ||
     vendedores.isFetching;
 
-  const painel = mala ? (
-    <PainelMala
-      mala={mala}
-      erpCarregado={erpCarregado}
-      giro={giro.giros.get(mala.codigo_vendedor)}
-      calculando={!giro.pronto && !giro.falhou}
-      onRepor={() => {
-        setPainelMobile(false);
-        setReposicaoDe(mala);
-      }}
-      onAcertar={() => {
-        setPainelMobile(false);
-        setAcertoDe(mala);
-      }}
-    />
-  ) : null;
+  const apoioVenda = (pronto: string) =>
+    giro.falhou ? 'ERP fora do ar' : giro.pronto ? pronto : 'calculando a venda…';
 
   return (
     <AppLayout>
-      {/* No desktop o painel da mala FLUTUA fixo na direita da janela, com o mesmo recuo
-          de 12px e o mesmo contorno arredondado do menu lateral — as duas colunas fixas da
-          tela ficam irmãs. A página recua 25,75rem = 25rem do painel + 0,75rem da margem
-          dele; o `p-6` do <main> vira o vão entre a lista e o painel. Mudar a largura ou
-          a margem do painel sem mexer aqui faz ele cobrir a lista. */}
-      <div className="space-y-6 lg:pr-[25.75rem]">
+      <div className="space-y-6">
         <PageHeader
           title="Central do estoque"
-          description="O estoque do grupo e o que cada mala precisa, numa página só."
+          description="Clique numa mala para conferir, aprovar e repor."
           isFetching={buscando}
           action={
             <Button variant="outline" onClick={atualizar} disabled={buscando}>
@@ -349,62 +278,39 @@ export default function CentralEstoque() {
           }
         />
 
-        {/* 1 · Empresas */}
-        <section aria-label="Empresas" className="grid gap-3 md:grid-cols-3">
-          <div className="rounded-2xl border bg-card p-5">
-            <div className="flex items-center justify-between gap-2">
-              <span className="font-semibold">Focco · armações</span>
-              <span className="rounded-lg bg-success-subtle px-2 py-0.5 text-xs font-semibold text-success-strong">
-                Ao vivo · Ciclone
-              </span>
-            </div>
-            {focco ? (
-              <>
-                <p className="mt-2 text-4xl font-extrabold tabular-nums tracking-tight">
+        {/* 1 · Estoque do grupo */}
+        <section aria-label="Estoque Focco" className="rounded-2xl border bg-card p-5">
+          {focco ? (
+            <div className="flex flex-wrap items-end justify-between gap-x-8 gap-y-3">
+              <div>
+                <p className="text-sm font-semibold text-muted-foreground">Focco · armações</p>
+                <p className="text-4xl font-extrabold tabular-nums tracking-tight">
                   {fmt(focco.total)}
                   <span className="ml-2 text-base font-normal text-muted-foreground">óculos</span>
                 </p>
-                <div className="mt-3 flex flex-wrap gap-x-5 gap-y-1 border-t pt-3 text-sm">
-                  <span>
-                    <span className="text-muted-foreground">Depósito </span>
-                    <span className="font-semibold tabular-nums">{fmt(focco.deposito)}</span>
-                  </span>
-                  <span>
-                    <span className="text-muted-foreground">Malas </span>
-                    <span className="font-semibold tabular-nums">{fmt(focco.malas)}</span>
-                  </span>
-                  <span>
-                    <span className="text-muted-foreground">A custo </span>
-                    <span className="font-semibold tabular-nums">{fmtReais(focco.custo)}</span>
-                  </span>
-                </div>
-              </>
-            ) : interno.isError || externo.isError ? (
-              <div className="mt-3 space-y-2">
-                <p className="flex items-center gap-2 text-sm text-destructive-strong">
-                  <AlertTriangle className="h-4 w-4" />
-                  ERP fora do ar agora.
-                </p>
-                <Button variant="outline" onClick={atualizar}>
-                  Tentar de novo
-                </Button>
               </div>
-            ) : (
-              <div className="mt-3 space-y-2">
-                <Skeleton className="h-10 w-40" />
-                <Skeleton className="h-5 w-full" />
+              <div className="flex flex-wrap gap-x-8 gap-y-2">
+                <Dado rotulo="No depósito" valor={fmt(focco.deposito)} />
+                <Dado rotulo="Nas malas" valor={fmt(focco.malas)} />
+                <Dado rotulo="A custo" valor={fmtReais(focco.custo)} />
               </div>
-            )}
-          </div>
-
-          <CartaoAguardando
-            nome="Power · lentes"
-            texto="Entra pelo Excel do Microbit. Aguardando a importação."
-          />
-          <CartaoAguardando
-            nome="Óticas"
-            texto="Entra pelo Excel do SSótica. Aguardando o primeiro arquivo."
-          />
+            </div>
+          ) : interno.isError || externo.isError ? (
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <p className="flex items-center gap-2 text-sm text-destructive-strong">
+                <AlertTriangle className="h-4 w-4" />
+                ERP fora do ar agora.
+              </p>
+              <Button variant="outline" onClick={atualizar}>
+                Tentar de novo
+              </Button>
+            </div>
+          ) : (
+            <div className="flex flex-wrap items-end justify-between gap-4">
+              <Skeleton className="h-14 w-48" />
+              <Skeleton className="h-10 w-72" />
+            </div>
+          )}
         </section>
 
         {/* 2 · Precisa de você */}
@@ -413,186 +319,113 @@ export default function CentralEstoque() {
             Precisa de você
           </h2>
           {central ? (
-            <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-[repeat(auto-fit,minmax(9.5rem,1fr))]">
+            <div className="grid grid-cols-2 gap-2.5 lg:grid-cols-4">
               <Pendencia
-                numero={contagemPorPasso.contar}
+                numero={totais.contar}
                 titulo={`Sem contar há +${DIAS_VENCIDA} dias`}
-                tom="contar"
-                ativo={filtro === 'contar'}
-                onClick={() => setFiltro((f) => (f === 'contar' ? null : 'contar'))}
+                apoio="peça a contagem"
+                filtro="contar"
+                ativo={filtro}
+                onFiltro={setFiltro}
               />
               <Pendencia
-                numero={contagemPorPasso.aprovar}
+                numero={totais.aprovar}
                 titulo="Contagens a aprovar"
-                tom="aprovar"
-                ativo={filtro === 'aprovar'}
-                onClick={() => setFiltro((f) => (f === 'aprovar' ? null : 'aprovar'))}
+                apoio="confira e aprove"
+                filtro="aprovar"
+                ativo={filtro}
+                onFiltro={setFiltro}
               />
               <Pendencia
-                numero={contagemPorPasso.conferir}
-                titulo="ERP longe da contagem"
-                tom="conferir"
-                ativo={filtro === 'conferir'}
-                onClick={() => setFiltro((f) => (f === 'conferir' ? null : 'conferir'))}
-              />
-              <Pendencia
-                numero={giro.pronto ? totaisDeVenda.pecas : null}
+                numero={giro.pronto ? totais.pecas : null}
                 titulo="Peças a repor"
-                apoio={
-                  giro.falhou
-                    ? 'ERP fora do ar'
-                    : giro.pronto
-                      ? `${unidades(totaisDeVenda.unidades)} em ${totaisDeVenda.malasARepor} ${totaisDeVenda.malasARepor === 1 ? 'mala' : 'malas'}`
-                      : 'calculando a venda…'
-                }
-                tom="repor"
-                ativo={filtro === 'repor'}
-                onClick={() => setFiltro((f) => (f === 'repor' ? null : 'repor'))}
+                apoio={apoioVenda(
+                  `${unidades(totais.unidades)} em ${totais.malasARepor} ${
+                    totais.malasARepor === 1 ? 'mala' : 'malas'
+                  }`
+                )}
+                filtro="repor"
+                ativo={filtro}
+                onFiltro={setFiltro}
               />
               <Pendencia
-                numero={giro.pronto ? totaisDeVenda.semVenda : null}
-                titulo="Sem venda em 30 dias"
-                apoio={
-                  giro.falhou
-                    ? 'ERP fora do ar'
-                    : giro.pronto
-                      ? 'com peça na mala'
-                      : 'calculando a venda…'
-                }
-                tom="sem-venda"
-                ativo={filtro === 'sem-venda'}
-                onClick={() => setFiltro((f) => (f === 'sem-venda' ? null : 'sem-venda'))}
+                numero={giro.pronto ? totais.semVenda : null}
+                titulo="Malas sem venda"
+                apoio={apoioVenda('nos últimos 30 dias')}
+                filtro="sem-venda"
+                ativo={filtro}
+                onFiltro={setFiltro}
               />
             </div>
           ) : (
-            <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-[repeat(auto-fit,minmax(9.5rem,1fr))]">
-              {Array.from({ length: 5 }).map((_, i) => (
+            <div className="grid grid-cols-2 gap-2.5 lg:grid-cols-4">
+              {Array.from({ length: 4 }).map((_, i) => (
                 <Skeleton key={i} className="h-24 rounded-2xl" />
               ))}
             </div>
           )}
         </section>
 
-        {/* 3 + 4 · Malas e painel */}
-        <section aria-labelledby="malas" className="grid items-start gap-4">
-          <div className="min-w-0 space-y-3 rounded-2xl border bg-card p-4">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <h2 id="malas" className="text-lg font-semibold">
-                Malas
-                {filtro && (
-                  <span className="ml-2 text-sm font-normal text-muted-foreground">
-                    · {ROTULO_FILTRO[filtro]}
-                  </span>
-                )}
-              </h2>
-              <div className="flex flex-wrap items-center gap-3 text-xs text-muted-foreground">
-                {filtro && (
-                  <Button variant="ghost" onClick={() => setFiltro(null)}>
-                    Ver todas
-                  </Button>
-                )}
-              </div>
-            </div>
-
-            {vendedores.isError || contados.isError || fila.isError ? (
-              <p className="rounded-xl bg-destructive-subtle p-4 text-sm text-destructive-strong">
-                Não foi possível carregar as malas. Tente atualizar.
-              </p>
-            ) : !central ? (
-              <div className="space-y-2">
-                {Array.from({ length: 6 }).map((_, i) => (
-                  <Skeleton key={i} className="h-14" />
-                ))}
-              </div>
-            ) : visiveis.length === 0 ? (
-              <p className="rounded-xl bg-muted p-4 text-sm text-muted-foreground">
-                Nenhuma mala nesta situação.
-              </p>
-            ) : (
-              <div className="space-y-1.5">
-                <CabecalhoMalas />
-                <ul className="space-y-1.5">
-                  {visiveis.map((m) => (
-                    <li key={m.codigo_vendedor}>
-                      <LinhaDaMala
-                        mala={m}
-                        ativa={!mobile && mala?.codigo_vendedor === m.codigo_vendedor}
-                        erpCarregado={erpCarregado}
-                        giro={giro.giros.get(m.codigo_vendedor)}
-                        onClick={() => escolher(m)}
-                      />
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            )}
-
-            {central && erpCarregado && central.foraDoApp.terceiros > 0 && (
-              <p className="flex items-start gap-2 border-t pt-3 text-xs text-muted-foreground">
-                <Info className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-                <span>
-                  Mais <span className="tabular-nums">{fmt(central.foraDoApp.quantidade)}</span>{' '}
-                  óculos com {central.foraDoApp.terceiros} terceiros que não contam no app
-                  (inativos, a própria empresa e outros).
+        {/* 3 · Malas */}
+        <section aria-labelledby="malas" className="space-y-3 rounded-2xl border bg-card p-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 id="malas" className="text-lg font-semibold">
+              Malas
+              {filtro && (
+                <span className="ml-2 text-sm font-normal text-muted-foreground">
+                  · {ROTULO_FILTRO[filtro]}
                 </span>
-              </p>
+              )}
+            </h2>
+            {filtro && (
+              <Button variant="ghost" onClick={() => setFiltro(null)}>
+                Ver todas
+              </Button>
             )}
           </div>
 
-          {!mobile && (
-            <aside className="rounded-2xl border bg-card p-5 lg:fixed lg:inset-y-3 lg:right-3 lg:z-30 lg:w-[25rem] lg:overflow-y-auto lg:overscroll-contain lg:shadow-lg">
-              {painel ?? <Skeleton className="h-64" />}
-            </aside>
+          {vendedores.isError || contados.isError || fila.isError ? (
+            <p className="rounded-xl bg-destructive-subtle p-4 text-sm text-destructive-strong">
+              Não foi possível carregar as malas. Tente atualizar.
+            </p>
+          ) : !central ? (
+            <div className="space-y-2">
+              {Array.from({ length: 6 }).map((_, i) => (
+                <Skeleton key={i} className="h-14" />
+              ))}
+            </div>
+          ) : visiveis.length === 0 ? (
+            <p className="rounded-xl bg-muted p-4 text-sm text-muted-foreground">
+              Nenhuma mala nesta situação.
+            </p>
+          ) : (
+            <div className="space-y-1.5">
+              <CabecalhoMalas />
+              <ul className="space-y-1.5">
+                {visiveis.map((m) => (
+                  <li key={m.codigo_vendedor}>
+                    <LinhaDaMala
+                      mala={m}
+                      giro={giro.giros.get(m.codigo_vendedor)}
+                      calculando={!giro.pronto && !giro.falhou}
+                      onClick={() => abrir(m)}
+                    />
+                  </li>
+                ))}
+              </ul>
+            </div>
           )}
         </section>
       </div>
-
-      {mobile && (
-        <Dialog open={painelMobile} onOpenChange={setPainelMobile}>
-          <DialogContent className="max-h-[90vh] overflow-y-auto">
-            <DialogHeader>
-              <DialogTitle className="sr-only">Mala</DialogTitle>
-            </DialogHeader>
-            {painel}
-          </DialogContent>
-        </Dialog>
-      )}
-
-      {acertoDe && (
-        // `key`: cada mala começa o passo a passo do zero, sem herdar escolhas da anterior.
-        <AcertoMala
-          key={acertoDe.codigo_vendedor}
-          mala={acertoDe}
-          aberto
-          onFechar={() => setAcertoDe(null)}
-        />
-      )}
-
-      <Dialog open={!!reposicaoDe} onOpenChange={(aberto) => !aberto && setReposicaoDe(null)}>
-        <DialogContent className="max-h-[92vh] w-[96vw] max-w-6xl overflow-y-auto">
-          <DialogHeader>
-            <DialogTitle>Repor a mala · {reposicaoDe?.nome}</DialogTitle>
-          </DialogHeader>
-          {reposicaoDe?.inventarioAprovado && (
-            <XmlPorReposicaoTab inventarioInicial={reposicaoDe.inventarioAprovado} />
-          )}
-        </DialogContent>
-      </Dialog>
     </AppLayout>
   );
 }
 
-function CartaoAguardando({ nome, texto }: { nome: string; texto: string }) {
+function Dado({ rotulo, valor }: { rotulo: string; valor: string }) {
   return (
-    <div className="rounded-2xl border border-dashed bg-card p-5">
-      <div className="flex items-center justify-between gap-2">
-        <span className="font-semibold">{nome}</span>
-        <span className="rounded-lg bg-warning-subtle px-2 py-0.5 text-xs font-semibold text-warning-strong">
-          Em breve
-        </span>
-      </div>
-      <p className="mt-2 text-4xl font-extrabold text-muted-foreground/60">—</p>
-      <p className="mt-3 border-t pt-3 text-sm text-muted-foreground">{texto}</p>
+    <div>
+      <p className="text-xs text-muted-foreground">{rotulo}</p>
+      <p className="text-lg font-bold tabular-nums">{valor}</p>
     </div>
   );
 }
@@ -601,30 +434,29 @@ function Pendencia({
   numero,
   titulo,
   apoio,
-  tom,
+  filtro,
   ativo,
-  onClick,
+  onFiltro,
 }: {
   /** `null` enquanto calcula: mostrar 0 nesse meio-tempo diria "nada a fazer". */
   numero: number | null;
   titulo: string;
-  apoio?: string;
-  tom: Filtro;
-  ativo: boolean;
-  onClick: () => void;
+  apoio: string;
+  filtro: Filtro;
+  ativo: Filtro | null;
+  onFiltro: (f: Filtro | null) => void;
 }) {
   const apagado = numero === null || numero === 0;
+  const selecionado = ativo === filtro;
   return (
     <button
       type="button"
-      onClick={onClick}
+      onClick={() => onFiltro(selecionado ? null : filtro)}
       disabled={numero === null}
-      aria-pressed={ativo}
+      aria-pressed={selecionado}
       className={`flex min-w-0 flex-col items-start gap-1 rounded-2xl border p-3.5 text-left transition-shadow hover:shadow-md disabled:cursor-wait ${
-        apagado
-          ? 'border-border bg-muted/60 text-muted-foreground'
-          : `${TOM_FILTRO[tom]} ${BORDA_FILTRO[tom]}`
-      } ${ativo ? 'ring-2 ring-ring ring-offset-2' : ''}`}
+        apagado ? 'border-border bg-muted/60 text-muted-foreground' : TOM_FILTRO[filtro]
+      } ${selecionado ? 'ring-2 ring-ring ring-offset-2' : ''}`}
     >
       {numero === null ? (
         <Skeleton className="h-8 w-12" />
@@ -632,55 +464,45 @@ function Pendencia({
         <span className="text-3xl font-extrabold leading-none tabular-nums">{fmt(numero)}</span>
       )}
       <span className="w-full text-sm font-semibold leading-snug">{titulo}</span>
-      {apoio && <span className="w-full truncate text-xs opacity-80">{apoio}</span>}
+      <span className="w-full truncate text-xs opacity-80">{apoio}</span>
     </button>
   );
 }
 
-/**
- * O próximo passo da mala, o MESMO que o painel marca como "Agora".
- *
- * A lista mostrava `passo` (a regra da fila) e o painel mostrava o ciclo — e os dois
- * discordavam: o Clelton aparecia "Em dia" na lista e "Repor 19 peças" no painel. Agora
- * a lista lê do ciclo, e só existe uma resposta para "o que fazer com esta mala".
- */
-function proximaEtapa(
-  m: LinhaMala,
-  giro: GiroMala | undefined,
-  erpCarregado: boolean
-): EtapaCiclo | null {
-  return cicloDaMala(m, giro, erpCarregado).find((p) => p.estado === 'agora')?.etapa ?? null;
-}
-
-const ORDEM_ETAPA: Record<EtapaCiclo | 'em-dia', number> = {
-  contar: 0,
-  aprovar: 1,
-  acertar: 2,
-  repor: 3,
-  'em-dia': 4,
-};
-
 const TOM_ETAPA: Record<EtapaCiclo | 'em-dia', string> = {
   contar: 'bg-destructive-subtle text-destructive-strong',
   aprovar: 'bg-warning-subtle text-warning-strong',
-  acertar: 'bg-info-subtle text-info-strong',
   repor: 'bg-primary/10 text-primary',
   'em-dia': 'bg-success-subtle text-success-strong',
 };
 
-function ProximoPasso({ etapa, giro }: { etapa: EtapaCiclo | null; giro: GiroMala | undefined }) {
+function ProximoPasso({
+  etapa,
+  giro,
+  calculando,
+}: {
+  etapa: EtapaCiclo | null;
+  giro: GiroMala | undefined;
+  calculando: boolean;
+}) {
+  // Sem a venda ainda, "Repor" sairia em toda mala e mudaria segundos depois.
+  if (etapa === 'repor' && !giro && calculando) {
+    return (
+      <span className="inline-block whitespace-nowrap rounded-lg bg-muted px-2.5 py-1 text-xs font-semibold text-muted-foreground">
+        calculando…
+      </span>
+    );
+  }
   const rotulo =
     etapa === 'contar'
       ? 'Pedir contagem'
       : etapa === 'aprovar'
         ? 'Aprovar contagem'
-        : etapa === 'acertar'
-          ? 'Acertar com o ERP'
-          : etapa === 'repor'
-            ? giro && giro.repor > 0
-              ? `Repor ${pecas(giro.reporPecas)}`
-              : 'Repor'
-            : 'Em dia';
+        : etapa === 'repor'
+          ? giro && giro.repor > 0
+            ? `Repor ${pecas(giro.reporPecas)}`
+            : 'Repor'
+          : 'Em dia';
   return (
     <span
       className={`inline-block whitespace-nowrap rounded-lg px-2.5 py-1 text-xs font-semibold ${
@@ -700,13 +522,14 @@ const TEXTO_IDADE: Record<IdadeContagem, string> = {
 };
 
 function quandoContou(m: LinhaMala) {
+  if (m.aguardando) return 'contagem nova esperando você';
   if (m.diasDesdeContagem === null) return 'nunca contou';
   if (m.diasDesdeContagem === 0) return 'contou hoje';
   return `contou há ${m.diasDesdeContagem} ${m.diasDesdeContagem === 1 ? 'dia' : 'dias'}`;
 }
 
 /** Colunas da lista no desktop — a mesma string no cabeçalho e nas linhas. */
-const COLUNAS_MALA = 'sm:grid-cols-[minmax(0,1fr)_5rem_5rem_5.5rem_9.5rem]';
+const COLUNAS_MALA = 'sm:grid-cols-[minmax(0,1fr)_6rem_6rem_10rem_1.25rem]';
 
 function CabecalhoMalas() {
   return (
@@ -715,56 +538,36 @@ function CabecalhoMalas() {
       aria-hidden="true"
     >
       <span>Representante</span>
-      <span className="text-right">ERP hoje</span>
-      <span className="text-right">Contado</span>
-      <span className="text-right" title="ERP menos a contagem">
-        Diferença
-      </span>
+      <span className="text-right">Na mala</span>
+      <span className="text-right">Vendeu 30d</span>
       <span>Próximo passo</span>
+      <span />
     </div>
   );
 }
 
 function LinhaDaMala({
   mala: m,
-  ativa,
-  erpCarregado,
   giro,
+  calculando,
   onClick,
 }: {
   mala: LinhaMala;
-  ativa: boolean;
-  erpCarregado: boolean;
   giro: GiroMala | undefined;
+  calculando: boolean;
   onClick: () => void;
 }) {
-  const etapa = proximaEtapa(m, giro, erpCarregado);
-  const erp = !erpCarregado ? '…' : m.erp === null ? '—' : fmt(m.erp);
-  const erpNegativo = erpCarregado && m.erp !== null && m.erp < 0;
-  const contado = m.contado === null ? '—' : fmt(m.contado);
-  const dif = erpCarregado && m.erp !== null && m.contado !== null ? m.erp - m.contado : null;
-  const difRelevante = m.diferenca !== null && Math.abs(m.diferenca) >= DIFERENCA_RELEVANTE;
-  const difTexto =
-    dif === null ? '—' : dif === 0 ? '0' : `${dif > 0 ? '+' : '−'}${fmt(Math.abs(dif))}`;
-  const corDif = difRelevante ? 'font-bold text-destructive-strong' : 'text-muted-foreground';
-  // O percentual vai junto do número porque é ELE que decide a cor: +212 em 745 (28%)
-  // fica cinza e +4.293 em 5.295 (81%) fica vermelho. Sem ele, dois positivos pintados
-  // diferente pareciam erro da tela.
-  const difPct = m.diferenca === null ? null : Math.round(Math.abs(m.diferenca) * 100);
-  const dicaDif = `ERP menos a contagem. Fica vermelha a partir de ${Math.round(
-    DIFERENCA_RELEVANTE * 100
-  )}% de diferença.`;
-  const corErp = erpNegativo ? 'text-destructive-strong' : '';
-  const dicaErp = erpNegativo ? 'Saldo negativo no ERP: saiu mais do que entrou' : undefined;
+  const etapa = proximaEtapa(m, giro);
+  const naMala = m.contado === null ? '—' : fmt(m.contado);
+  // Sem contagem aprovada não há venda calculada: é "—", não "calculando".
+  const vendeu = giro ? fmt(giro.vendeu) : m.inventarioAprovado && calculando ? '…' : '—';
+  const corIdade = m.aguardando ? 'text-warning-strong' : TEXTO_IDADE[m.idade];
 
   return (
     <button
       type="button"
       onClick={onClick}
-      aria-pressed={ativa}
-      className={`w-full rounded-xl border px-3 py-2.5 text-left transition-colors hover:bg-accent/60 ${
-        ativa ? 'border-2 border-primary bg-primary/5' : 'border-border/80'
-      }`}
+      className="w-full rounded-xl border border-border/80 px-3 py-2.5 text-left transition-colors hover:border-primary/40 hover:bg-accent/60"
     >
       {/* Desktop: uma linha, alinhada ao cabeçalho. */}
       <span className={`hidden items-center gap-x-3 sm:grid ${COLUNAS_MALA}`}>
@@ -772,306 +575,36 @@ function LinhaDaMala({
           <span className="block truncate font-semibold" title={m.nome}>
             {m.nome}
           </span>
-          <span className={`block text-xs ${TEXTO_IDADE[m.idade]}`}>{quandoContou(m)}</span>
+          <span className={`block text-xs ${corIdade}`}>{quandoContou(m)}</span>
         </span>
-        <span className={`text-right text-base font-bold tabular-nums ${corErp}`} title={dicaErp}>
-          {erp}
-        </span>
-        <span className="text-right text-base font-semibold tabular-nums">{contado}</span>
-        <span className={`text-right tabular-nums ${corDif}`} title={dicaDif}>
-          <span className="block">{difTexto}</span>
-          {difPct !== null && dif !== 0 && <span className="block text-xs">{difPct}%</span>}
-        </span>
+        <span className="text-right text-base font-semibold tabular-nums">{naMala}</span>
+        <span className="text-right text-base tabular-nums">{vendeu}</span>
         <span>
-          <ProximoPasso etapa={etapa} giro={giro} />
+          <ProximoPasso etapa={etapa} giro={giro} calculando={calculando} />
         </span>
+        <ChevronRight className="h-4 w-4 text-muted-foreground" aria-hidden="true" />
       </span>
 
-      {/* Celular: nome e próximo passo em cima, os três números embaixo. */}
+      {/* Celular: nome e próximo passo em cima, os números embaixo. */}
       <span className="flex flex-col gap-1.5 sm:hidden">
         <span className="flex items-start justify-between gap-2">
           <span className="min-w-0">
             <span className="block truncate font-semibold">{m.nome}</span>
-            <span className={`block text-xs ${TEXTO_IDADE[m.idade]}`}>{quandoContou(m)}</span>
+            <span className={`block text-xs ${corIdade}`}>{quandoContou(m)}</span>
           </span>
-          <ProximoPasso etapa={etapa} giro={giro} />
+          <ProximoPasso etapa={etapa} giro={giro} calculando={calculando} />
         </span>
         <span className="flex gap-4 text-sm tabular-nums">
-          <span className={corErp}>
-            <span className="text-muted-foreground">ERP </span>
-            <span className="font-bold">{erp}</span>
+          <span>
+            <span className="text-muted-foreground">Na mala </span>
+            <span className="font-semibold">{naMala}</span>
           </span>
           <span>
-            <span className="text-muted-foreground">Contado </span>
-            <span className="font-semibold">{contado}</span>
-          </span>
-          <span className={corDif}>
-            {difTexto}
-            {difPct !== null && dif !== 0 && ` (${difPct}%)`}
+            <span className="text-muted-foreground">Vendeu 30d </span>
+            <span className="font-semibold">{vendeu}</span>
           </span>
         </span>
       </span>
     </button>
-  );
-}
-
-const TITULO_ETAPA: Record<EtapaCiclo, string> = {
-  contar: 'Contar',
-  aprovar: 'Aprovar',
-  acertar: 'Acertar com o ERP',
-  repor: 'Repor',
-};
-
-interface AcaoDaEtapa {
-  /** Rótulo do botão cheio, na etapa de agora. */
-  rotulo: string;
-  /** Rótulo curto, no botão pequeno das outras etapas. */
-  curto: string;
-  icone: LucideIcon;
-  desabilitado?: boolean;
-  href?: string;
-  to?: string;
-  onClick?: () => void;
-}
-
-/**
- * O ciclo da mala no painel: as quatro etapas em pé, a de agora destacada.
- *
- * Só a etapa de agora ganha o botão grande e cheio; as outras viram UMA linha com um
- * botão pequeno à direita. Era o que fazia o painel rolar: quatro cartões com botão de
- * 44px cada empilhavam mais de 500px só de ciclo. E é também a regra que o gestor
- * precisa aprender — o botão azul grande é o próximo passo.
- */
-function CicloDaMala({
-  passos,
-  acoes,
-}: {
-  passos: PassoDoCiclo[];
-  acoes: Record<EtapaCiclo, AcaoDaEtapa | null>;
-}) {
-  return (
-    <section aria-label="Ciclo da mala" className="space-y-1.5">
-      <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-        Ciclo do mês
-      </p>
-      <ol className="space-y-1.5">
-        {passos.map((p, i) => {
-          const acao = acoes[p.etapa];
-          const agora = p.estado === 'agora';
-          return (
-            <li
-              key={p.etapa}
-              aria-current={agora ? 'step' : undefined}
-              className={`rounded-xl border ${
-                agora ? 'border-2 border-primary bg-primary/5 p-3' : 'border-border/80 px-3 py-2'
-              }`}
-            >
-              <div className="flex items-center gap-3">
-                <span
-                  className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-xs font-bold ${
-                    p.estado === 'feita'
-                      ? p.atencao
-                        ? 'bg-warning text-warning-foreground'
-                        : 'bg-success text-success-foreground'
-                      : agora
-                        ? 'bg-primary text-primary-foreground'
-                        : 'bg-muted text-muted-foreground'
-                  }`}
-                  aria-hidden="true"
-                >
-                  {p.estado === 'feita' ? <Check className="h-4 w-4" /> : i + 1}
-                </span>
-                <div className="min-w-0 flex-1">
-                  <p className="text-sm font-semibold leading-tight">
-                    {TITULO_ETAPA[p.etapa]}
-                    {agora && (
-                      <span className="ml-2 rounded-md bg-primary px-1.5 py-0.5 text-2xs font-bold uppercase text-primary-foreground">
-                        Agora
-                      </span>
-                    )}
-                    <span className="sr-only">
-                      {p.estado === 'feita' ? ' (feita)' : agora ? '' : ' (depois)'}
-                    </span>
-                  </p>
-                  <p
-                    className={`truncate text-xs ${
-                      p.atencao ? 'text-warning-strong' : 'text-muted-foreground'
-                    }`}
-                    title={p.texto}
-                  >
-                    {p.texto}
-                  </p>
-                </div>
-                {acao && !agora && <BotaoDaEtapa acao={acao} pequeno />}
-              </div>
-              {acao && agora && (
-                <div className="mt-2">
-                  <BotaoDaEtapa acao={acao} />
-                </div>
-              )}
-            </li>
-          );
-        })}
-      </ol>
-    </section>
-  );
-}
-
-function BotaoDaEtapa({ acao, pequeno }: { acao: AcaoDaEtapa; pequeno?: boolean }) {
-  const Icone = acao.icone;
-  const conteudo = (
-    <>
-      <Icone className="mr-1.5 h-4 w-4" />
-      {pequeno ? acao.curto : acao.rotulo}
-    </>
-  );
-  const props = pequeno
-    ? ({ variant: 'outline', size: 'sm', className: 'shrink-0' } as const)
-    : ({ variant: 'default', className: 'w-full' } as const);
-  if (acao.desabilitado) {
-    return (
-      <Button {...props} disabled>
-        {conteudo}
-      </Button>
-    );
-  }
-  if (acao.href) {
-    return (
-      <Button asChild {...props}>
-        <a href={acao.href} target="_blank" rel="noreferrer">
-          {conteudo}
-        </a>
-      </Button>
-    );
-  }
-  if (acao.to) {
-    return (
-      <Button asChild {...props}>
-        <Link to={acao.to}>{conteudo}</Link>
-      </Button>
-    );
-  }
-  return (
-    <Button {...props} onClick={acao.onClick}>
-      {conteudo}
-    </Button>
-  );
-}
-
-/**
- * O painel da mala, desenhado para caber na altura da tela sem rolar: nome e situação
- * numa linha, três números lado a lado, uma linha de leitura e o ciclo. O que repetia o
- * ciclo (a diferença em peças, as peças a repor, a nota sobre datas) saiu — cada etapa
- * já diz o seu número.
- */
-function PainelMala({
-  mala: m,
-  erpCarregado,
-  giro,
-  calculando,
-  onRepor,
-  onAcertar,
-}: {
-  mala: LinhaMala;
-  erpCarregado: boolean;
-  giro: GiroMala | undefined;
-  calculando: boolean;
-  onRepor: () => void;
-  onAcertar: () => void;
-}) {
-  const whatsapp = linkPedirContagem(m.telefone, m.nome);
-  const semContagem = !m.inventarioAprovado;
-
-  return (
-    <div className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <p className="text-xl font-extrabold leading-tight">{m.nome}</p>
-        <ProximoPasso etapa={proximaEtapa(m, giro, erpCarregado)} giro={giro} />
-      </div>
-
-      <div className="grid grid-cols-3 gap-2">
-        <Numero
-          rotulo="ERP hoje"
-          valor={!erpCarregado ? '…' : m.erp === null ? '—' : fmt(m.erp)}
-          dica="O ERP é de hoje; a contagem é da data dela."
-        />
-        <Numero
-          rotulo={m.dataContagem ? `Contou ${diaCurto(m.dataContagem)}` : 'Contou'}
-          valor={m.contado === null ? '—' : fmt(m.contado)}
-        />
-        <Numero
-          rotulo="Vendeu 30d"
-          valor={giro ? fmt(giro.vendeu) : semContagem || !calculando ? '—' : '…'}
-        />
-      </div>
-
-      <Button variant="outline" asChild className="w-full">
-        <Link to={`/central/mala/${m.codigo_vendedor}`}>
-          <ListChecks className="mr-1.5 h-4 w-4" />
-          Ver peça a peça
-        </Link>
-      </Button>
-
-      {giro && (
-        <p className={`text-sm ${giro.semVenda ? 'text-warning-strong' : 'text-muted-foreground'}`}>
-          {giro.semVenda
-            ? 'Nenhuma venda no mês. Pergunte ao representante antes de mandar mais.'
-            : giro.meses !== null
-              ? `O que tem na mala dá para ${Math.round(giro.meses)} ${
-                  Math.round(giro.meses) === 1 ? 'mês' : 'meses'
-                } de venda.`
-              : null}
-        </p>
-      )}
-
-      <CicloDaMala
-        passos={cicloDaMala(m, giro, erpCarregado)}
-        acoes={{
-          contar: {
-            rotulo: whatsapp ? 'Pedir contagem pelo WhatsApp' : 'Sem telefone cadastrado',
-            curto: whatsapp ? 'Pedir' : 'Sem telefone',
-            icone: MessageCircle,
-            href: whatsapp ?? undefined,
-            desabilitado: !whatsapp,
-          },
-          aprovar: m.aguardando
-            ? {
-                rotulo: 'Revisar e aprovar',
-                curto: 'Aprovar',
-                icone: ClipboardCheck,
-                to: `/conferencia?inventario=${m.aguardando.id}`,
-              }
-            : null,
-          acertar: {
-            rotulo: 'Acertar a mala',
-            curto: 'Acertar',
-            icone: GitCompare,
-            onClick: onAcertar,
-            desabilitado: semContagem,
-          },
-          repor: {
-            rotulo:
-              giro && giro.repor > 0
-                ? `Repor ${pecasEUnidades(giro.reporPecas, giro.repor)}`
-                : 'Repor a mala',
-            curto: 'Repor',
-            icone: PackagePlus,
-            onClick: onRepor,
-            desabilitado: semContagem,
-          },
-        }}
-      />
-    </div>
-  );
-}
-
-function Numero({ rotulo, valor, dica }: { rotulo: string; valor: string; dica?: string }) {
-  return (
-    <div className="rounded-xl bg-muted px-2.5 py-2" title={dica}>
-      <p className="truncate text-2xs font-semibold uppercase tracking-wider text-muted-foreground">
-        {rotulo}
-      </p>
-      <p className="text-xl font-extrabold tabular-nums">{valor}</p>
-    </div>
   );
 }

@@ -11,7 +11,7 @@ import { useInventariosCountQuery } from '@/hooks/useInventariosQuery';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { StatusInventarioBadge } from '@/components/StatusInventarioBadge';
-import { ArrowRight, CheckCircle2, GitCompare, RefreshCw, Users } from 'lucide-react';
+import { ArrowRight, CheckCircle2, RefreshCw, Users, Warehouse } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { Button } from '@/components/ui/button';
 import { DashboardSkeleton } from '@/components/skeletons/PageSkeleton';
@@ -128,7 +128,7 @@ export default function Dashboard() {
                   {fila.map((inv) => (
                     <Link
                       key={inv.id}
-                      to="/conferencia"
+                      to={`/central/mala/${inv.codigo_vendedor}?aba=conferir&inventario=${inv.id}`}
                       className="group flex items-center gap-3 py-2.5 -mx-2 px-2 rounded-xl hover:bg-accent/50 transition-colors"
                     >
                       <div className="min-w-0 flex-1">
@@ -260,12 +260,12 @@ export default function Dashboard() {
                 ))}
               </div>
             )}
-            <Link to="/comparar-inventarios">
-              <Button variant="outline" size="sm" className="w-full mt-3.5 rounded-xl">
-                <GitCompare className="mr-2 h-4 w-4" />
-                Comparar dois inventários
-              </Button>
-            </Link>
+            <Button variant="outline" asChild className="w-full mt-3.5">
+              <Link to="/central">
+                <Warehouse className="mr-2 h-4 w-4" />
+                Abrir a Central do estoque
+              </Link>
+            </Button>
           </CardContent>
         </Card>
       </div>

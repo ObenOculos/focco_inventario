@@ -12,10 +12,8 @@ import {
   X,
   QrCode,
   ShoppingCart,
-  ClipboardCheck,
   History,
   FileCode,
-  GitCompare,
   Database,
   UserCog,
   PanelLeftClose,
@@ -93,8 +91,9 @@ const GERENTE_LINKS: NavLink[] = [
   // Logo depois do Dashboard: é a tela que o gestor abre para ver o estoque e agir na
   // mala, e precisa caber entre os quatro atalhos da barra inferior do celular.
   { to: '/central', icon: Warehouse, label: 'Central do estoque' },
-  { to: '/conferencia', icon: ClipboardCheck, label: 'Conferência' },
-  { to: '/comparar-inventarios', icon: GitCompare, label: 'Comparar Inventários' },
+  // Conferência e Comparar Inventários saíram do menu: conferir, aprovar e comparar
+  // agora se faz na página de cada mala (Central → mala). As rotas continuam vivas para
+  // links salvos e para juntar/excluir contagens, que só a Conferência faz.
   { to: '/consulta-erp', icon: Database, label: 'Consulta ao ERP' },
   // Vizinho da Consulta ao ERP porque bebe da mesma fonte, e DEPOIS dela porque a
   // barra inferior do mobile mostra só os quatro primeiros: entrar antes empurraria
