@@ -46,12 +46,11 @@ import {
   selecaoPadrao,
   type SelecaoRegras,
 } from '@/components/RegrasConciliacaoDialog';
-import { ehAcessorio, normalizarCodigoErp } from '@/lib/codigoErp';
 import {
-  calcularEsperado,
+  codigosSoMovimento as listarCodigosSoMovimento,
   janelaDeReconciliacao,
   janelaValida,
-  movimentoDoProduto,
+  reconciliarLinhas,
 } from '@/lib/reconciliacao';
 import {
   ArrowLeft,
@@ -95,6 +94,7 @@ import {
 const SEM_MOVIMENTO: MovimentoErp[] = [];
 /** Referência estável, pelo mesmo motivo de `SEM_MOVIMENTO`. */
 const SEM_FICHAS = new Map<string, FichaProduto>();
+const SEM_MAPA = new Map<string, MovimentoErp>();
 
 /**
  * A busca varre também os atributos de categoria — eles agora estão ESCRITOS na linha,
@@ -650,25 +650,13 @@ export default function CompararInventarios() {
    * linhas valeriam R$ 0,00 na tela inteira. Códigos CRUS de propósito — é por
    * eles que `produtos` é consultado.
    */
-  const codigosSoMovimento = useMemo(() => {
-    if (!podeReconciliar || !paramsAplicados) return [];
-    const contadas = new Set(
-      linhas
-        .filter((l) => !ehAcessorio(l.codigo_auxiliar))
-        .map((l) => normalizarCodigoErp(l.codigo_auxiliar))
-    );
-    return [...new Set([...remessaPorChave.keys(), ...vendaPorChave.keys()])]
-      .filter((k) => !contadas.has(k))
-      .map(
-        (k) =>
-          remessaPorChave.get(k)?.codigo_auxiliar ??
-          vendaPorChave.get(k)?.codigo_auxiliar ??
-          k
-      )
-      // Ordenado para a chave de cache não mudar só porque os mapas mudaram de
-      // ordem — sem isso o react-query refaz a consulta a cada render novo.
-      .sort();
-  }, [linhas, remessaPorChave, vendaPorChave, podeReconciliar, paramsAplicados]);
+  const codigosSoMovimento = useMemo(
+    () =>
+      podeReconciliar && paramsAplicados
+        ? listarCodigosSoMovimento(linhas, remessaPorChave, vendaPorChave)
+        : [],
+    [linhas, remessaPorChave, vendaPorChave, podeReconciliar, paramsAplicados]
+  );
 
   const consultaFichas = useFichasProdutosQuery(codigosSoMovimento);
   const fichasSoMovimento = consultaFichas.data ?? SEM_FICHAS;
@@ -685,87 +673,13 @@ export default function CompararInventarios() {
    * medida contra o esperado — a fórmula degrada sozinha para `B − A` quando os
    * dois toggles estão desligados, então não há dois caminhos de código.
    */
-  const linhasExibidas = useMemo<LinhaExibida[]>(() => {
-    const base = linhas.map((l) => ({
-      ...l,
-      remessa: 0,
-      venda: 0,
-      esperado: l.quantidade_a,
-      so_movimento: false,
-    }));
-
-    if (!podeReconciliar || !paramsAplicados) return base;
-    if (remessaPorChave.size === 0 && vendaPorChave.size === 0) return base;
-
-    const usadas = new Set<string>();
-
-    const reconciliadas = base
-      // Acessórios não entram no inventário físico e o ERP já os exclui; mantê-los
-      // aqui produziria divergência igual à contagem inteira.
-      .filter((l) => !ehAcessorio(l.codigo_auxiliar))
-      .map((l) => {
-        const chave = normalizarCodigoErp(l.codigo_auxiliar);
-        usadas.add(chave);
-        const { remessa, venda } = movimentoDoProduto(chave, remessaPorChave, vendaPorChave);
-        const esperado = calcularEsperado(l.quantidade_a, remessa, venda);
-        return { ...l, remessa, venda, esperado, diferenca: l.quantidade_b - esperado };
-      });
-
-    // Produto que teve movimento mas não foi contado em nenhum dos dois lados.
-    // Some da tela se ignorado — e é justamente um caso que merece atenção.
-    const chavesDeMovimento = new Set([...remessaPorChave.keys(), ...vendaPorChave.keys()]);
-    const soMovimento: LinhaExibida[] = [...chavesDeMovimento]
-      .filter((k) => !usadas.has(k))
-      .map((k) => {
-        const r = remessaPorChave.get(k);
-        const v = vendaPorChave.get(k);
-        const { remessa, venda } = movimentoDoProduto(k, remessaPorChave, vendaPorChave);
-        // Ninguém contou: a âncora é zero. É a mesma fórmula, não um caso à parte.
-        const esperado = calcularEsperado(0, remessa, venda);
-        // Preço e categoria vêm do catálogo, não da RPC — a RPC só conhece produto
-        // contado. Ausente = 0 e nulos, que a tela já mostra como "sem valor" e
-        // agrupa como "Sem categoria" em vez de fingir R$ 0,00 numa categoria real.
-        const ficha = fichasSoMovimento.get(k);
-        return {
-          codigo_auxiliar: r?.codigo_auxiliar ?? v?.codigo_auxiliar ?? k,
-          nome_produto: r?.nome ?? v?.nome ?? k,
-          valor_unitario: ficha?.valor ?? 0,
-          quantidade_a: 0,
-          quantidade_b: 0,
-          presente_em_a: false,
-          presente_em_b: false,
-          marca: ficha?.marca ?? null,
-          tipo: ficha?.tipo ?? null,
-          subtipo: ficha?.subtipo ?? null,
-          grupo: ficha?.grupo ?? null,
-          remessa,
-          venda,
-          esperado,
-          diferenca: -esperado,
-          so_movimento: true,
-        };
-      })
-      /**
-       * Só sai a linha que não movimentou NADA nesta configuração — acontece
-       * quando um dos toggles está desligado e a chave veio da outra ponta.
-       *
-       * O filtro anterior era `esperado !== 0`, e descartava também o produto que
-       * entrou e saiu na mesma medida (remessa 2, venda 2). A divergência dele é
-       * zero, mas ele circulou: omitir apaga o rastro do movimento do relatório e
-       * ainda encolhe o denominador da acuracidade. Era essa a diferença que
-       * deixava o comparativo do app com menos linhas que o da ferramenta local.
-       */
-      .filter((l) => l.remessa !== 0 || l.venda !== 0);
-
-    return [...reconciliadas, ...soMovimento];
-  }, [
-    linhas,
-    remessaPorChave,
-    vendaPorChave,
-    fichasSoMovimento,
-    podeReconciliar,
-    paramsAplicados,
-  ]);
+  const linhasExibidas = useMemo<LinhaExibida[]>(
+    () =>
+      podeReconciliar && paramsAplicados
+        ? reconciliarLinhas(linhas, remessaPorChave, vendaPorChave, fichasSoMovimento)
+        : reconciliarLinhas(linhas, SEM_MAPA, SEM_MAPA, fichasSoMovimento),
+    [linhas, remessaPorChave, vendaPorChave, fichasSoMovimento, podeReconciliar, paramsAplicados]
+  );
 
   /**
    * O recorte por categoria entra ANTES do resumo, e não junto do filtro de linha.

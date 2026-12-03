@@ -14,6 +14,7 @@ const Historico = lazy(() => import('./pages/Historico'));
 const Vendedores = lazy(() => import('./pages/Vendedores'));
 const Produtos = lazy(() => import('./pages/Produtos'));
 const Conferencia = lazy(() => import('./pages/Conferencia'));
+const FichaMala = lazy(() => import('./pages/FichaMala'));
 const CompararInventarios = lazy(() => import('./pages/CompararInventarios'));
 const ConsultaErp = lazy(() => import('./pages/ConsultaErp'));
 const Panorama = lazy(() => import('./pages/Panorama'));
@@ -92,6 +93,17 @@ const router = createBrowserRouter(
           element: (
             <ProtectedRoute allowedRoles={['gerente']}>
               <CentralEstoque />
+            </ProtectedRoute>
+          ),
+        },
+        {
+          // A ficha de UMA mala: as duas conferências (contagem × contagem e
+          // + remessa − venda) numa tabela só. O código é o do vendedor, não o do
+          // inventário, porque a ficha escolhe entre as contagens dele.
+          path: '/central/mala/:codigo',
+          element: (
+            <ProtectedRoute allowedRoles={['gerente']}>
+              <FichaMala />
             </ProtectedRoute>
           ),
         },

@@ -1,3 +1,11 @@
+import { ehAcessorio, normalizarCodigoErp } from '@/lib/codigoErp';
+import type {
+  FichaProduto,
+  LinhaComparacao,
+  LinhaExibida,
+} from '@/hooks/useCompararInventariosQuery';
+import type { MovimentoErp } from '@/hooks/useConsultaErpQuery';
+
 /**
  * A conta que reconcilia uma contagem física com os movimentos do ERP.
  *
@@ -89,4 +97,107 @@ export function movimentoDoProduto(
     remessa: remessaPorChave.get(chave)?.remessa ?? 0,
     venda: vendaPorChave.get(chave)?.venda ?? 0,
   };
+}
+
+/**
+ * Junta as linhas de uma comparação A × B com a remessa e a venda do período.
+ *
+ * Mora aqui, e não numa das telas, porque Comparar Inventários e a Ficha da mala fazem
+ * EXATAMENTE esta junção — e duas cópias dela discordariam no primeiro ajuste. Cobre os
+ * três casos que já custaram caro:
+ *
+ *  - Acessório sai: não entra no inventário físico e o ERP já o exclui; mantê-lo
+ *    produziria divergência igual à contagem inteira.
+ *  - Produto com movimento que ninguém contou vira linha própria (`so_movimento`), com
+ *    preço e categoria do catálogo (`fichas`) — a RPC da comparação só conhece produto
+ *    contado, e sem a ficha a linha valeria R$ 0,00 e cairia em "Sem categoria".
+ *  - Linha só-movimento que circulou e zerou (remessa 2, venda 2) FICA: divergência
+ *    zero, mas omiti-la apaga o rastro e encolhe o denominador da acuracidade.
+ *
+ * Sem nenhum movimento, devolve as linhas como a RPC entregou (`esperado` = Qtd A): a
+ * fórmula degrada sozinha para `B − A`, sem um segundo caminho de código.
+ */
+export function reconciliarLinhas(
+  linhas: readonly LinhaComparacao[],
+  remessaPorChave: ReadonlyMap<string, MovimentoErp>,
+  vendaPorChave: ReadonlyMap<string, MovimentoErp>,
+  fichas: ReadonlyMap<string, FichaProduto>
+): LinhaExibida[] {
+  const base = linhas.map((l) => ({
+    ...l,
+    remessa: 0,
+    venda: 0,
+    esperado: l.quantidade_a,
+    so_movimento: false,
+  }));
+  if (remessaPorChave.size === 0 && vendaPorChave.size === 0) return base;
+
+  const usadas = new Set<string>();
+  const reconciliadas = base
+    .filter((l) => !ehAcessorio(l.codigo_auxiliar))
+    .map((l) => {
+      const chave = normalizarCodigoErp(l.codigo_auxiliar);
+      usadas.add(chave);
+      const { remessa, venda } = movimentoDoProduto(chave, remessaPorChave, vendaPorChave);
+      const esperado = calcularEsperado(l.quantidade_a, remessa, venda);
+      return { ...l, remessa, venda, esperado, diferenca: l.quantidade_b - esperado };
+    });
+
+  const chavesDeMovimento = new Set([...remessaPorChave.keys(), ...vendaPorChave.keys()]);
+  const soMovimento: LinhaExibida[] = [...chavesDeMovimento]
+    .filter((k) => !usadas.has(k))
+    .map((k) => {
+      const r = remessaPorChave.get(k);
+      const v = vendaPorChave.get(k);
+      const { remessa, venda } = movimentoDoProduto(k, remessaPorChave, vendaPorChave);
+      // Ninguém contou: a âncora é zero. É a mesma fórmula, não um caso à parte.
+      const esperado = calcularEsperado(0, remessa, venda);
+      const ficha = fichas.get(k);
+      return {
+        codigo_auxiliar: r?.codigo_auxiliar ?? v?.codigo_auxiliar ?? k,
+        nome_produto: r?.nome ?? v?.nome ?? k,
+        valor_unitario: ficha?.valor ?? 0,
+        quantidade_a: 0,
+        quantidade_b: 0,
+        presente_em_a: false,
+        presente_em_b: false,
+        marca: ficha?.marca ?? null,
+        tipo: ficha?.tipo ?? null,
+        subtipo: ficha?.subtipo ?? null,
+        grupo: ficha?.grupo ?? null,
+        remessa,
+        venda,
+        esperado,
+        diferenca: -esperado,
+        so_movimento: true,
+      };
+    })
+    // Só sai a linha que não movimentou NADA nesta configuração — acontece quando um dos
+    // lados está desligado e a chave veio da outra ponta.
+    .filter((l) => l.remessa !== 0 || l.venda !== 0);
+
+  return [...reconciliadas, ...soMovimento];
+}
+
+/**
+ * Códigos (crus) com movimento no ERP que ninguém contou, nem em A nem em B.
+ *
+ * É a lista que dispara a busca de preço e categoria no catálogo — ver
+ * `reconciliarLinhas`. Ordenada para a chave de cache não mudar só porque os mapas
+ * mudaram de ordem.
+ */
+export function codigosSoMovimento(
+  linhas: readonly LinhaComparacao[],
+  remessaPorChave: ReadonlyMap<string, MovimentoErp>,
+  vendaPorChave: ReadonlyMap<string, MovimentoErp>
+): string[] {
+  const contadas = new Set(
+    linhas
+      .filter((l) => !ehAcessorio(l.codigo_auxiliar))
+      .map((l) => normalizarCodigoErp(l.codigo_auxiliar))
+  );
+  return [...new Set([...remessaPorChave.keys(), ...vendaPorChave.keys()])]
+    .filter((k) => !contadas.has(k))
+    .map((k) => remessaPorChave.get(k)?.codigo_auxiliar ?? vendaPorChave.get(k)?.codigo_auxiliar ?? k)
+    .sort();
 }

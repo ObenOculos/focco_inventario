@@ -41,3 +41,9 @@ Apenas_Para_Consulta/
 
 # Gerado pelo `deno check` nas Edge Functions; não é dependência do app.
 deno.lock
+
+# Documentos de trabalho com dado de negócio (valores, saldo por representante,
+# pedidos do gestor). O repositório é PÚBLICO: ficam só na máquina.
+/*.pdf
+/METAS_*.md
+/PLANO_ESTOQUE_GRUPO.md

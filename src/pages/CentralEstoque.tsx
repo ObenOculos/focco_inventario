@@ -7,6 +7,7 @@ import {
   ClipboardCheck,
   GitCompare,
   Info,
+  ListChecks,
   MessageCircle,
   PackagePlus,
   RefreshCw,
@@ -1001,6 +1002,13 @@ function PainelMala({
           valor={giro ? fmt(giro.vendeu) : semContagem || !calculando ? '—' : '…'}
         />
       </div>
+
+      <Button variant="outline" asChild className="w-full">
+        <Link to={`/central/mala/${m.codigo_vendedor}`}>
+          <ListChecks className="mr-1.5 h-4 w-4" />
+          Ver peça a peça
+        </Link>
+      </Button>
 
       {giro && (
         <p className={`text-sm ${giro.semVenda ? 'text-warning-strong' : 'text-muted-foreground'}`}>
