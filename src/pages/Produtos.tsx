@@ -132,7 +132,7 @@ type UpdateStatus = 'idle' | 'validating' | 'validated' | 'updating' | 'complete
 
 // ========== Sub-components ==========
 
-function ProdutosTab() {
+export function ProdutosTab() {
   const [searchTerm, setSearchTerm] = useState('');
   const [debouncedSearchTerm, setDebouncedSearchTerm] = useState('');
   const [currentPage, setCurrentPage] = useState(1);
@@ -1036,7 +1036,7 @@ function ProdutosTab() {
   );
 }
 
-function CodigosCorrecaoTab() {
+export function CodigosCorrecaoTab() {
   const [searchTerm, setSearchTerm] = useState('');
   const [dialogOpen, setDialogOpen] = useState(false);
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);

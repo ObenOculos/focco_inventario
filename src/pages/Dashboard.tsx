@@ -215,7 +215,7 @@ export default function Dashboard() {
                       );
                     })}
                   </div>
-                  <Link to="/vendedores" className="mt-3">
+                  <Link to="/configuracoes?aba=vendedores" className="mt-3">
                     <Button variant="ghost" size="sm" className="w-full rounded-xl">
                       Abrir vendedores
                       <ArrowRight className="ml-1.5 h-3.5 w-3.5" />

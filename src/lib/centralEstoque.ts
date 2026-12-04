@@ -28,7 +28,8 @@ export const LOJA_PADRAO: number = LOJAS[LOJAS.length - 1].codigo;
 
 /** Dias desde a contagem a partir dos quais a mala pede atenção / está vencida. */
 export const DIAS_ATENCAO = 30;
-export const DIAS_VENCIDA = 90;
+// 60, e não 90: pedido do Fábio (2026-12-04) — avisar já quem entra no segundo mês sem contar.
+export const DIAS_VENCIDA = 60;
 
 /**
  * O estoque do grupo é de ÓCULOS. Estojo e flanela somam ~66 mil peças no depósito —

@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { supabase } from '@/integrations/supabase/client';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -369,7 +370,7 @@ export function XmlPorInventarioTab() {
                           <span className="flex items-center gap-1.5">
                             <Package size={14} />
                             <span className="tabular-nums">
-                              {inv.total_produtos} produtos · {inv.total_unidades} un.
+                              {inv.total_produtos} {inv.total_produtos === 1 ? 'peça' : 'peças'} · {inv.total_unidades} un.
                             </span>
                           </span>
                           <span className="tabular-nums">
@@ -384,15 +385,19 @@ export function XmlPorInventarioTab() {
                           </strong>
                         </div>
 
-                        <Button
-                          className="mt-auto w-full"
-                          size="sm"
-                          disabled={semItens}
-                          onClick={() => setXmlInv(inv)}
-                        >
-                          <FileCode className="h-4 w-4" />
-                          {semItens ? 'Sem itens contados' : 'Gerar XML Ciclone'}
-                        </Button>
+                        <div className="mt-auto grid grid-cols-2 gap-2">
+                          <Button size="sm" variant="outline" asChild>
+                            <Link
+                              to={`/central/mala/${inv.codigo_vendedor}?aba=conferir&inventario=${inv.id}`}
+                            >
+                              Abrir
+                            </Link>
+                          </Button>
+                          <Button size="sm" disabled={semItens} onClick={() => setXmlInv(inv)}>
+                            <FileCode className="h-4 w-4" />
+                            {semItens ? 'Sem itens' : 'Gerar XML'}
+                          </Button>
+                        </div>
                       </div>
                     );
                   })}

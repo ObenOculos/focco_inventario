@@ -10,11 +10,9 @@ import {
   Menu,
   X,
   QrCode,
-  ShoppingCart,
   History,
-  FileCode,
-  Database,
-  UserCog,
+  ClipboardCheck,
+  Settings,
   PanelLeftClose,
   PanelLeftOpen,
   type LucideIcon,
@@ -86,22 +84,19 @@ const VENDEDOR_LINKS: NavLink[] = [
 ];
 
 const GERENTE_LINKS: NavLink[] = [
-  // A Central é a porta de entrada do gerente (login e logo levam para ela). O Dashboard
-  // saiu do menu: fila de aprovação, malas sem contar e aprovados recentes já estão na
-  // Central e na página de cada mala. A rota continua viva para links salvos.
-  { to: '/central', icon: Warehouse, label: 'Central do estoque' },
-  // Conferência e Comparar Inventários saíram do menu: conferir, aprovar e comparar
-  // agora se faz na página de cada mala (Central → mala). As rotas continuam vivas para
-  // links salvos e para juntar/excluir contagens, que só a Conferência faz.
-  { to: '/consulta-erp', icon: Database, label: 'Consulta ao ERP' },
-  // Vizinho da Consulta ao ERP porque bebe da mesma fonte, e DEPOIS dela porque a
-  // barra inferior do mobile mostra só os quatro primeiros: entrar antes empurraria
-  // um atalho que já é usado para fora da tela de celular.
-  { to: '/panorama', icon: ChartColumn, label: 'Panorama' },
-  { to: '/exportar-xml', icon: FileCode, label: 'Exportar XML' },
-  { to: '/vendedores', icon: UserCog, label: 'Vendedores' },
-  { to: '/produtos', icon: ShoppingCart, label: 'Produtos & Correções' },
+  // Três telas e Configurações, na ordem que o Fábio propôs (2026-12-04): visão geral,
+  // detalhamento, contagens. Quatro itens cabem inteiros na barra inferior do celular.
+  // Saíram do menu, com a rota viva: Consulta ao ERP (atalho no Detalhamento),
+  // Exportar XML (dentro de Contagens), Dashboard, Conferência e Comparar.
+  { to: '/central', icon: Warehouse, label: 'Visão geral' },
+  { to: '/panorama', icon: ChartColumn, label: 'Detalhamento' },
+  { to: '/contagens', icon: ClipboardCheck, label: 'Contagens' },
+  { to: '/configuracoes', icon: Settings, label: 'Configurações' },
 ];
+
+/** A página da mala (`/central/mala/…`) acende "Visão geral", de onde se chega a ela. */
+const estaEm = (caminho: string, link: string) =>
+  caminho === link || caminho.startsWith(`${link}/`);
 
 /** Item de navegação. Recolhido, o rótulo vira tooltip e vira `aria-label`. */
 function ItemNav({
@@ -318,7 +313,7 @@ export function AppLayout({ children, semBarraInferior = false }: AppLayoutProps
                 <ItemNav
                   key={link.to}
                   link={link}
-                  ativo={location.pathname === link.to}
+                  ativo={estaEm(location.pathname, link.to)}
                   colapsada={colapsada}
                 />
               ))}
@@ -381,7 +376,7 @@ export function AppLayout({ children, semBarraInferior = false }: AppLayoutProps
                   <ItemNav
                     key={link.to}
                     link={link}
-                    ativo={location.pathname === link.to}
+                    ativo={estaEm(location.pathname, link.to)}
                     colapsada={false}
                     onNavigate={() => setMobileMenuOpen(false)}
                   />
@@ -416,7 +411,7 @@ export function AppLayout({ children, semBarraInferior = false }: AppLayoutProps
       {links.length > 0 && !semBarraInferior && (
         <nav className="fixed bottom-0 left-0 right-0 z-40 flex items-center justify-around border-t border-border/80 bg-card/95 px-2 py-2 pb-[calc(0.5rem+env(safe-area-inset-bottom))] shadow-lg backdrop-blur-md md:hidden">
           {links.slice(0, isGerente ? 4 : 2).map((link) => {
-            const ativo = location.pathname === link.to;
+            const ativo = estaEm(location.pathname, link.to);
             return (
               <Link
                 key={link.to}

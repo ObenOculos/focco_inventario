@@ -105,7 +105,7 @@ export const TITULO_DA_FONTE: Record<FonteDetalhe, string> = {
 export const SAIDA_TRANSFERENCIA = 'REMESSA';
 
 /** Classificação de ENTRADA que é retorno da mala, não compra. */
-const ENTRADA_TRANSFERENCIA = 'RETORNO DE REMESSA';
+export const ENTRADA_TRANSFERENCIA = 'RETORNO DE REMESSA';
 
 /**
  * Os quatro conjuntos que a tela já carregou, cada um no seu grão.

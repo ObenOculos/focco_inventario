@@ -1,4 +1,5 @@
-import { useState, useMemo } from 'react';
+import { useState, useMemo, type ReactNode } from 'react';
+import { DIAS_VENCIDA } from '@/lib/centralEstoque';
 import { AppLayout } from '@/components/layout/AppLayout';
 import { PageHeader } from '@/components/PageHeader';
 import { useAuth } from '@/contexts/AuthContext';
@@ -61,12 +62,44 @@ type SortField = 'nome' | 'itens_contados' | 'dias_sem_inventario';
 type SortDirection = 'asc' | 'desc';
 type StatusFiltro = 'todos' | 'ativos' | 'inativos';
 
-/** Acima disso o inventário do vendedor deixa de ser considerado recente. */
-const DIAS_INVENTARIO_RECENTE = 30;
+/**
+ * Acima disso o inventário do vendedor está atrasado. É o mesmo limite da Visão geral
+ * (`DIAS_VENCIDA`): duas réguas diziam "em dia" e "atrasado" para a mesma mala.
+ */
+const DIAS_INVENTARIO_RECENTE = DIAS_VENCIDA;
 /** Limite do aviso de atraso, alinhado ao `LIMITE_DIAS_ATRASO` do Dashboard. */
 const DIAS_ALERTA = 60;
 
-export default function Vendedores() {
+/**
+ * Dentro de Configurações a página vira aba: sem `AppLayout` (a casca já existe) e sem
+ * `<h1>` próprio (o da página é "Configurações"). Fica só a frase e o botão de novo
+ * vendedor. Componente de módulo, e não arrow dentro do render, para o diálogo de
+ * cadastro não remontar a cada tecla.
+ */
+function CabecalhoEmbutido({
+  description,
+  action,
+}: {
+  title: string;
+  description?: ReactNode;
+  action?: ReactNode;
+  isFetching?: boolean;
+}) {
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-3">
+      <p className="text-sm text-muted-foreground">{description}</p>
+      {action}
+    </div>
+  );
+}
+
+function CascaEmbutida({ children }: { children: ReactNode }) {
+  return <>{children}</>;
+}
+
+export default function Vendedores({ embutido = false }: { embutido?: boolean }) {
+  const Casca = embutido ? CascaEmbutida : AppLayout;
+  const Cabecalho = embutido ? CabecalhoEmbutido : PageHeader;
   const { profile } = useAuth();
   const isMobile = useIsMobile();
 
@@ -475,9 +508,9 @@ export default function Vendedores() {
   ];
 
   return (
-    <AppLayout>
+    <Casca>
       <div className="space-y-6">
-        <PageHeader
+        <Cabecalho
           title="Vendedores"
           description="Cadastro dos representantes e situação de inventário de cada um."
           isFetching={isFetching && !isLoading}
@@ -941,6 +974,6 @@ export default function Vendedores() {
           </CardContent>
         </Card>
       </div>
-    </AppLayout>
+    </Casca>
   );
 }

@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
 import { AppLayout } from '@/components/layout/AppLayout';
 import { PageHeader } from '@/components/PageHeader';
@@ -6,7 +7,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
-import { ChevronDown, CloudOff, Download, Package, Search, SlidersHorizontal } from 'lucide-react';
+import { ChevronDown, CloudOff, Download, Package, Receipt, Search, SlidersHorizontal } from 'lucide-react';
 import { toast } from 'sonner';
 import { format, parseISO } from 'date-fns';
 import { ptBR } from 'date-fns/locale';
@@ -642,8 +643,18 @@ export default function Panorama() {
             recado em 12px do outro lado da tela — e um anel girando fora de botão é
             justamente o que o DESIGN_SYSTEM.md proíbe. */}
         <PageHeader
-          title="Panorama"
-          description="O que entrou, o que saiu e onde o estoque está — no mesmo lugar."
+          title="Detalhamento"
+          description="O que entrou, o que saiu e onde o estoque está — por marca, tipo e produto."
+          action={
+            // A Consulta ao ERP saiu do menu (2026-12-04) e mora aqui: é o detalhe do
+            // detalhe — a nota e o pedido por trás de cada número.
+            <Button variant="outline" asChild>
+              <Link to="/consulta-erp">
+                <Receipt className="mr-2 h-4 w-4" />
+                Notas e pedidos
+              </Link>
+            </Button>
+          }
         />
 
         <BarraEscopo

@@ -1,10 +1,11 @@
 import { useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { format, subDays } from 'date-fns';
-import { AlertTriangle, ChevronRight, RefreshCw } from 'lucide-react';
+import { ChevronRight, RefreshCw } from 'lucide-react';
 import { useQueries, useQueryClient } from '@tanstack/react-query';
 import { AppLayout } from '@/components/layout/AppLayout';
 import { PageHeader } from '@/components/PageHeader';
+import { EstoqueDoGrupo } from '@/components/central/EstoqueDoGrupo';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import { useVendedoresQuery } from '@/hooks/useVendedoresQuery';
@@ -23,7 +24,6 @@ import {
 import {
   DIAS_VENCIDA,
   LOJA_PADRAO,
-  ehOculos,
   giroDaMala,
   montarCentral,
   somarContagens,
@@ -47,11 +47,6 @@ import {
  */
 
 const fmt = (n: number) => n.toLocaleString('pt-BR');
-const fmtReais = (n: number) =>
-  n >= 1_000_000
-    ? `R$ ${(n / 1_000_000).toLocaleString('pt-BR', { maximumFractionDigits: 1 })} mi`
-    : `R$ ${(n / 1_000).toLocaleString('pt-BR', { maximumFractionDigits: 0 })} mil`;
-
 /** O que o quadro de "Precisa de você" filtra na lista. */
 type Filtro = 'contar' | 'aprovar' | 'repor' | 'sem-venda';
 
@@ -179,24 +174,6 @@ export default function CentralEstoque() {
 
   const [filtro, setFiltro] = useState<Filtro | null>(null);
 
-  const focco = useMemo(() => {
-    if (!interno.data || !externo.data) return null;
-    let deposito = 0;
-    let custo = 0;
-    for (const l of interno.data) {
-      if (!ehOculos(l.tipo)) continue;
-      deposito += l.quantidade;
-      custo += l.custo;
-    }
-    let malas = 0;
-    for (const l of externo.data) {
-      if (!ehOculos(l.tipo)) continue;
-      malas += l.quantidade;
-      custo += l.custo;
-    }
-    return { deposito, malas, total: deposito + malas, custo };
-  }, [interno.data, externo.data]);
-
   const central = useMemo(() => {
     if (!vendedores.data || !contados.data || !fila.data) return null;
     return montarCentral(vendedores.data, somarContagens(contados.data), fila.data);
@@ -269,8 +246,8 @@ export default function CentralEstoque() {
     <AppLayout>
       <div className="space-y-6">
         <PageHeader
-          title="Central do estoque"
-          description="Clique numa mala para conferir, aprovar e repor."
+          title="Visão geral"
+          description="Estoque do grupo e o que precisa de você. Clique numa mala para conferir, aprovar e repor."
           isFetching={buscando}
           action={
             <Button variant="outline" onClick={atualizar} disabled={buscando}>
@@ -280,40 +257,13 @@ export default function CentralEstoque() {
           }
         />
 
-        {/* 1 · Estoque do grupo */}
-        <section aria-label="Estoque Focco" className="rounded-2xl border bg-card p-5">
-          {focco ? (
-            <div className="flex flex-wrap items-end justify-between gap-x-8 gap-y-3">
-              <div>
-                <p className="text-sm font-semibold text-muted-foreground">Focco · armações</p>
-                <p className="text-4xl font-extrabold tabular-nums tracking-tight">
-                  {fmt(focco.total)}
-                  <span className="ml-2 text-base font-normal text-muted-foreground">óculos</span>
-                </p>
-              </div>
-              <div className="flex flex-wrap gap-x-8 gap-y-2">
-                <Dado rotulo="No depósito" valor={fmt(focco.deposito)} />
-                <Dado rotulo="Nas malas" valor={fmt(focco.malas)} />
-                <Dado rotulo="A custo" valor={fmtReais(focco.custo)} />
-              </div>
-            </div>
-          ) : interno.isError || externo.isError ? (
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <p className="flex items-center gap-2 text-sm text-destructive-strong">
-                <AlertTriangle className="h-4 w-4" />
-                ERP fora do ar agora.
-              </p>
-              <Button variant="outline" onClick={atualizar}>
-                Tentar de novo
-              </Button>
-            </div>
-          ) : (
-            <div className="flex flex-wrap items-end justify-between gap-4">
-              <Skeleton className="h-14 w-48" />
-              <Skeleton className="h-10 w-72" />
-            </div>
-          )}
-        </section>
+        {/* 1 · Estoque do grupo, por empresa e local */}
+        <EstoqueDoGrupo
+          interno={interno.data}
+          externo={externo.data}
+          falhou={interno.isError || externo.isError}
+          onTentarDeNovo={atualizar}
+        />
 
         {/* 2 · Precisa de você */}
         <section aria-labelledby="precisa" className="space-y-3">
@@ -436,9 +386,8 @@ const CONTAGENS_RESUMIDAS = 8;
 function UltimasContagens() {
   const navigate = useNavigate();
   const { data: contagens, isLoading, isError } = useInventariosOpcoesQuery();
-  const [todas, setTodas] = useState(false);
   const lista = contagens ?? [];
-  const visiveis = todas ? lista : lista.slice(0, CONTAGENS_RESUMIDAS);
+  const visiveis = lista.slice(0, CONTAGENS_RESUMIDAS);
 
   return (
     <section aria-labelledby="ultimas" className="space-y-3 rounded-2xl border bg-card p-4">
@@ -482,8 +431,9 @@ function UltimasContagens() {
             ))}
           </ul>
           {lista.length > CONTAGENS_RESUMIDAS && (
-            <Button variant="outline" className="w-full" onClick={() => setTodas((t) => !t)}>
-              {todas ? 'Mostrar menos' : `Ver todas as ${fmt(lista.length)} contagens`}
+            // A lista completa, com filtros e o total por mês, é a tela Contagens.
+            <Button variant="outline" className="w-full" onClick={() => navigate('/contagens')}>
+              {`Ver todas as ${fmt(lista.length)} contagens`}
             </Button>
           )}
         </>
@@ -492,14 +442,6 @@ function UltimasContagens() {
   );
 }
 
-function Dado({ rotulo, valor }: { rotulo: string; valor: string }) {
-  return (
-    <div>
-      <p className="text-xs text-muted-foreground">{rotulo}</p>
-      <p className="text-lg font-bold tabular-nums">{valor}</p>
-    </div>
-  );
-}
 
 function Pendencia({
   numero,

@@ -11,8 +11,8 @@ const Auth = lazy(() => import('./pages/Auth'));
 const Dashboard = lazy(() => import('./pages/Dashboard'));
 const Inventario = lazy(() => import('./pages/Inventario'));
 const Historico = lazy(() => import('./pages/Historico'));
-const Vendedores = lazy(() => import('./pages/Vendedores'));
-const Produtos = lazy(() => import('./pages/Produtos'));
+const Configuracoes = lazy(() => import('./pages/Configuracoes'));
+const Contagens = lazy(() => import('./pages/Contagens'));
 const Conferencia = lazy(() => import('./pages/Conferencia'));
 const FichaMala = lazy(() => import('./pages/FichaMala'));
 const CompararInventarios = lazy(() => import('./pages/CompararInventarios'));
@@ -108,27 +108,26 @@ const router = createBrowserRouter(
           ),
         },
         {
-          path: '/vendedores',
+          path: '/contagens',
           element: (
             <ProtectedRoute allowedRoles={['gerente']}>
-              <Vendedores />
+              <Contagens />
             </ProtectedRoute>
           ),
         },
         {
-          // O Painel de Vendedores foi absorvido pelo cadastro: as duas telas liam a mesma
-          // linha de `profiles`. O redirect mantém favoritos e links antigos funcionando.
-          path: '/controle-vendedores',
-          element: <Navigate to="/vendedores" replace />,
-        },
-        {
-          path: '/produtos',
+          path: '/configuracoes',
           element: (
             <ProtectedRoute allowedRoles={['gerente']}>
-              <Produtos />
+              <Configuracoes />
             </ProtectedRoute>
           ),
         },
+        // Vendedores e Produtos viraram abas de Configurações (pedido do Fábio,
+        // 2026-12-04). Os redirects mantêm favoritos e links antigos funcionando.
+        { path: '/vendedores', element: <Navigate to="/configuracoes?aba=vendedores" replace /> },
+        { path: '/controle-vendedores', element: <Navigate to="/configuracoes?aba=vendedores" replace /> },
+        { path: '/produtos', element: <Navigate to="/configuracoes?aba=produtos" replace /> },
         {
           path: '/conferencia',
           element: (
