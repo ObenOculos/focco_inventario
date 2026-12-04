@@ -131,7 +131,10 @@ export function EstoqueDoGrupo({ interno, externo, falhou, onTentarDeNovo }: Pro
             {focco.lojas.map((l) => (
               <Local key={l.rotulo} rotulo={l.rotulo} valor={l.quantidade} />
             ))}
+            {/* No celular, as duas lojas dividem a linha e as malas ficam com a de baixo
+                inteira — sozinha à esquerda, a terceira parecia uma peça faltando. */}
             <Local
+              className="col-span-2 sm:col-span-1"
               rotulo="Nas malas"
               valor={focco.malas}
               apoio={`${focco.quantasMalas} ${focco.quantasMalas === 1 ? 'mala' : 'malas'}`}
@@ -190,9 +193,19 @@ export function EstoqueDoGrupo({ interno, externo, falhou, onTentarDeNovo }: Pro
   );
 }
 
-function Local({ rotulo, valor, apoio }: { rotulo: string; valor: number; apoio?: string }) {
+function Local({
+  rotulo,
+  valor,
+  apoio,
+  className = '',
+}: {
+  rotulo: string;
+  valor: number;
+  apoio?: string;
+  className?: string;
+}) {
   return (
-    <div className="rounded-2xl border p-3.5">
+    <div className={`rounded-2xl border p-3.5 ${className}`}>
       <p className="text-sm font-semibold text-muted-foreground">{rotulo}</p>
       <p className="text-2xl font-extrabold tabular-nums">{fmt(valor)}</p>
       {apoio && <p className="text-xs text-muted-foreground">{apoio}</p>}

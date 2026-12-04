@@ -263,7 +263,7 @@ export default function Dashboard() {
             <Button variant="outline" asChild className="w-full mt-3.5">
               <Link to="/central">
                 <Warehouse className="mr-2 h-4 w-4" />
-                Abrir a Central do estoque
+                Abrir a Visão geral
               </Link>
             </Button>
           </CardContent>

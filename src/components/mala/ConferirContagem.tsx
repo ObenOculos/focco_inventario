@@ -780,7 +780,7 @@ export function ConferirContagem({
         <Numero
           rotulo={movimentoNaTela ? 'Deveria ter' : `Tinha ${rotuloAnterior}`}
           valor={pronto ? (temBase ? fmt(resumo.base) : '—') : null}
-          apoio={temBase ? 'unidades' : 'sem contagem temBase'}
+          apoio={temBase ? 'unidades' : 'sem contagem anterior'}
         />
         <Numero
           rotulo="Diferença"

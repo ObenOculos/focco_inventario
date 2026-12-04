@@ -130,11 +130,13 @@ export function TotalMesAMes({
             {serie.map((t) => (
               <span
                 key={t.mes}
-                className={`min-w-0 flex-1 truncate text-center text-2xs ${
+                className={`min-w-0 flex-1 text-center text-2xs ${
                   t.mes === destaque.mes ? 'font-semibold text-foreground' : 'text-muted-foreground'
                 }`}
               >
-                {rotuloMes(t.mes)}
+                {/* No celular cabe só a inicial: 12 rótulos de "jan/26" viravam "ja…". */}
+                <span className="sm:hidden">{rotuloMes(t.mes).charAt(0).toUpperCase()}</span>
+                <span className="hidden sm:inline">{rotuloMes(t.mes)}</span>
               </span>
             ))}
           </div>

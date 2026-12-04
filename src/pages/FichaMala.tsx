@@ -102,7 +102,7 @@ export default function FichaMala() {
           <Button variant="ghost" size="sm" asChild className="-ml-2">
             <Link to="/central">
               <ArrowLeft className="mr-1.5 h-4 w-4" />
-              Central do estoque
+              Visão geral
             </Link>
           </Button>
         </div>
