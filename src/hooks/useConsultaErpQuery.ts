@@ -101,6 +101,11 @@ export interface MovimentoErp {
   nome: string;
   remessa: number;
   venda: number;
+  /**
+   * Voltou da mala para o depósito, com a nota mexendo nos dois saldos. Opcional porque o
+   * gateway anterior a 2026-12-10 não o devolve.
+   */
+  retorno?: number;
 }
 
 export interface ParametrosMovimentos {

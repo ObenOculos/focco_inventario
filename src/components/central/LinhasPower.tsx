@@ -12,7 +12,7 @@ import {
 } from '@/components/ui/select';
 import type { EstoquePower, LinhaLente } from '@/hooks/usePowerEstoqueQuery';
 import { fmt } from '@/lib/formatoEstoque';
-import { detalheDaLinha } from '@/lib/lentesPower';
+import { detalheDaLinha, pares } from '@/lib/lentesPower';
 import { Pendencia } from './estoqueGrupoUi';
 
 /**
@@ -49,7 +49,7 @@ const opcoes = (linhas: LinhaLente[], campo: 'material' | 'tratamento') =>
     a === SEM_INFORMACAO ? 1 : b === SEM_INFORMACAO ? -1 : a.localeCompare(b, 'pt-BR')
   );
 
-const COLUNAS = 'sm:grid-cols-[minmax(0,1fr)_6rem_6rem_7rem_1.25rem]';
+const COLUNAS = 'sm:grid-cols-[minmax(0,1fr)_6rem_6rem_8rem_1.25rem]';
 
 export function LinhasPower({ venda }: { venda: EstoquePower['venda'] }) {
   const [filtro, setFiltro] = useState<Filtro | null>(null);
@@ -120,7 +120,8 @@ export function LinhasPower({ venda }: { venda: EstoquePower['venda'] }) {
             <p>
               Repor = o que falta em cada grau para ter{' '}
               <b className="text-foreground">{venda.dias_de_estoque} dias</b> de venda, pela média dos
-              últimos 30 dias. A lente leva cerca de {venda.dias_para_chegar} dias para chegar.
+              últimos 30 dias, sempre em par. Na multifocal, o par é um
+              direito e um esquerdo. A lente leva cerca de {venda.dias_para_chegar} dias para chegar.
             </p>
             <p>
               Saldo negativo conta como zero. Onde faltou lançar entrada, pode haver lente na
@@ -144,8 +145,8 @@ export function LinhasPower({ venda }: { venda: EstoquePower['venda'] }) {
             onClick={() => alternar('zerados')}
           />
           <Pendencia
-            numero={total.repor}
-            titulo="Lentes a repor"
+            numero={total.repor / 2}
+            titulo="Pares a repor"
             apoio={`para ${venda.dias_de_estoque} dias de venda`}
             tom={TOM.repor}
             ativo={filtro === 'repor'}
@@ -260,7 +261,7 @@ function Etiqueta({ linha: l, filtro }: { linha: LinhaLente; filtro: Filtro | nu
     filtro === 'negativos'
       ? [`${fmt(l.negativos)} ${l.negativos === 1 ? 'grau' : 'graus'}`, TOM.negativos]
       : l.repor > 0
-        ? [`Repor ${fmt(l.repor)}`, TOM.repor]
+        ? [`Repor ${pares(l.repor / 2)}`, TOM.repor]
         : l.vendeu30 > 0
           ? ['Em dia', 'bg-success-subtle text-success-strong border-success/30']
           : ['Sem venda', 'bg-muted text-muted-foreground border-border'];

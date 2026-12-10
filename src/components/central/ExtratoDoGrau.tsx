@@ -10,7 +10,7 @@ import {
 import { Skeleton } from '@/components/ui/skeleton';
 import { usePowerExtratoQuery, type GrauPower, type LinhaLente } from '@/hooks/usePowerEstoqueQuery';
 import { fmt } from '@/lib/formatoEstoque';
-import { nomeDoGrau, reporDoGrau } from '@/lib/lentesPower';
+import { nomeDoGrau, paresDoGrau } from '@/lib/lentesPower';
 
 /** Os números de um grau e o extrato dele: o que entrou, o que saiu, por quê e o saldo. */
 
@@ -44,7 +44,7 @@ export function ExtratoDoGrau({
                   ['Saldo', grau[4]],
                   ['Vendeu 30d', grau[5]],
                   ['No ano', grau[6]],
-                  ['Repor', reporDoGrau(grau)],
+                  ['Repor (pares)', paresDoGrau(grau)],
                 ] as const
               ).map(([rotulo, n]) => (
                 <div key={rotulo} className="rounded-xl border px-1 py-2.5">

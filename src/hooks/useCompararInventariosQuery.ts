@@ -48,6 +48,8 @@ export interface LinhaComparacao extends AtributosProduto {
  */
 export type LinhaExibida = LinhaComparacao & {
   remessa: number;
+  /** Voltou da mala para o depósito; zero nas telas que não mostram o retorno. */
+  retorno: number;
   venda: number;
   esperado: number;
   /** Produto que só tem movimento no ERP: não foi contado em A nem em B. */

@@ -13,6 +13,10 @@ Os três relatórios (decisão de 07/12/2026, ver `ANOTACOES_POWER.md` na pasta)
   MOV_ENTRADAS_*.XLSX          entradas por item com custo (F → 4 → Data, "+").
   MOV_SAIDAS_AAAA-MM.XLSX      saídas por item e grau (F → 4 → Data, "-").
 
+E o cadastro, que só muda quando criam produto novo:
+
+  PRODUTOS_AAAA-MM-DD.XLSX     cadastro de produtos (D → 4 → N → 0 a 9999).
+
 A AVALIACAO_AAAA-MM.XLSX não serve para contar lente: ela soma serviço (montagem,
 surfaçagem) com lente, e serviço é quase dois terços das unidades vendidas.
 
@@ -24,7 +28,7 @@ nada é filtrado aqui.
 import os
 import re
 import threading
-from collections import defaultdict
+from collections import Counter, defaultdict
 from datetime import date, datetime, time, timedelta
 from math import ceil
 from pathlib import Path
@@ -44,6 +48,7 @@ _MOV = {"registro": 0, "codigo": 1, "grupo": 4, "produto": 6, "data": 10, "docum
 # surfaçagem, SX = coloração. Saem no mesmo relatório de saídas que as lentes.
 _SERVICOS = {"SV", "SX"}
 
+_RE_PRODUTOS = re.compile(r"^PRODUTOS_(\d{4}-\d{2}-\d{2})\.XLSX$", re.I)
 _RE_ESTOQUE = re.compile(r"^ESTOQUE_(\d{4}-\d{2}-\d{2})\.XLSX$", re.I)
 # MOV_ENTRADAS_2026-11.XLSX, MOV_ENTRADAS_2026-01_a_11.XLSX, ..._tirado_2026-12-07.XLSX
 # e o marcador MOV_ENTRADAS_2026-12.VAZIO (mês em que o Microbit respondeu "não
@@ -162,10 +167,23 @@ def _tratamento(nome: str) -> str | None:
     return " + ".join(achados) or None
 
 
-def _estoque_mais_recente() -> Path | None:
-    achados = [(m.group(1), p) for p in PASTA.glob("ESTOQUE_*.XLSX")
-               if (m := _RE_ESTOQUE.match(p.name))]
+def _mais_recente(formato: re.Pattern) -> Path | None:
+    achados = [(m.group(1), p) for p in PASTA.glob("*.XLSX") if (m := formato.match(p.name))]
     return max(achados)[1] if achados else None
+
+
+def _estoque_mais_recente() -> Path | None:
+    return _mais_recente(_RE_ESTOQUE)
+
+
+def _descricoes_do_cadastro() -> dict[str, str]:
+    """Produto → descrição do cadastro, que diz o material quando o nome do estoque não diz
+    ("MULTIFOCAL FOTO" é "CR-39 Fotossensivel" lá). Vazio se a planilha não foi tirada."""
+    arq = _mais_recente(_RE_PRODUTOS)
+    if arq is None:
+        return {}
+    return {_codigo(r[0]): _codigo(r[2]).upper() for r in _linhas(arq)
+            if len(r) > 2 and isinstance(r[0], int)}
 
 
 def _entradas() -> tuple[dict[int, tuple], set[str]]:
@@ -229,6 +247,22 @@ def _alvo(venda30: float) -> int:
     return ceil(venda30 * DIAS_DE_ESTOQUE / DIAS_DE_VENDA)
 
 
+def _repor_em_pares(graus: list[list]) -> None:
+    """Acrescenta a cada grau quantas lentes repor, sempre fechando pares (Fábio, 10/12/2026).
+
+    Sem olho, o par são duas lentes do mesmo grau: arredonda para número par. Com olho, o
+    par é um direito e um esquerdo da mesma base e adição: os dois repõem a necessidade do
+    que está pior, mesmo que o outro ainda tenha saldo.
+    """
+    falta = {id(g): max(g[7] - max(g[4], 0), 0) for g in graus}
+    pior: dict[tuple, int] = defaultdict(int)
+    for g in graus:
+        pior[(g[1], g[2])] = max(pior[(g[1], g[2])], falta[id(g)])
+    for g in graus:
+        n = falta[id(g)]
+        g.append(int(pior[(g[1], g[2])] if g[3] else n + n % 2))
+
+
 def _por_lente(linhas_estoque: list[tuple], saidas: dict[int, tuple], ate: date) -> dict:
     """Saldo, venda e reposição por lente e por grau.
 
@@ -249,6 +283,8 @@ def _por_lente(linhas_estoque: list[tuple], saidas: dict[int, tuple], ate: date)
             venda30[_codigo(r[_MOV["codigo"]])] += r[_MOV["quant_saida"]]
 
     lentes: dict[str, dict] = {}
+    parados: dict[tuple, list] = {}
+    produtos: dict[str, Counter] = defaultdict(Counter)
     ilegiveis = 0
     for r in linhas_estoque:
         saldo = _num(r[_EST["estoque"]]) if len(r) > _EST["estoque"] else None
@@ -264,14 +300,18 @@ def _por_lente(linhas_estoque: list[tuple], saidas: dict[int, tuple], ate: date)
             nome = _nome_da_lente(r[_EST["descricao"]])
             lente = lentes[chave] = {
                 "codigo": chave, "nome": nome, "grupo": _grupo(r[_EST["descricao"]]),
-                "bloco": bloco, "material": _material(nome), "tratamento": _tratamento(nome),
+                "bloco": bloco, "material": _material(nome),
+                "tratamento": _tratamento(nome),
                 "unidades": 0, "vendeu30": 0, "vendeu_ano": 0, "negativos": 0,
                 "zerados": 0, "acabando": 0, "repor": 0, "graus": [],
             }
+        produtos[chave][_codigo(r[_EST["produto"]])] += 1
         cod = _codigo(r[_EST["codigo"]])
         v30, ano = venda30.get(cod, 0), venda_ano.get(cod, 0)
         # Quatro em cada cinco graus nunca tiveram saldo nem venda; mandá-los só pesaria.
         if not saldo and not ano and not v30:
+            if olho:
+                parados[(chave, a, b)] = [cod, a, b, olho, saldo, v30, ano, 0]
             continue
         lente["unidades"] += max(saldo, 0)
         lente["vendeu30"] += v30
@@ -280,8 +320,21 @@ def _por_lente(linhas_estoque: list[tuple], saidas: dict[int, tuple], ate: date)
         if v30 > 0:
             lente["zerados"] += saldo <= 0
             lente["acabando"] += 0 < saldo < _alvo(v30)
-            lente["repor"] += max(_alvo(v30) - max(saldo, 0), 0)
         lente["graus"].append([cod, a, b, olho, saldo, v30, ano, _alvo(v30)])
+
+    # O outro olho de um grau que vende entra mesmo zerado: sem ele o par ficaria pela metade.
+    for (chave, a, b), grau in parados.items():
+        if any(g[1] == a and g[2] == b and g[5] > 0 for g in lentes[chave]["graus"]):
+            lentes[chave]["graus"].append(grau)
+    cadastro = _descricoes_do_cadastro()
+    for lente in lentes.values():
+        # O produto com mais graus: há grau solto cadastrado no produto errado (um da "01",
+        # que é CR-39, está no produto 22, que é 1.67).
+        descricao = cadastro.get(produtos[lente["codigo"]].most_common(1)[0][0], "")
+        lente["material"] = lente["material"] or _material(descricao)
+        lente["tratamento"] = lente["tratamento"] or _tratamento(descricao)
+        _repor_em_pares(lente["graus"])
+        lente["repor"] = sum(g[8] for g in lente["graus"])
 
     return {
         "de": de.isoformat(),

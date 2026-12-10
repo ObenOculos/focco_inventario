@@ -22,7 +22,7 @@ export interface GrupoPower {
 
 /**
  * Um grau, em tupla porque são milhares: código, a, b, olho, saldo, vendeu em 30 dias,
- * vendeu no ano, alvo. `a` e `b` são esférico e cilíndrico na visão simples, base e adição
+ * vendeu no ano, alvo, repor (lentes, já fechando pares). `a` e `b` são esférico e cilíndrico na visão simples, base e adição
  * na multifocal e na bifocal; no bloco só existe `a`, a base.
  */
 export type GrauPower = [
@@ -34,6 +34,7 @@ export type GrauPower = [
   vendeu30: number,
   vendeuAno: number,
   alvo: number,
+  repor: number,
 ];
 
 /** Uma linha de lente (ex.: "1.56 FOTO AR"), com todos os graus que têm saldo ou venda. */
@@ -54,7 +55,7 @@ export interface LinhaLente {
   zerados: number;
   /** Graus que venderam e têm menos que o alvo. */
   acabando: number;
-  /** Lentes que faltam para chegar ao alvo, somando os graus. */
+  /** Lentes a repor somando os graus; sempre par. */
   repor: number;
   graus: GrauPower[];
 }

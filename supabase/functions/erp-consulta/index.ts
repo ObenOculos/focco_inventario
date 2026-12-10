@@ -185,6 +185,26 @@ const OPERACOES: Record<string, { caminho: string; montar: (p: Params) => URLSea
       return new URLSearchParams({ codigo: p.codigo });
     },
   },
+  // Óculos da Focco por referência e cor, com a venda de 30 dias.
+  'focco-pecas': {
+    caminho: '/focco/pecas',
+    montar: () => new URLSearchParams(),
+  },
+  // Extrato de uma referência numa loja: cada movimento do Ciclone com o motivo.
+  'focco-extrato': {
+    caminho: '/focco/extrato',
+    montar: (p) => {
+      if (typeof p.produto !== 'string' || !p.produto.trim() || p.produto.length > 30) {
+        throw new ErroDeEntrada("'produto' deve ser o código de uma referência.");
+      }
+      if (p.loja !== 1 && p.loja !== 2) throw new ErroDeEntrada("'loja' deve ser 1 ou 2.");
+      return new URLSearchParams({
+        produto: p.produto,
+        de: exigirData(p.de, 'de'),
+        loja: String(p.loja),
+      });
+    },
+  },
   estoque: {
     caminho: '/estoque',
     // Sem data: é foto, não fluxo. Um período aqui prometeria um histórico de saldo

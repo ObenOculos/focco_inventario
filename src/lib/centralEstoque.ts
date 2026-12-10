@@ -62,6 +62,8 @@ export interface ContagemAprovada {
   inventario_id: string;
   data_inventario: string;
   quantidade: number;
+  /** Referências diferentes: a variedade da mala, sem contar cor. */
+  referencias: number;
 }
 
 export interface ContagemAguardando {
@@ -77,6 +79,8 @@ export interface LinhaMala {
   nome: string;
   telefone: string | null;
   contado: number | null;
+  /** Referências diferentes na última contagem aprovada. */
+  referencias: number | null;
   dataContagem: string | null;
   diasDesdeContagem: number | null;
   idade: IdadeContagem;
@@ -155,6 +159,7 @@ export function montarCentral(
       nome: v.nome,
       telefone: v.telefone,
       contado,
+      referencias: c?.referencias ?? null,
       dataContagem: c?.data_inventario ?? null,
       diasDesdeContagem: dias,
       idade,
@@ -191,11 +196,20 @@ export function somarContagens(
     data_inventario: string;
     quantidade: number;
     tipo?: string | null;
+    codigo_produto?: string | number | null;
+    codigo_auxiliar?: string;
   }[]
 ): ContagemAprovada[] {
   const por = new Map<string, ContagemAprovada>();
+  const referencias = new Map<string, Set<string>>();
   for (const l of linhas) {
     const quantidade = l.tipo && !ehOculos(l.tipo) ? 0 : l.quantidade;
+    if (quantidade > 0) {
+      const vistas = referencias.get(l.codigo_vendedor) ?? new Set<string>();
+      // Peça fora do catálogo vem sem código do produto; o auxiliar é "REFERENCIA COR".
+      vistas.add(String(l.codigo_produto ?? l.codigo_auxiliar?.split(' ')[0] ?? ''));
+      referencias.set(l.codigo_vendedor, vistas);
+    }
     const atual = por.get(l.codigo_vendedor);
     if (!atual) {
       por.set(l.codigo_vendedor, {
@@ -203,6 +217,7 @@ export function somarContagens(
         inventario_id: l.inventario_id,
         data_inventario: l.data_inventario,
         quantidade,
+        referencias: 0,
       });
       continue;
     }
@@ -212,6 +227,7 @@ export function somarContagens(
       atual.data_inventario = l.data_inventario;
     }
   }
+  for (const c of por.values()) c.referencias = referencias.get(c.codigo_vendedor)?.size ?? 0;
   return [...por.values()];
 }
 

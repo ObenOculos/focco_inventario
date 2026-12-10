@@ -3,8 +3,8 @@
  * aprovação no mesmo lugar.
  *
  *   1. Contagem × contagem      — o que tinha na anterior e o que tem agora.
- *   2. + Remessa − Venda        — o que DEVERIA ter (anterior + enviado − vendido) e o
- *                                 que tem.
+ *   2. + Remessa − Venda        — o que DEVERIA ter (anterior + enviado − vendido −
+ *        − Retorno                devolvido ao depósito) e o que tem.
  *
  * Existe porque essas perguntas viviam em telas diferentes (Comparar Inventários e
  * Conferência), cada uma com seus seletores e filtros, e o gerente acabava imprimindo o
@@ -89,6 +89,8 @@ import {
   janelaDeReconciliacao,
   janelaValida,
   reconciliarLinhas,
+  remessaAConferir,
+  retornoAindaNaMala,
 } from '@/lib/reconciliacao';
 import { pecas } from '@/lib/reposicaoMala';
 import {
@@ -102,13 +104,14 @@ import {
 import { FiltroCategorias } from '@/components/FiltroCategorias';
 
 type Modo = 'contagens' | 'movimento';
-type Recorte = 'diferencas' | 'tudo';
+type Recorte = 'diferencas' | 'remessa' | 'retorno' | 'tudo';
 
 // Referências estáveis: `?? new Map()` criaria um mapa novo a cada render e faria os
 // useMemo de baixo recalcularem sempre.
 const SEM_MAPA = new Map<string, MovimentoErp>();
 const SEM_FICHAS = new Map<string, FichaProduto>();
 const SEM_LINHAS: LinhaComparacao[] = [];
+const SEM_EXIBIDAS: LinhaExibida[] = [];
 const CAMPOS_BUSCA: (keyof LinhaExibida)[] = ['codigo_auxiliar', 'nome_produto'];
 
 const fmt = (n: number) => n.toLocaleString('pt-BR');
@@ -306,7 +309,7 @@ export function ConferirContagem({
 
   /** Ordem e recorte saem do número GRAVADO: corrigir uma linha não a faz pular de lugar. */
   const todas = useMemo(
-    () => reconciliarLinhas(linhas, movPorChave, movPorChave, fichas).sort(ordenar),
+    () => reconciliarLinhas(linhas, movPorChave, movPorChave, fichas, movPorChave).sort(ordenar),
     [linhas, movPorChave, fichas]
   );
 
@@ -362,15 +365,16 @@ export function ConferirContagem({
   );
   const porMarca = useMemo(() => {
     const grupos = new Map<string, LinhaMarca>();
-    const total: LinhaMarca = { marca: 'Total', tinha: 0, remessa: 0, venda: 0, deveria: 0, contou: 0 };
+    const total: LinhaMarca = { marca: 'Total', tinha: 0, remessa: 0, venda: 0, retorno: 0, deveria: 0, contou: 0 };
     for (const l of semMarca) {
       const nomeMarca = categoriaDa(l, 'marca');
-      const g = grupos.get(nomeMarca) ?? { marca: nomeMarca, tinha: 0, remessa: 0, venda: 0, deveria: 0, contou: 0 };
+      const g = grupos.get(nomeMarca) ?? { marca: nomeMarca, tinha: 0, remessa: 0, venda: 0, retorno: 0, deveria: 0, contou: 0 };
       const contou = edicoes[l.codigo_auxiliar] ?? l.quantidade_b;
       for (const alvo of [g, total]) {
         alvo.tinha += l.quantidade_a;
         alvo.remessa += l.remessa;
         alvo.venda += l.venda;
+        alvo.retorno += l.retorno;
         alvo.deveria += l.esperado;
         alvo.contou += contou;
       }
@@ -388,9 +392,58 @@ export function ConferirContagem({
     [semMarca, marca]
   );
   const comDiferenca = useMemo(() => daMarca.filter((l) => l.diferenca !== 0).length, [daMarca]);
+  /**
+   * Remessa em aberto: só com contagem de partida. Na mala vazia a conta ignora o que já
+   * havia na mala, e a falta de uma peça não diria nada sobre a remessa dela.
+   */
+  const comRemessa = comMovimento && !!anterior;
+  const remessasAbertas = useMemo(
+    () =>
+      comRemessa
+        ? daMarca.filter((l) => remessaAConferir(l.remessa, l.esperado, l.quantidade_b) > 0)
+        : SEM_EXIBIDAS,
+    [comRemessa, daMarca]
+  );
+  /** Devolvidas em nota que a contagem ainda tem. */
+  const retornosAbertos = useMemo(
+    () =>
+      comRemessa
+        ? daMarca.filter((l) => retornoAindaNaMala(l.retorno, l.esperado, l.quantidade_b) > 0)
+        : SEM_EXIBIDAS,
+    [comRemessa, daMarca]
+  );
+  /** Unidades enviadas e quantas a contagem ainda não confirma, já com as correções. */
+  const recebimento = useMemo(() => {
+    let enviada = 0;
+    let aConferir = 0;
+    let devolvida = 0;
+    let aindaNaMala = 0;
+    if (comRemessa)
+      for (const l of daMarca) {
+        enviada += Math.max(0, l.remessa);
+        const contou = edicoes[l.codigo_auxiliar] ?? l.quantidade_b;
+        aConferir += remessaAConferir(l.remessa, l.esperado, contou);
+        devolvida += l.retorno;
+        aindaNaMala += retornoAindaNaMala(l.retorno, l.esperado, contou);
+      }
+    return { enviada, aConferir, devolvida, aindaNaMala };
+  }, [comRemessa, daMarca, edicoes]);
+  // Trocar de modo ou de marca pode esvaziar estes recortes: volta às diferenças.
+  const recorteAtivo: Recorte =
+    (recorte === 'remessa' && remessasAbertas.length === 0) ||
+    (recorte === 'retorno' && retornosAbertos.length === 0)
+      ? 'diferencas'
+      : recorte;
   const visiveis = useMemo(
-    () => (recorte === 'diferencas' ? daMarca.filter((l) => l.diferenca !== 0) : daMarca),
-    [daMarca, recorte]
+    () =>
+      recorteAtivo === 'remessa'
+        ? remessasAbertas
+        : recorteAtivo === 'retorno'
+          ? retornosAbertos
+          : recorteAtivo === 'diferencas'
+            ? daMarca.filter((l) => l.diferenca !== 0)
+            : daMarca,
+    [daMarca, recorteAtivo, remessasAbertas, retornosAbertos]
   );
   const paginacao = usePagination({
     data: visiveis,
@@ -406,6 +459,8 @@ export function ConferirContagem({
       : 'Antes';
   const rotuloAtual = atual ? diaCurto(atual.data_inventario) : 'Agora';
   const movimentoNaTela = comMovimento && pronto;
+  /** Retorno é raro: a coluna só aparece no período em que houve algum. */
+  const temRetorno = porMarca.total.retorno > 0;
 
   const editar = (l: LinhaExibida, valor: number) => {
     const qtd = Math.max(0, Math.floor(Number.isFinite(valor) ? valor : 0));
@@ -563,7 +618,12 @@ export function ConferirContagem({
         Grupo: l.grupo ?? '',
         [`Contagem ${rotuloAnterior}`]: l.quantidade_a,
         ...(movimentoNaTela
-          ? { '+ Remessa': l.remessa, '− Venda': l.venda, '= Deveria ter': l.esperado }
+          ? {
+              '+ Remessa': l.remessa,
+              '− Venda': l.venda,
+              '− Retorno': l.retorno,
+              '= Deveria ter': l.esperado,
+            }
           : {}),
         [`Contagem ${rotuloAtual}`]: l.quantidade_b,
         Diferença: l.diferenca,
@@ -626,7 +686,7 @@ export function ConferirContagem({
               />
             </Campo>
             {modo === 'movimento' && janela && (
-              <Campo rotulo="Remessas e vendas no período">
+              <Campo rotulo="Remessas, vendas e retornos no período">
                 <div className="flex flex-wrap items-center gap-2">
                   <Input
                     type="date"
@@ -662,8 +722,8 @@ export function ConferirContagem({
                 : periodo
                   ? 'Período escolhido à mão. "Automático" volta para o dia seguinte à contagem de partida até a contagem final.'
                   : partidaVazia
-                    ? 'Mala vazia: deveria ter = remessas − vendas do período. O período começa em 1º de janeiro; mude as datas se quiser outro.'
-                    : 'Deveria ter = contagem de partida + remessas − vendas do período. O período já vem do dia seguinte à contagem de partida até a contagem final; mude as datas se quiser outro.'
+                    ? 'Mala vazia: deveria ter = remessas − vendas − retornos do período. O período começa em 1º de janeiro; mude as datas se quiser outro.'
+                    : 'Deveria ter = contagem de partida + remessas − vendas − retornos do período. O período já vem do dia seguinte à contagem de partida até a contagem final; mude as datas se quiser outro.'
               : 'Compara uma contagem com a outra, peça a peça, sem remessa nem venda.'}
           </p>
         </CardContent>
@@ -748,7 +808,14 @@ export function ConferirContagem({
           De <strong>{format(new Date(`${janela.de}T12:00:00`), 'dd/MM')}</strong> a{' '}
           <strong>{format(new Date(`${janela.ate}T12:00:00`), 'dd/MM')}</strong>, {nome.split(' ')[0]}{' '}
           recebeu <strong className="tabular-nums">{fmt(porMarca.total.remessa)}</strong> e vendeu{' '}
-          <strong className="tabular-nums">{fmt(porMarca.total.venda)}</strong> unidades. Deveria ter{' '}
+          <strong className="tabular-nums">{fmt(porMarca.total.venda)}</strong> unidades
+          {porMarca.total.retorno > 0 && (
+            <>
+              {' '}e devolveu{' '}
+              <strong className="tabular-nums">{fmt(porMarca.total.retorno)}</strong> ao depósito
+            </>
+          )}
+          . Deveria ter{' '}
           <strong className="tabular-nums">{fmt(porMarca.total.deveria)}</strong> e contou{' '}
           <strong className="tabular-nums">{fmt(porMarca.total.contou)}</strong>
           {porMarca.total.contou !== porMarca.total.deveria && (
@@ -768,6 +835,55 @@ export function ConferirContagem({
           )}
           .
         </p>
+      )}
+
+      {/* A remessa chegou? Só a comparação com o sistema confirma, nunca a contagem sozinha. */}
+      {movimentoNaTela && recebimento.enviada > 0 && (
+        <Alert variant={recebimento.aConferir > 0 ? 'warning' : 'success'}>
+          <AlertDescription className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <p className="font-semibold tabular-nums">
+                {recebimento.aConferir > 0
+                  ? `Remessa${marca ? ` ${marca}` : ''}: ${fmt(recebimento.enviada - recebimento.aConferir)} de ${fmt(recebimento.enviada)} unidades confirmadas`
+                  : `Remessa${marca ? ` ${marca}` : ''} confirmada: ${fmt(recebimento.enviada)} unidades`}
+              </p>
+              <p className="text-sm">
+                {recebimento.aConferir > 0
+                  ? `${fmt(recebimento.aConferir)} a conferir: pode não ter chegado, ter sido vendida sem nota ou contada errado.`
+                  : 'A contagem bate com o sistema nas peças enviadas.'}
+              </p>
+            </div>
+            {remessasAbertas.length > 0 && recorteAtivo !== 'remessa' && (
+              <Button variant="outline" size="sm" onClick={() => setRecorte('remessa')}>
+                Ver {pecas(remessasAbertas.length)}
+              </Button>
+            )}
+          </AlertDescription>
+        </Alert>
+      )}
+
+      {movimentoNaTela && recebimento.devolvida > 0 && (
+        <Alert variant={recebimento.aindaNaMala > 0 ? 'warning' : 'success'}>
+          <AlertDescription className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <p className="font-semibold tabular-nums">
+                {recebimento.aindaNaMala > 0
+                  ? `Retorno${marca ? ` ${marca}` : ''}: ${fmt(recebimento.aindaNaMala)} de ${fmt(recebimento.devolvida)} unidades ainda na contagem`
+                  : `Retorno${marca ? ` ${marca}` : ''} confirmado: ${fmt(recebimento.devolvida)} unidades`}
+              </p>
+              <p className="text-sm">
+                {recebimento.aindaNaMala > 0
+                  ? 'A nota diz que voltaram ao depósito, mas o representante ainda contou.'
+                  : 'Voltaram ao depósito e saíram da contagem.'}
+              </p>
+            </div>
+            {retornosAbertos.length > 0 && recorteAtivo !== 'retorno' && (
+              <Button variant="outline" size="sm" onClick={() => setRecorte('retorno')}>
+                Ver {pecas(retornosAbertos.length)}
+              </Button>
+            )}
+          </AlertDescription>
+        </Alert>
       )}
 
       {/* Os quatro números que respondem "a mala está certa?". */}
@@ -835,10 +951,26 @@ export function ConferirContagem({
             <div className="flex flex-wrap items-center gap-2">
               <Segmentado<Recorte>
                 nome="Linhas exibidas"
-                valor={recorte}
+                valor={recorteAtivo}
                 onValor={setRecorte}
                 opcoes={[
                   { valor: 'diferencas', rotulo: `Só diferenças · ${fmt(comDiferenca)}` },
+                  ...(movimentoNaTela && remessasAbertas.length > 0
+                    ? [
+                        {
+                          valor: 'remessa' as const,
+                          rotulo: `Remessa a conferir · ${fmt(remessasAbertas.length)}`,
+                        },
+                      ]
+                    : []),
+                  ...(movimentoNaTela && retornosAbertos.length > 0
+                    ? [
+                        {
+                          valor: 'retorno' as const,
+                          rotulo: `Retorno ainda na mala · ${fmt(retornosAbertos.length)}`,
+                        },
+                      ]
+                    : []),
                   { valor: 'tudo', rotulo: `Tudo · ${fmt(daMarca.length)}` },
                 ]}
               />
@@ -921,7 +1053,7 @@ export function ConferirContagem({
               <p className="text-sm text-muted-foreground">
                 {busca
                   ? 'Nada encontrado com essa busca.'
-                  : recorte === 'diferencas'
+                  : recorteAtivo === 'diferencas'
                     ? 'Nenhuma diferença. Tudo bateu.'
                     : 'Nenhuma peça nesta comparação.'}
               </p>
@@ -929,7 +1061,7 @@ export function ConferirContagem({
                 <Button variant="outline" onClick={() => setBusca('')}>
                   Limpar busca
                 </Button>
-              ) : recorte === 'diferencas' && todas.length > 0 ? (
+              ) : recorteAtivo === 'diferencas' && todas.length > 0 ? (
                 <Button variant="outline" onClick={() => setRecorte('tudo')}>
                   Ver tudo
                 </Button>
@@ -961,6 +1093,7 @@ export function ConferirContagem({
                       <>
                         <th className="px-4 py-3 text-right">+ Remessa</th>
                         <th className="px-4 py-3 text-right">− Venda</th>
+                        {temRetorno && <th className="px-4 py-3 text-right">− Retorno</th>}
                         <th className="px-4 py-3 text-right">= Deveria</th>
                       </>
                     )}
@@ -994,6 +1127,11 @@ export function ConferirContagem({
                             <td className="px-4 py-3 text-right tabular-nums text-muted-foreground">
                               {l.venda ? `−${fmt(l.venda)}` : '·'}
                             </td>
+                            {temRetorno && (
+                              <td className="px-4 py-3 text-right tabular-nums text-muted-foreground">
+                                {l.retorno ? `−${fmt(l.retorno)}` : '·'}
+                              </td>
+                            )}
                             <td className="px-4 py-3 text-right font-semibold tabular-nums">
                               {fmt(l.esperado)}
                             </td>
@@ -1095,6 +1233,7 @@ interface LinhaMarca {
   tinha: number;
   remessa: number;
   venda: number;
+  retorno: number;
   deveria: number;
   contou: number;
 }
@@ -1151,6 +1290,11 @@ function ResumoPorMarca({
           <>
             <td className={`${celula} text-muted-foreground`}>{l.remessa ? `+${fmt(l.remessa)}` : '·'}</td>
             <td className={`${celula} text-muted-foreground`}>{l.venda ? `−${fmt(l.venda)}` : '·'}</td>
+            {total.retorno > 0 && (
+              <td className={`${celula} text-muted-foreground`}>
+                {l.retorno ? `−${fmt(l.retorno)}` : '·'}
+              </td>
+            )}
             <td className={`${celula} font-semibold`}>{fmt(l.deveria)}</td>
           </>
         )}
@@ -1176,6 +1320,7 @@ function ResumoPorMarca({
                   <>
                     <th className="px-3 py-2.5 text-right">+ Remessa</th>
                     <th className="px-3 py-2.5 text-right">− Venda</th>
+                    {total.retorno > 0 && <th className="px-3 py-2.5 text-right">− Retorno</th>}
                     <th className="px-3 py-2.5 text-right">= Deveria</th>
                   </>
                 )}
@@ -1373,7 +1518,8 @@ function CartaoLinha({
             {comMovimento && (
               <>
                 {l.remessa ? ` +${fmt(l.remessa)}` : ''}
-                {l.venda ? ` −${fmt(l.venda)}` : ''} → deveria {fmt(l.esperado)}
+                {l.venda ? ` −${fmt(l.venda)}` : ''}
+                {l.retorno ? ` −${fmt(l.retorno)} (retorno)` : ''} → deveria {fmt(l.esperado)}
               </>
             )}
             {!editavel && (

@@ -23,8 +23,41 @@ import type { MovimentoErp } from '@/hooks/useConsultaErpQuery';
  * `ancora` é a quantidade GRAVADA do inventário anterior — não a original, a
  * corrigida. É isso que faz a correção manual fechar: ver `janelaDeReconciliacao`.
  */
-export function calcularEsperado(ancora: number, remessa: number, venda: number): number {
-  return ancora + remessa - venda;
+export function calcularEsperado(
+  ancora: number,
+  remessa: number,
+  venda: number,
+  retorno = 0
+): number {
+  return ancora + remessa - venda - retorno;
+}
+
+/**
+ * Quanto da remessa a contagem AINDA NÃO confirma.
+ *
+ * A contagem sozinha não prova recebimento (regra do Fábio, 2026-12-10): só vale
+ * comparada com o que o sistema prevê. Bateu ou sobrou, a remessa do produto está
+ * confirmada; faltou, fica em aberto a falta — até o tamanho da remessa, porque o que
+ * passar disso já faltava antes dela.
+ *
+ * Em aberto NÃO quer dizer "não chegou": venda sem nota e erro de contagem dão a mesma
+ * falta, e o sistema não distingue. Por isso a tela diz "a conferir".
+ */
+export function remessaAConferir(remessa: number, esperado: number, contou: number): number {
+  return Math.min(Math.max(0, remessa), Math.max(0, esperado - contou));
+}
+
+/**
+ * Quanto do retorno tem nota mas continua na contagem — o espelho da remessa.
+ *
+ * Existe porque acontece: em 2026-10, das 227 peças devolvidas em nota pelo Sidcley, 222
+ * ainda estavam na contagem feita seis dias depois.
+ *
+ * Nunca passa do contado: com a nota feita DEPOIS da contagem de partida, o previsto fica
+ * negativo e a peça que ninguém contou pareceria estar na mala.
+ */
+export function retornoAindaNaMala(retorno: number, esperado: number, contou: number): number {
+  return Math.min(Math.max(0, retorno), Math.max(0, contou - esperado), Math.max(0, contou));
 }
 
 /** `2026-06-11` → `2026-06-12`. Sem passar por Date local, que desloca por fuso. */
@@ -99,6 +132,8 @@ export function movimentoDoProduto(
   };
 }
 
+const SEM_RETORNO: ReadonlyMap<string, MovimentoErp> = new Map();
+
 /**
  * Junta as linhas de uma comparação A × B com a remessa e a venda do período.
  *
@@ -114,6 +149,9 @@ export function movimentoDoProduto(
  *  - Linha só-movimento que circulou e zerou (remessa 2, venda 2) FICA: divergência
  *    zero, mas omiti-la apaga o rastro e encolhe o denominador da acuracidade.
  *
+ * O retorno só entra quando a tela o passa, e só a página da mala passa: é ela que tem a
+ * coluna. Descontar numa tela que não mostra o retorno deixaria a conta sem explicação.
+ *
  * Sem nenhum movimento, devolve as linhas como a RPC entregou (`esperado` = Qtd A): a
  * fórmula degrada sozinha para `B − A`, sem um segundo caminho de código.
  */
@@ -121,16 +159,19 @@ export function reconciliarLinhas(
   linhas: readonly LinhaComparacao[],
   remessaPorChave: ReadonlyMap<string, MovimentoErp>,
   vendaPorChave: ReadonlyMap<string, MovimentoErp>,
-  fichas: ReadonlyMap<string, FichaProduto>
+  fichas: ReadonlyMap<string, FichaProduto>,
+  retornoPorChave: ReadonlyMap<string, MovimentoErp> = SEM_RETORNO
 ): LinhaExibida[] {
   const base = linhas.map((l) => ({
     ...l,
     remessa: 0,
     venda: 0,
+    retorno: 0,
     esperado: l.quantidade_a,
     so_movimento: false,
   }));
-  if (remessaPorChave.size === 0 && vendaPorChave.size === 0) return base;
+  if (remessaPorChave.size === 0 && vendaPorChave.size === 0 && retornoPorChave.size === 0)
+    return base;
 
   const usadas = new Set<string>();
   const reconciliadas = base
@@ -139,19 +180,25 @@ export function reconciliarLinhas(
       const chave = normalizarCodigoErp(l.codigo_auxiliar);
       usadas.add(chave);
       const { remessa, venda } = movimentoDoProduto(chave, remessaPorChave, vendaPorChave);
-      const esperado = calcularEsperado(l.quantidade_a, remessa, venda);
-      return { ...l, remessa, venda, esperado, diferenca: l.quantidade_b - esperado };
+      const retorno = retornoPorChave.get(chave)?.retorno ?? 0;
+      const esperado = calcularEsperado(l.quantidade_a, remessa, venda, retorno);
+      return { ...l, remessa, venda, retorno, esperado, diferenca: l.quantidade_b - esperado };
     });
 
-  const chavesDeMovimento = new Set([...remessaPorChave.keys(), ...vendaPorChave.keys()]);
+  const chavesDeMovimento = new Set([
+    ...remessaPorChave.keys(),
+    ...vendaPorChave.keys(),
+    ...retornoPorChave.keys(),
+  ]);
   const soMovimento: LinhaExibida[] = [...chavesDeMovimento]
     .filter((k) => !usadas.has(k))
     .map((k) => {
       const r = remessaPorChave.get(k);
-      const v = vendaPorChave.get(k);
+      const v = vendaPorChave.get(k) ?? retornoPorChave.get(k);
+      const retorno = retornoPorChave.get(k)?.retorno ?? 0;
       const { remessa, venda } = movimentoDoProduto(k, remessaPorChave, vendaPorChave);
       // Ninguém contou: a âncora é zero. É a mesma fórmula, não um caso à parte.
-      const esperado = calcularEsperado(0, remessa, venda);
+      const esperado = calcularEsperado(0, remessa, venda, retorno);
       const ficha = fichas.get(k);
       return {
         codigo_auxiliar: r?.codigo_auxiliar ?? v?.codigo_auxiliar ?? k,
@@ -167,6 +214,7 @@ export function reconciliarLinhas(
         grupo: ficha?.grupo ?? null,
         remessa,
         venda,
+        retorno,
         esperado,
         diferenca: -esperado,
         so_movimento: true,
@@ -174,7 +222,7 @@ export function reconciliarLinhas(
     })
     // Só sai a linha que não movimentou NADA nesta configuração — acontece quando um dos
     // lados está desligado e a chave veio da outra ponta.
-    .filter((l) => l.remessa !== 0 || l.venda !== 0);
+    .filter((l) => l.remessa !== 0 || l.venda !== 0 || l.retorno !== 0);
 
   return [...reconciliadas, ...soMovimento];
 }

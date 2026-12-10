@@ -20,8 +20,48 @@ export function situacaoDoGrau([, , , , saldo, vendeu30, , alvo]: GrauPower): Si
   return saldo < 0 ? 'negativo' : saldo > 0 ? 'parado' : 'vazio';
 }
 
-export const reporDoGrau = ([, , , , saldo, , , alvo]: GrauPower) =>
-  Math.max(alvo - Math.max(saldo, 0), 0);
+/**
+ * A Power compra e fala em PAR. Sem olho, o par são duas lentes do mesmo grau; com olho, um
+ * direito e um esquerdo, e cada um dos dois graus carrega a sua metade.
+ */
+export const paresDoGrau = ([, , , olho, , , , , repor]: GrauPower) => (olho ? repor : repor / 2);
+
+export const pares = (n: number) => `${n.toLocaleString('pt-BR')} ${n === 1 ? 'par' : 'pares'}`;
+
+export interface ItemARepor {
+  chave: string;
+  nome: string;
+  /** Um grau, ou o direito e o esquerdo do mesmo par. */
+  graus: GrauPower[];
+  vendeu30: number;
+  pares: number;
+}
+
+/** O que comprar, do que mais vende para o que menos vende: uma linha por par. */
+export function listarReposicao(l: LinhaLente): ItemARepor[] {
+  const itens = new Map<string, ItemARepor>();
+  for (const g of l.graus) {
+    if (g[8] <= 0) continue;
+    const chave = `${g[1]}|${g[2]}`;
+    const item = itens.get(chave);
+    if (item) {
+      item.graus.push(g);
+      item.vendeu30 += g[5];
+    } else {
+      const semOlho: GrauPower = [...g];
+      semOlho[3] = null;
+      itens.set(chave, {
+        chave,
+        nome: nomeDoGrau(l, semOlho),
+        graus: [g],
+        vendeu30: g[5],
+        pares: paresDoGrau(g),
+      });
+    }
+  }
+  for (const i of itens.values()) i.graus.sort((a, b) => (a[3] ?? '').localeCompare(b[3] ?? ''));
+  return [...itens.values()].sort((a, b) => b.vendeu30 - a.vendeu30 || b.pares - a.pares);
+}
 
 /** Dioptria como se escreve na receita: +2,75 · −0,50 · 0,00. */
 export function dioptria(n: number, comSinal = true): string {

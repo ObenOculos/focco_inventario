@@ -16,6 +16,7 @@ const Contagens = lazy(() => import('./pages/Contagens'));
 const Conferencia = lazy(() => import('./pages/Conferencia'));
 const FichaMala = lazy(() => import('./pages/FichaMala'));
 const LentePower = lazy(() => import('./pages/LentePower'));
+const PecaFocco = lazy(() => import('./pages/PecaFocco'));
 const CompararInventarios = lazy(() => import('./pages/CompararInventarios'));
 const ConsultaErp = lazy(() => import('./pages/ConsultaErp'));
 const Panorama = lazy(() => import('./pages/Panorama'));
@@ -115,6 +116,15 @@ const router = createBrowserRouter(
           element: (
             <ProtectedRoute allowedRoles={['gerente']}>
               <LentePower />
+            </ProtectedRoute>
+          ),
+        },
+        {
+          // Uma referência da Focco: cores, malas e extrato direto do Ciclone.
+          path: '/central/focco/:codigo',
+          element: (
+            <ProtectedRoute allowedRoles={['gerente']}>
+              <PecaFocco />
             </ProtectedRoute>
           ),
         },

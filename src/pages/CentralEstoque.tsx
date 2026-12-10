@@ -7,6 +7,7 @@ import { AppLayout } from '@/components/layout/AppLayout';
 import { PageHeader } from '@/components/PageHeader';
 import { EstoqueFocco } from '@/components/central/EstoqueFocco';
 import { EstoquePower } from '@/components/central/EstoquePower';
+import { PecasFocco } from '@/components/central/PecasFocco';
 import { Pendencia } from '@/components/central/estoqueGrupoUi';
 import { Segmentado } from '@/components/comparativo/Segmentado';
 import { Button } from '@/components/ui/button';
@@ -314,6 +315,7 @@ function VisaoFocco({ seletor }: { seletor: ReactNode }) {
 
   const atualizar = () => {
     void queryClient.invalidateQueries({ queryKey: ['erp', 'panorama'] });
+    void queryClient.invalidateQueries({ queryKey: ['erp', 'focco'] });
     void queryClient.invalidateQueries({ queryKey: ['panorama', 'estoque-inventariado'] });
     void queryClient.invalidateQueries({ queryKey: ['inventarios-aguardando'] });
     void queryClient.invalidateQueries({ queryKey: ['vendedores'] });
@@ -459,7 +461,10 @@ function VisaoFocco({ seletor }: { seletor: ReactNode }) {
         )}
       </section>
 
-      {/* 4 · Todas as contagens, da mais nova para a mais antiga */}
+      {/* 4 · Referências: saldo por cor, o que falta no depósito e o extrato */}
+      <PecasFocco />
+
+      {/* 5 · Todas as contagens, da mais nova para a mais antiga */}
       <UltimasContagens />
     </>
   );
@@ -639,7 +644,14 @@ function LinhaDaMala({
           </span>
           <span className={`block text-xs ${corIdade}`}>{quandoContou(m)}</span>
         </span>
-        <span className="text-right text-base font-semibold tabular-nums">{naMala}</span>
+        <span className="text-right tabular-nums">
+          <span className="block text-base font-semibold">{naMala}</span>
+          {m.referencias !== null && (
+            <span className="block text-xs text-muted-foreground" title="Referências diferentes na mala">
+              {fmt(m.referencias)} ref.
+            </span>
+          )}
+        </span>
         <span className="text-right text-base tabular-nums">{vendeu}</span>
         <span>
           <ProximoPasso etapa={etapa} giro={giro} calculando={calculando} />
@@ -660,6 +672,9 @@ function LinhaDaMala({
           <span>
             <span className="text-muted-foreground">Na mala </span>
             <span className="font-semibold">{naMala}</span>
+            {m.referencias !== null && (
+              <span className="text-muted-foreground"> ({fmt(m.referencias)} ref.)</span>
+            )}
           </span>
           <span>
             <span className="text-muted-foreground">Vendeu 30d </span>

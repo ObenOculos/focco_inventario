@@ -87,6 +87,7 @@ import regras  # noqa: E402
 
 # Importado DEPOIS dos módulos do Ciclone: `panorama` importa `db` e `regras`, que
 # só existem no import path depois de `_carregar_modulos_ciclone()`.
+import focco  # noqa: E402
 import panorama  # noqa: E402
 import power  # noqa: E402
 
@@ -518,6 +519,25 @@ def pedidos(
     return {"total": len(df), "dados": _para_json(df)}
 
 
+def _juntar_retornos(df: pd.DataFrame, retornos: list[dict]) -> pd.DataFrame:
+    """Acrescenta a coluna `retorno` aos movimentos, pela mesma chave da remessa e da venda.
+
+    Peça que só voltou, sem remessa nem venda no período, vira linha própria: sem ela a
+    conta da mala acusaria falta do que foi devolvido.
+    """
+    linhas = {r["key"]: {**r, "retorno": 0.0} for r in df.to_dict("records")}
+    for r in retornos:
+        if movimentos.eh_acessorio(r["codigo_auxiliar"]):
+            continue
+        chave = movimentos.normalizar_codigo(r["codigo_auxiliar"])
+        linha = linhas.setdefault(chave, {
+            "key": chave, "codigo_auxiliar": r["codigo_auxiliar"], "nome": r["nome"],
+            "remessa": 0.0, "venda": 0.0, "retorno": 0.0})
+        linha["retorno"] += r["retorno"]
+    return pd.DataFrame(list(linhas.values()),
+                        columns=["key", "codigo_auxiliar", "nome", "remessa", "venda", "retorno"])
+
+
 @app.get("/movimentos", dependencies=PROTEGIDO)
 def movimentos_(
     vendedor: int = Query(..., description="Código do vendedor"),
@@ -535,10 +555,10 @@ def movimentos_(
         None, description="Operações fiscais a considerar. Omitido = todas."
     ),
 ):
-    """Vendas e remessas agregadas por código auxiliar, para a reconciliação.
+    """Vendas, remessas e retornos agregados por código auxiliar, para a reconciliação.
 
     Devolve o FATO do ERP e para por aí. A conta `q2_esperado = q1 + remessa −
-    venda` fica no app, junto dos inventários — uma cópia só da fórmula.
+    venda − retorno` fica no app, junto dos inventários — uma cópia só da fórmula.
 
     As regras de conciliação são as mesmas de `movimentos.py`, com override por
     consulta: omitir um parâmetro usa o padrão do módulo, que é o que a ferramenta
@@ -558,6 +578,8 @@ def movimentos_(
                 operacoes=operacoes,
                 base_data=base_data,
             )
+            retornos = focco.retornos(vendedor, de, ate, empresas)
+        df = _juntar_retornos(df, retornos)
         _conferir_limite(df, "/movimentos")
     except HTTPException:
         raise
@@ -851,6 +873,37 @@ def power_grau(codigo: str = Query(..., pattern="^[A-Z0-9]{1,13}$")):
         raise HTTPException(500, f"Não consegui ler as planilhas da Power: {exc}")
     if dados is None:
         raise HTTPException(404, "Grau não encontrado no estoque da Power.")
+    return dados
+
+
+@app.get("/focco/pecas", dependencies=PROTEGIDO)
+def focco_pecas():
+    """Óculos da Focco por referência e cor: saldo por loja, nas malas e venda de 30 dias."""
+    try:
+        with _fila_erp("/focco/pecas"):
+            return focco.pecas()
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise _erro_erp(exc)
+
+
+@app.get("/focco/extrato", dependencies=PROTEGIDO)
+def focco_extrato(
+    produto: str = Query(..., min_length=1, max_length=30),
+    de: date = Query(..., description="Primeiro dia do extrato."),
+    loja: int = Query(focco.LOJA_QUE_VENDE, ge=1, le=2),
+):
+    """Extrato de uma referência numa loja: cada movimento com o motivo e o saldo depois dele."""
+    try:
+        with _fila_erp("/focco/extrato"):
+            dados = focco.extrato(produto, de, loja)
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise _erro_erp(exc)
+    if dados is None:
+        raise HTTPException(404, "Referência não encontrada na Focco.")
     return dados
 
 

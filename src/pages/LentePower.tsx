@@ -14,9 +14,10 @@ import {
   detalheDaLinha,
   dioptria,
   ehEsferico,
+  listarReposicao,
   montarGrades,
   nomeDoGrau,
-  reporDoGrau,
+  pares,
   situacaoDoGrau,
   type Grade,
   type SituacaoGrau,
@@ -93,13 +94,7 @@ export default function LentePower() {
 function Detalhe({ linha, atualizando }: { linha: LinhaLente; atualizando: boolean }) {
   const [aberto, setAberto] = useState<GrauPower | null>(null);
   const grades = useMemo(() => montarGrades(linha), [linha]);
-  const aRepor = useMemo(
-    () =>
-      linha.graus
-        .filter((g) => reporDoGrau(g) > 0)
-        .sort((a, b) => b[5] - a[5] || reporDoGrau(b) - reporDoGrau(a)),
-    [linha]
-  );
+  const aRepor = useMemo(() => listarReposicao(linha), [linha]);
 
   return (
     <>
@@ -113,7 +108,7 @@ function Detalhe({ linha, atualizando }: { linha: LinhaLente; atualizando: boole
           apoio={`${fmt(linha.vendeu_ano)} no ano`}
         />
         <Local rotulo="Vendem, sem estoque" valor={linha.zerados} apoio="graus" />
-        <Local rotulo="A repor" valor={linha.repor} apoio="lentes" />
+        <Local rotulo="A repor" valor={linha.repor / 2} apoio="pares" />
       </div>
 
       <section aria-labelledby="grade" className="space-y-4 rounded-2xl border bg-card p-4">
@@ -168,27 +163,28 @@ function Detalhe({ linha, atualizando }: { linha: LinhaLente; atualizando: boole
                 </tr>
               </thead>
               <tbody>
-                {aRepor.map((g) => (
-                  <tr key={g[0]} className="border-t border-border/60">
-                    <td className="px-3 py-1 sm:px-4">
-                      <button
-                        type="button"
-                        onClick={() => setAberto(g)}
-                        className="min-h-11 text-left font-medium hover:text-primary hover:underline"
-                      >
-                        {nomeDoGrau(linha, g)}
-                      </button>
+                {aRepor.map((item) => (
+                  <tr key={item.chave} className="border-t border-border/60">
+                    <td className="px-3 py-3 font-medium sm:px-4">{item.nome}</td>
+                    <td className="px-1 py-1 text-right sm:px-2">
+                      {item.graus.map((g) => (
+                        <button
+                          key={g[0]}
+                          type="button"
+                          onClick={() => setAberto(g)}
+                          aria-label={`${nomeDoGrau(linha, g)}: saldo ${g[4]}. Ver extrato`}
+                          className={`min-h-11 min-w-11 rounded-lg px-2 tabular-nums hover:bg-accent/60 ${
+                            g[4] < 0 ? 'text-destructive-strong' : ''
+                          }`}
+                        >
+                          {g[3] && <span className="mr-1 text-xs text-muted-foreground">{g[3]}</span>}
+                          {fmt(g[4])}
+                        </button>
+                      ))}
                     </td>
-                    <td
-                      className={`px-3 py-1 text-right tabular-nums sm:px-4 ${
-                        g[4] < 0 ? 'text-destructive-strong' : ''
-                      }`}
-                    >
-                      {fmt(g[4])}
-                    </td>
-                    <td className="px-3 py-1 text-right tabular-nums sm:px-4">{fmt(g[5])}</td>
-                    <td className="px-3 py-1 text-right font-bold tabular-nums sm:px-4">
-                      {fmt(reporDoGrau(g))}
+                    <td className="px-3 py-3 text-right tabular-nums sm:px-4">{fmt(item.vendeu30)}</td>
+                    <td className="whitespace-nowrap px-3 py-3 text-right font-bold tabular-nums sm:px-4">
+                      {pares(item.pares)}
                     </td>
                   </tr>
                 ))}
