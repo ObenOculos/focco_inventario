@@ -1,11 +1,14 @@
-import { useMemo, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useMemo, useState, type ReactNode } from 'react';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { format, subDays } from 'date-fns';
-import { ChevronRight, RefreshCw } from 'lucide-react';
-import { useQueries, useQueryClient } from '@tanstack/react-query';
+import { ChevronRight, FileSpreadsheet, RefreshCw } from 'lucide-react';
+import { useIsFetching, useQueries, useQueryClient } from '@tanstack/react-query';
 import { AppLayout } from '@/components/layout/AppLayout';
 import { PageHeader } from '@/components/PageHeader';
-import { EstoqueDoGrupo } from '@/components/central/EstoqueDoGrupo';
+import { EstoqueFocco } from '@/components/central/EstoqueFocco';
+import { EstoquePower } from '@/components/central/EstoquePower';
+import { Pendencia } from '@/components/central/estoqueGrupoUi';
+import { Segmentado } from '@/components/comparativo/Segmentado';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import { useVendedoresQuery } from '@/hooks/useVendedoresQuery';
@@ -43,7 +46,7 @@ import {
  * "clico na pessoa e vejo tudo dela" é mais fácil de aprender do que três portas.
  *
  * O saldo do ERP por mala saiu (decisão do Erick, 2026-12-03): a conferência é contagem,
- * remessa e venda. O ERP fica só no cartão do estoque do grupo, que é visão, não conta.
+ * remessa e venda. O ERP fica só no cartão do estoque, que é visão, não conta.
  */
 
 const fmt = (n: number) => n.toLocaleString('pt-BR');
@@ -160,7 +163,91 @@ const ORDEM_ETAPA: Record<EtapaCiclo | 'em-dia', number> = {
   'em-dia': 3,
 };
 
+type Empresa = 'focco' | 'power' | 'oticas';
+
+const EMPRESAS = [
+  { valor: 'focco', rotulo: 'Focco' },
+  { valor: 'power', rotulo: 'Power' },
+  { valor: 'oticas', rotulo: 'Óticas' },
+] as const;
+
+/**
+ * A empresa manda na página INTEIRA, não só no cartão do topo: mala e contagem só existem
+ * na Focco, e deixá-las embaixo do estoque da Power sugeria que fossem dela. Cada visão é
+ * um componente próprio para que as consultas do Ciclone nem rodem fora da Focco.
+ *
+ * Fica na URL para o link e o "voltar" do navegador preservarem a empresa.
+ */
 export default function CentralEstoque() {
+  const [params, setParams] = useSearchParams();
+  const pedida = params.get('empresa');
+  const empresa: Empresa = EMPRESAS.find((e) => e.valor === pedida)?.valor ?? 'focco';
+
+  const seletor = (
+    <Segmentado<Empresa>
+      nome="Empresa"
+      opcoes={EMPRESAS}
+      valor={empresa}
+      onValor={(e) => setParams(e === 'focco' ? {} : { empresa: e })}
+    />
+  );
+
+  return (
+    <AppLayout>
+      <div className="space-y-6">
+        {empresa === 'power' ? (
+          <VisaoPower seletor={seletor} />
+        ) : empresa === 'oticas' ? (
+          <VisaoOticas seletor={seletor} />
+        ) : (
+          <VisaoFocco seletor={seletor} />
+        )}
+      </div>
+    </AppLayout>
+  );
+}
+
+function VisaoPower({ seletor }: { seletor: ReactNode }) {
+  const queryClient = useQueryClient();
+  const chave = ['erp', 'power'];
+  const buscando = useIsFetching({ queryKey: chave }) > 0;
+  return (
+    <>
+      <PageHeader
+        title="Visão geral"
+        description="Lentes da Power e o que precisa de reposição. Clique numa linha para ver os graus."
+        isFetching={buscando}
+        action={
+          <Button
+            variant="outline"
+            onClick={() => void queryClient.invalidateQueries({ queryKey: chave })}
+            disabled={buscando}
+          >
+            <RefreshCw className="mr-2 h-4 w-4" />
+            Atualizar
+          </Button>
+        }
+      />
+      <div className="flex">{seletor}</div>
+      <EstoquePower />
+    </>
+  );
+}
+
+function VisaoOticas({ seletor }: { seletor: ReactNode }) {
+  return (
+    <>
+      <PageHeader title="Visão geral" description="Armações e óculos das lojas." />
+      <div className="flex">{seletor}</div>
+      <div className="flex items-center gap-3 rounded-2xl border bg-card p-5 text-sm text-muted-foreground">
+        <FileSpreadsheet className="h-5 w-5 shrink-0" aria-hidden="true" />
+        O estoque das Óticas entra quando importarmos a planilha do SSótica.
+      </div>
+    </>
+  );
+}
+
+function VisaoFocco({ seletor }: { seletor: ReactNode }) {
   const queryClient = useQueryClient();
   const navigate = useNavigate();
 
@@ -223,6 +310,8 @@ export default function CentralEstoque() {
     navigate(`/central/mala/${m.codigo_vendedor}${etapa === 'repor' ? '?aba=repor' : ''}`);
   };
 
+  const alternar = (f: Filtro) => setFiltro((atual) => (atual === f ? null : f));
+
   const atualizar = () => {
     void queryClient.invalidateQueries({ queryKey: ['erp', 'panorama'] });
     void queryClient.invalidateQueries({ queryKey: ['panorama', 'estoque-inventariado'] });
@@ -243,136 +332,136 @@ export default function CentralEstoque() {
     giro.falhou ? 'ERP fora do ar' : giro.pronto ? pronto : 'calculando a venda…';
 
   return (
-    <AppLayout>
-      <div className="space-y-6">
-        <PageHeader
-          title="Visão geral"
-          description="Estoque do grupo e o que precisa de você. Clique numa mala para conferir, aprovar e repor."
-          isFetching={buscando}
-          action={
-            <Button variant="outline" onClick={atualizar} disabled={buscando}>
-              <RefreshCw className="mr-2 h-4 w-4" />
-              Atualizar
-            </Button>
-          }
-        />
+    <>
+      <PageHeader
+        title="Visão geral"
+        description="Óculos da Focco e o que precisa de você. Clique numa mala para conferir, aprovar e repor."
+        isFetching={buscando}
+        action={
+          <Button variant="outline" onClick={atualizar} disabled={buscando}>
+            <RefreshCw className="mr-2 h-4 w-4" />
+            Atualizar
+          </Button>
+        }
+      />
 
-        {/* 1 · Estoque do grupo, por empresa e local */}
-        <EstoqueDoGrupo
-          interno={interno.data}
-          externo={externo.data}
-          falhou={interno.isError || externo.isError}
-          onTentarDeNovo={atualizar}
-        />
+      <div className="flex">{seletor}</div>
 
-        {/* 2 · Precisa de você */}
-        <section aria-labelledby="precisa" className="space-y-3">
-          <h2 id="precisa" className="text-lg font-semibold">
-            Precisa de você
-          </h2>
-          {central ? (
-            <div className="grid grid-cols-2 gap-2.5 lg:grid-cols-4">
-              <Pendencia
-                numero={totais.contar}
-                titulo={`Sem contar há +${DIAS_VENCIDA} dias`}
-                apoio="peça a contagem"
-                filtro="contar"
-                ativo={filtro}
-                onFiltro={setFiltro}
-              />
-              <Pendencia
-                numero={totais.aprovar}
-                titulo="Contagens a aprovar"
-                apoio="confira e aprove"
-                filtro="aprovar"
-                ativo={filtro}
-                onFiltro={setFiltro}
-              />
-              <Pendencia
-                numero={giro.pronto ? totais.pecas : null}
-                titulo="Peças a repor"
-                apoio={apoioVenda(
-                  `${unidades(totais.unidades)} em ${totais.malasARepor} ${
-                    totais.malasARepor === 1 ? 'mala' : 'malas'
-                  }`
-                )}
-                filtro="repor"
-                ativo={filtro}
-                onFiltro={setFiltro}
-              />
-              <Pendencia
-                numero={giro.pronto ? totais.semVenda : null}
-                titulo="Malas sem venda"
-                apoio={apoioVenda('nos últimos 30 dias')}
-                filtro="sem-venda"
-                ativo={filtro}
-                onFiltro={setFiltro}
-              />
-            </div>
-          ) : (
-            <div className="grid grid-cols-2 gap-2.5 lg:grid-cols-4">
-              {Array.from({ length: 4 }).map((_, i) => (
-                <Skeleton key={i} className="h-24 rounded-2xl" />
-              ))}
-            </div>
-          )}
-        </section>
+      {/* 1 · Estoque da Focco, por local */}
+      <EstoqueFocco
+        interno={interno.data}
+        externo={externo.data}
+        falhou={interno.isError || externo.isError}
+        onTentarDeNovo={atualizar}
+      />
 
-        {/* 3 · Malas */}
-        <section aria-labelledby="malas" className="space-y-3 rounded-2xl border bg-card p-4">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <h2 id="malas" className="text-lg font-semibold">
-              Malas
-              {filtro && (
-                <span className="ml-2 text-sm font-normal text-muted-foreground">
-                  · {ROTULO_FILTRO[filtro]}
-                </span>
+      {/* 2 · Precisa de você */}
+      <section aria-labelledby="precisa" className="space-y-3">
+        <h2 id="precisa" className="text-lg font-semibold">
+          Precisa de você
+        </h2>
+        {central ? (
+          <div className="grid grid-cols-2 gap-2.5 lg:grid-cols-4">
+            <Pendencia
+              numero={totais.contar}
+              titulo={`Sem contar há +${DIAS_VENCIDA} dias`}
+              apoio="peça a contagem"
+              tom={TOM_FILTRO['contar']}
+              ativo={filtro === 'contar'}
+              onClick={() => alternar('contar')}
+            />
+            <Pendencia
+              numero={totais.aprovar}
+              titulo="Contagens a aprovar"
+              apoio="confira e aprove"
+              tom={TOM_FILTRO['aprovar']}
+              ativo={filtro === 'aprovar'}
+              onClick={() => alternar('aprovar')}
+            />
+            <Pendencia
+              numero={giro.pronto ? totais.pecas : null}
+              titulo="Peças a repor"
+              apoio={apoioVenda(
+                `${unidades(totais.unidades)} em ${totais.malasARepor} ${
+                  totais.malasARepor === 1 ? 'mala' : 'malas'
+                }`
               )}
-            </h2>
-            {filtro && (
-              <Button variant="ghost" onClick={() => setFiltro(null)}>
-                Ver todas
-              </Button>
-            )}
+              tom={TOM_FILTRO['repor']}
+              ativo={filtro === 'repor'}
+              onClick={() => alternar('repor')}
+            />
+            <Pendencia
+              numero={giro.pronto ? totais.semVenda : null}
+              titulo="Malas sem venda"
+              apoio={apoioVenda('nos últimos 30 dias')}
+              tom={TOM_FILTRO['sem-venda']}
+              ativo={filtro === 'sem-venda'}
+              onClick={() => alternar('sem-venda')}
+            />
           </div>
+        ) : (
+          <div className="grid grid-cols-2 gap-2.5 lg:grid-cols-4">
+            {Array.from({ length: 4 }).map((_, i) => (
+              <Skeleton key={i} className="h-24 rounded-2xl" />
+            ))}
+          </div>
+        )}
+      </section>
 
-          {vendedores.isError || contados.isError || fila.isError ? (
-            <p className="rounded-xl bg-destructive-subtle p-4 text-sm text-destructive-strong">
-              Não foi possível carregar as malas. Tente atualizar.
-            </p>
-          ) : !central ? (
-            <div className="space-y-2">
-              {Array.from({ length: 6 }).map((_, i) => (
-                <Skeleton key={i} className="h-14" />
-              ))}
-            </div>
-          ) : visiveis.length === 0 ? (
-            <p className="rounded-xl bg-muted p-4 text-sm text-muted-foreground">
-              Nenhuma mala nesta situação.
-            </p>
-          ) : (
-            <div className="space-y-1.5">
-              <CabecalhoMalas />
-              <ul className="space-y-1.5">
-                {visiveis.map((m) => (
-                  <li key={m.codigo_vendedor}>
-                    <LinhaDaMala
-                      mala={m}
-                      giro={giro.giros.get(m.codigo_vendedor)}
-                      calculando={!giro.pronto && !giro.falhou}
-                      onClick={() => abrir(m)}
-                    />
-                  </li>
-                ))}
-              </ul>
-            </div>
+      {/* 3 · Malas */}
+      <section aria-labelledby="malas" className="space-y-3 rounded-2xl border bg-card p-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 id="malas" className="text-lg font-semibold">
+            Malas
+            {filtro && (
+              <span className="ml-2 text-sm font-normal text-muted-foreground">
+                · {ROTULO_FILTRO[filtro]}
+              </span>
+            )}
+          </h2>
+          {filtro && (
+            <Button variant="ghost" onClick={() => setFiltro(null)}>
+              Ver todas
+            </Button>
           )}
-        </section>
+        </div>
 
-        {/* 4 · Todas as contagens, da mais nova para a mais antiga */}
-        <UltimasContagens />
-      </div>
-    </AppLayout>
+        {vendedores.isError || contados.isError || fila.isError ? (
+          <p className="rounded-xl bg-destructive-subtle p-4 text-sm text-destructive-strong">
+            Não foi possível carregar as malas. Tente atualizar.
+          </p>
+        ) : !central ? (
+          <div className="space-y-2">
+            {Array.from({ length: 6 }).map((_, i) => (
+              <Skeleton key={i} className="h-14" />
+            ))}
+          </div>
+        ) : visiveis.length === 0 ? (
+          <p className="rounded-xl bg-muted p-4 text-sm text-muted-foreground">
+            Nenhuma mala nesta situação.
+          </p>
+        ) : (
+          <div className="space-y-1.5">
+            <CabecalhoMalas />
+            <ul className="space-y-1.5">
+              {visiveis.map((m) => (
+                <li key={m.codigo_vendedor}>
+                  <LinhaDaMala
+                    mala={m}
+                    giro={giro.giros.get(m.codigo_vendedor)}
+                    calculando={!giro.pronto && !giro.falhou}
+                    onClick={() => abrir(m)}
+                  />
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+      </section>
+
+      {/* 4 · Todas as contagens, da mais nova para a mais antiga */}
+      <UltimasContagens />
+    </>
   );
 }
 
@@ -439,46 +528,6 @@ function UltimasContagens() {
         </>
       )}
     </section>
-  );
-}
-
-
-function Pendencia({
-  numero,
-  titulo,
-  apoio,
-  filtro,
-  ativo,
-  onFiltro,
-}: {
-  /** `null` enquanto calcula: mostrar 0 nesse meio-tempo diria "nada a fazer". */
-  numero: number | null;
-  titulo: string;
-  apoio: string;
-  filtro: Filtro;
-  ativo: Filtro | null;
-  onFiltro: (f: Filtro | null) => void;
-}) {
-  const apagado = numero === null || numero === 0;
-  const selecionado = ativo === filtro;
-  return (
-    <button
-      type="button"
-      onClick={() => onFiltro(selecionado ? null : filtro)}
-      disabled={numero === null}
-      aria-pressed={selecionado}
-      className={`flex min-w-0 flex-col items-start gap-1 rounded-2xl border p-3.5 text-left transition-shadow hover:shadow-md disabled:cursor-wait ${
-        apagado ? 'border-border bg-muted/60 text-muted-foreground' : TOM_FILTRO[filtro]
-      } ${selecionado ? 'ring-2 ring-ring ring-offset-2' : ''}`}
-    >
-      {numero === null ? (
-        <Skeleton className="h-8 w-12" />
-      ) : (
-        <span className="text-3xl font-extrabold leading-none tabular-nums">{fmt(numero)}</span>
-      )}
-      <span className="w-full text-sm font-semibold leading-snug">{titulo}</span>
-      <span className="w-full truncate text-xs opacity-80">{apoio}</span>
-    </button>
   );
 }
 

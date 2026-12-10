@@ -3,6 +3,8 @@ uvicorn[standard]
 python-dotenv
 
 # Exigidos pelos módulos do Ciclone (db.py / regras.py / movimentos.py).
-# openpyxl NÃO entra: o gateway não lê nem escreve Excel.
 pandas
 psycopg2-binary
+
+# Só para o estoque da Power (power.py): o Microbit não tem consulta, só exporta Excel.
+openpyxl

@@ -1,10 +1,9 @@
-import { useMemo, useState } from 'react';
+import { useMemo } from 'react';
 import { Link } from 'react-router-dom';
 import { format, startOfMonth } from 'date-fns';
-import { AlertTriangle, ArrowDownLeft, ArrowUpRight, ChevronRight, FileSpreadsheet } from 'lucide-react';
+import { AlertTriangle, ArrowDownLeft, ArrowUpRight, ChevronRight } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
-import { Segmentado } from '@/components/comparativo/Segmentado';
 import {
   useEntradasQuery,
   useSaidasQuery,
@@ -14,35 +13,15 @@ import {
 import { ehOculos } from '@/lib/centralEstoque';
 import { ENTRADA_TRANSFERENCIA, SAIDA_TRANSFERENCIA } from '@/lib/panoramaComparativo';
 import { LOJAS } from '@/lib/gerarXmlCiclone';
+import { fmt, fmtReais } from '@/lib/formatoEstoque';
+import { Local } from './estoqueGrupoUi';
 
 /**
- * Estoque do grupo, por empresa e por local — o topo da Visão geral.
+ * Estoque da Focco (Ciclone) por local — o topo da Visão geral quando a empresa é a Focco.
  *
- * Pedido do Fábio (2026-12-04): separar por empresa e mostrar o total de peças de cada
- * local. Só a Focco vem do ERP hoje. Óticas (SSótica) e Power (Microbit) aparecem como
- * opção desde já, com o aviso de que falta a planilha: esconder as duas faria a tela
- * parecer completa, e o Fábio leria "o grupo tem X óculos" sobre um terço do grupo.
+ * Pedido do Fábio (2026-12-04): o total de peças de cada local. Só a Focco tem mala de
+ * representante; a Power e as Óticas têm visão própria (ver `CentralEstoque`).
  */
-
-type Empresa = 'focco' | 'oticas' | 'power';
-
-const EMPRESAS = [
-  { valor: 'focco', rotulo: 'Focco' },
-  { valor: 'oticas', rotulo: 'Óticas' },
-  { valor: 'power', rotulo: 'Power' },
-] as const;
-
-const FONTE_PENDENTE: Record<Exclude<Empresa, 'focco'>, string> = {
-  oticas: 'O estoque das Óticas entra quando importarmos a planilha do SSótica.',
-  power: 'O estoque da Power entra quando importarmos a planilha do Microbit.',
-};
-
-const fmt = (n: number) => n.toLocaleString('pt-BR');
-
-const fmtReais = (n: number) =>
-  n >= 1_000_000
-    ? `R$ ${(n / 1_000_000).toLocaleString('pt-BR', { maximumFractionDigits: 1 })} mi`
-    : `R$ ${(n / 1_000).toLocaleString('pt-BR', { maximumFractionDigits: 0 })} mil`;
 
 interface Props {
   interno: EstoqueInterno[] | undefined;
@@ -51,17 +30,15 @@ interface Props {
   onTentarDeNovo: () => void;
 }
 
-export function EstoqueDoGrupo({ interno, externo, falhou, onTentarDeNovo }: Props) {
-  const [empresa, setEmpresa] = useState<Empresa>('focco');
-
+export function EstoqueFocco({ interno, externo, falhou, onTentarDeNovo }: Props) {
   // Mês corrente, do dia 1 até hoje. Mesma régua do Panorama: a remessa para a mala e o
   // retorno dela são mercadoria mudando de lugar dentro do grupo, não entrada nem saída.
   const mes = useMemo(() => {
     const hoje = new Date();
     return { de: format(startOfMonth(hoje), 'yyyy-MM-dd'), ate: format(hoje, 'yyyy-MM-dd') };
   }, []);
-  const saidas = useSaidasQuery(empresa === 'focco' ? mes : null);
-  const entradas = useEntradasQuery(empresa === 'focco' ? mes : null);
+  const saidas = useSaidasQuery(mes);
+  const entradas = useEntradasQuery(mes);
 
   const focco = useMemo(() => {
     if (!interno || !externo) return null;
@@ -102,20 +79,12 @@ export function EstoqueDoGrupo({ interno, externo, falhou, onTentarDeNovo }: Pro
   }, [saidas.data, entradas.data]);
 
   return (
-    <section aria-labelledby="estoque-grupo" className="space-y-4 rounded-2xl border bg-card p-5">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <h2 id="estoque-grupo" className="text-lg font-semibold">
-          Estoque do grupo
-        </h2>
-        <Segmentado<Empresa> nome="Empresa" opcoes={EMPRESAS} valor={empresa} onValor={setEmpresa} />
-      </div>
+    <section aria-labelledby="estoque-focco" className="space-y-4 rounded-2xl border bg-card p-5">
+      <h2 id="estoque-focco" className="text-lg font-semibold">
+        Estoque da Focco
+      </h2>
 
-      {empresa !== 'focco' ? (
-        <div className="flex items-center gap-3 rounded-xl bg-muted p-4 text-sm text-muted-foreground">
-          <FileSpreadsheet className="h-5 w-5 shrink-0" aria-hidden="true" />
-          {FONTE_PENDENTE[empresa]}
-        </div>
-      ) : focco ? (
+      {focco ? (
         <>
           <div className="flex flex-wrap items-end justify-between gap-x-8 gap-y-3">
             <p className="text-4xl font-extrabold tabular-nums tracking-tight">
@@ -190,25 +159,5 @@ export function EstoqueDoGrupo({ interno, externo, falhou, onTentarDeNovo }: Pro
         </div>
       )}
     </section>
-  );
-}
-
-function Local({
-  rotulo,
-  valor,
-  apoio,
-  className = '',
-}: {
-  rotulo: string;
-  valor: number;
-  apoio?: string;
-  className?: string;
-}) {
-  return (
-    <div className={`rounded-2xl border p-3.5 ${className}`}>
-      <p className="text-sm font-semibold text-muted-foreground">{rotulo}</p>
-      <p className="text-2xl font-extrabold tabular-nums">{fmt(valor)}</p>
-      {apoio && <p className="text-xs text-muted-foreground">{apoio}</p>}
-    </div>
   );
 }

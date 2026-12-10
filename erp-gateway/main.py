@@ -88,6 +88,7 @@ import regras  # noqa: E402
 # Importado DEPOIS dos módulos do Ciclone: `panorama` importa `db` e `regras`, que
 # só existem no import path depois de `_carregar_modulos_ciclone()`.
 import panorama  # noqa: E402
+import power  # noqa: E402
 
 logging.basicConfig(
     level=logging.INFO,
@@ -820,6 +821,37 @@ def estoque_externo(
         raise _erro_erp(exc)
 
     return {"total": len(df), "nivel": nivel, "dados": _para_json(df)}
+
+
+@app.get("/power/estoque", dependencies=PROTEGIDO)
+def power_estoque():
+    """Estoque da Power, das planilhas do Microbit salvas nesta máquina.
+
+    Não passa pelo Ciclone nem pela fila do ERP: lê arquivos locais (ver `power.py`).
+    404 quando ainda não há nenhum ESTOQUE_*.XLSX — a tela mostra "falta a planilha",
+    que é diferente de "gateway fora do ar".
+    """
+    try:
+        dados = power.resumo()
+    except Exception as exc:
+        log.exception("Falha lendo as planilhas da Power")
+        raise HTTPException(500, f"Não consegui ler as planilhas da Power: {exc}")
+    if dados is None:
+        raise HTTPException(404, "Nenhuma planilha de estoque da Power encontrada.")
+    return dados
+
+
+@app.get("/power/grau", dependencies=PROTEGIDO)
+def power_grau(codigo: str = Query(..., pattern="^[A-Z0-9]{1,13}$")):
+    """Extrato de um grau da Power: movimentos de 2026 com o saldo depois de cada um."""
+    try:
+        dados = power.extrato(codigo)
+    except Exception as exc:
+        log.exception("Falha lendo o extrato da Power")
+        raise HTTPException(500, f"Não consegui ler as planilhas da Power: {exc}")
+    if dados is None:
+        raise HTTPException(404, "Grau não encontrado no estoque da Power.")
+    return dados
 
 
 if __name__ == "__main__":

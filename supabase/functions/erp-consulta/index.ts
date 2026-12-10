@@ -168,6 +168,23 @@ const OPERACOES: Record<string, { caminho: string; montar: (p: Params) => URLSea
       return q;
     },
   },
+  // Estoque da Power: não é Ciclone, são as planilhas do Microbit que o robô salva na
+  // máquina do gateway. Passa por aqui pelo mesmo motivo do resto — é aqui que se
+  // exige gerente — e não tem parâmetro: é sempre a planilha mais recente.
+  'power-estoque': {
+    caminho: '/power/estoque',
+    montar: () => new URLSearchParams(),
+  },
+  // Extrato de um grau de lente: movimentos do ano com o saldo depois de cada um.
+  'power-grau': {
+    caminho: '/power/grau',
+    montar: (p) => {
+      if (typeof p.codigo !== 'string' || !/^[A-Z0-9]{1,13}$/.test(p.codigo)) {
+        throw new ErroDeEntrada("'codigo' deve ser o código de um grau do Microbit.");
+      }
+      return new URLSearchParams({ codigo: p.codigo });
+    },
+  },
   estoque: {
     caminho: '/estoque',
     // Sem data: é foto, não fluxo. Um período aqui prometeria um histórico de saldo

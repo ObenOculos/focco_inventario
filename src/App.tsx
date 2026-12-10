@@ -15,6 +15,7 @@ const Configuracoes = lazy(() => import('./pages/Configuracoes'));
 const Contagens = lazy(() => import('./pages/Contagens'));
 const Conferencia = lazy(() => import('./pages/Conferencia'));
 const FichaMala = lazy(() => import('./pages/FichaMala'));
+const LentePower = lazy(() => import('./pages/LentePower'));
 const CompararInventarios = lazy(() => import('./pages/CompararInventarios'));
 const ConsultaErp = lazy(() => import('./pages/ConsultaErp'));
 const Panorama = lazy(() => import('./pages/Panorama'));
@@ -104,6 +105,16 @@ const router = createBrowserRouter(
           element: (
             <ProtectedRoute allowedRoles={['gerente']}>
               <FichaMala />
+            </ProtectedRoute>
+          ),
+        },
+        {
+          // Uma linha de lente da Power, com a grade de graus. O código é o prefixo que o
+          // Microbit usa no código do grau ("02", "AX0"), não o produto.
+          path: '/central/power/:codigo',
+          element: (
+            <ProtectedRoute allowedRoles={['gerente']}>
+              <LentePower />
             </ProtectedRoute>
           ),
         },
