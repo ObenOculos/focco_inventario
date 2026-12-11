@@ -109,7 +109,13 @@ const INTEIRO = new Intl.NumberFormat('pt-BR', { maximumFractionDigits: 0 });
 function BadgeClassificacao({ valor }: { valor: string | null }) {
   if (!valor) return <span className="text-muted-foreground">—</span>;
   const variante =
-    valor === 'VENDA' ? 'info' : valor === 'REMESSA' ? 'secondary' : 'neutral';
+    valor === 'VENDA'
+      ? 'info'
+      : valor === 'REMESSA'
+        ? 'secondary'
+        : valor === 'RETORNO DE REMESSA'
+          ? 'warning'
+          : 'neutral';
   return <Badge variant={variante}>{valor}</Badge>;
 }
 
@@ -429,7 +435,7 @@ export default function ConsultaErp() {
       <div className="space-y-6">
         <PageHeader
           title="Consulta ao ERP"
-          description="Pedidos e notas de saída direto do Ciclone, com os sinais de auditoria de operação e CFOP."
+          description="Vendas, remessas e retornos da mala direto do Ciclone, com os sinais de auditoria de operação e CFOP."
           isFetching={isFetching}
         />
 

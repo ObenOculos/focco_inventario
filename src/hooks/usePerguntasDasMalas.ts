@@ -15,8 +15,8 @@ import {
   type ParametrosMovimentos,
   type RegrasErp,
 } from '@/hooks/useConsultaErpQuery';
-import { perguntasDaMala, type PerguntaMala } from '@/lib/perguntasMala';
-import { janelaDeReconciliacao, janelaValida, reconciliarLinhas, type Janela } from '@/lib/reconciliacao';
+import { perguntasDaMala, type NotasDepois, type PerguntaMala } from '@/lib/perguntasMala';
+import { diaSeguinte, janelaDeReconciliacao, janelaValida, reconciliarLinhas, type Janela } from '@/lib/reconciliacao';
 
 /** Preço e categoria não entram em pergunta nenhuma: não vale buscar as fichas. */
 const SEM_FICHAS = new Map<string, FichaProduto>();
@@ -50,6 +50,18 @@ export function paramsDaConferencia(
   };
 }
 
+/**
+ * Do dia seguinte à contagem até hoje: a nota que saiu atrasada. `null` para contagem de
+ * hoje, que ainda não tem "depois".
+ */
+export function janelaDepoisDaContagem(ate: string): Janela | null {
+  const j = { de: diaSeguinte(ate), ate: format(new Date(), 'yyyy-MM-dd') };
+  return janelaValida(j) ? j : null;
+}
+
+/** Contagem de hoje: já se sabe que não há nota posterior, sem consultar. */
+export const SEM_NOTAS_DEPOIS: NotasDepois = new Map();
+
 export interface PerguntasDeUmaMala {
   codigo: string;
   inventario: string;
@@ -67,9 +79,6 @@ function soOsDados<T>(resultados: { data?: T; isError: boolean; isLoading: boole
 /**
  * O que perguntar a cada representante, pela ÚLTIMA contagem dele contra a anterior. A
  * pergunta some sozinha quando uma contagem nova bate.
- *
- * Do inativo só interessa a nota de retorno: cobrar contagem ou remessa de quem já saiu não
- * leva a nada, mas peça dada como devolvida que segue com ele é mercadoria a buscar.
  */
 export function usePerguntasDasMalas(
   vendedores: readonly { codigo_vendedor: string | null; ativo: boolean }[] | undefined,
@@ -118,20 +127,57 @@ export function usePerguntasDasMalas(
     combine: soOsDados,
   });
 
+  /** Cada mala com a conta feita e as perguntas antes de olhar as notas posteriores. */
+  const conferidas = useMemo(
+    () =>
+      pares.map((p, i) => {
+        const linhas = comparacoes.dados[i];
+        const mov = movimentos.dados[i];
+        if (!linhas || !mov) return null;
+        const por = new Map(mov.map((m) => [m.key, m] as const));
+        const reconciliadas = reconciliarLinhas(linhas, por, por, SEM_FICHAS, por);
+        const dia = format(new Date(p.atual.data_inventario), 'dd/MM');
+        const perguntas = perguntasDaMala(reconciliadas, dia, { ativo: p.ativo });
+        return { reconciliadas, dia, perguntas };
+      }),
+    [pares, comparacoes.dados, movimentos.dados]
+  );
+
+  // Só a mala com pergunta provisória consulta de novo: o gateway atende em fila.
+  const posteriores = useQueries({
+    queries: pares.map((p, i) =>
+      opcoesMovimentos(
+        habilitado && conferidas[i]?.perguntas.some((q) => q.provisoria)
+          ? paramsDaConferencia(
+              p.codigo,
+              janelaDepoisDaContagem(diaIso(p.atual.data_inventario)),
+              regras.data
+            )
+          : null
+      )
+    ),
+    combine: soOsDados,
+  });
+
   const malas = useMemo(
     () =>
       pares.flatMap((p, i): PerguntasDeUmaMala[] => {
-        const linhas = comparacoes.dados[i];
-        const mov = movimentos.dados[i];
-        if (!linhas || !mov) return [];
-        const por = new Map(mov.map((m) => [m.key, m] as const));
-        const perguntas = perguntasDaMala(
-          reconciliarLinhas(linhas, por, por, SEM_FICHAS, por),
-          format(new Date(p.atual.data_inventario), 'dd/MM')
-        ).filter((q) => p.ativo || q.tipo === 'retorno');
+        const c = conferidas[i];
+        if (!c) return [];
+        const depois = posteriores.dados[i];
+        const notasDepois = depois
+          ? new Map(depois.map((m) => [m.key, m] as const))
+          : janelaDepoisDaContagem(diaIso(p.atual.data_inventario))
+            ? undefined
+            : SEM_NOTAS_DEPOIS;
+        const perguntas = (
+          notasDepois
+            ? perguntasDaMala(c.reconciliadas, c.dia, { ativo: p.ativo, notasDepois })
+            : c.perguntas
+        ).filter((q) => !q.provisoria);
         return perguntas.length ? [{ codigo: p.codigo, inventario: p.atual.id, perguntas }] : [];
       }),
-    [pares, comparacoes.dados, movimentos.dados]
+    [pares, conferidas, posteriores.dados]
   );
 
   return {
@@ -141,7 +187,13 @@ export function usePerguntasDasMalas(
       inventarios.isLoading ||
       regras.isLoading ||
       comparacoes.carregando ||
-      movimentos.carregando,
-    falhou: inventarios.isError || regras.isError || comparacoes.falhou || movimentos.falhou,
+      movimentos.carregando ||
+      posteriores.carregando,
+    falhou:
+      inventarios.isError ||
+      regras.isError ||
+      comparacoes.falhou ||
+      movimentos.falhou ||
+      posteriores.falhou,
   };
 }

@@ -88,6 +88,7 @@ import regras  # noqa: E402
 # Importado DEPOIS dos módulos do Ciclone: `panorama` importa `db` e `regras`, que
 # só existem no import path depois de `_carregar_modulos_ciclone()`.
 import focco  # noqa: E402
+import oticas  # noqa: E402
 import panorama  # noqa: E402
 import power  # noqa: E402
 
@@ -508,6 +509,9 @@ def pedidos(
         with _fila_erp("/pedidos"):
             bruto = db.consultar_pedidos(vendedores, de, ate, empresas, base_data=base_data)
             codigos = db.listar_vendedores()["codigo"].tolist()
+            # Nota de ENTRADA: sem esta segunda consulta a tela mostraria o que foi para a
+            # mala e o que vendeu, e nunca o que voltou.
+            retornos = panorama.notas_de_retorno(de, ate, vendedores, empresas, base_data)
         _conferir_limite(bruto, "/pedidos")
         df = regras.enriquecer(bruto, vendedores_codigos=codigos)
         if vendedores:
@@ -516,7 +520,11 @@ def pedidos(
         raise
     except Exception as exc:
         raise _erro_erp(exc)
-    return {"total": len(df), "dados": _para_json(df)}
+    # Juntas depois de serializadas: concatenar os DataFrames trocaria o tipo das colunas
+    # que o retorno nao tem (numero do pedido viraria 1234.0).
+    vazias = dict.fromkeys(df.columns)
+    dados = _para_json(df) + [{**vazias, **r} for r in _para_json(retornos)]
+    return {"total": len(dados), "dados": dados}
 
 
 def _juntar_retornos(df: pd.DataFrame, retornos: list[dict]) -> pd.DataFrame:
@@ -588,6 +596,56 @@ def movimentos_(
     return {"total": len(df), "vendedor": vendedor,
             "de": de.isoformat(), "ate": ate.isoformat(),
             "dados": _para_json(df)}
+
+
+@app.get("/movimentos/notas", dependencies=PROTEGIDO)
+def movimentos_notas(
+    vendedor: int = Query(...),
+    de: date = Query(...),
+    ate: date = Query(...),
+    empresas: list[int] | None = Query(None),
+    base_data: str = Query("movimento", pattern="^(movimento|emissao)$"),
+    tipos_venda: list[int] | None = Query(None),
+    tipos_remessa: list[int] | None = Query(None),
+    operacoes: list[int] | None = Query(None),
+):
+    """As notas por trás de cada número do `/movimentos`: mesmos parâmetros, mesmo recorte.
+
+    Rota à parte porque só a página da mala mostra o número da nota, e a Visão geral pede
+    `/movimentos` de todas as malas. A soma por produto tem de dar o mesmo que lá.
+    """
+    if de > ate:
+        raise HTTPException(422, "A data inicial não pode ser posterior à final.")
+    tipo_de = {t: "venda" for t in (movimentos.TIPOS_VENDA if tipos_venda is None else tipos_venda)}
+    tipo_de |= {t: "remessa" for t in (
+        movimentos.TIPOS_REMESSA if tipos_remessa is None else tipos_remessa)}
+    somas: dict[tuple, float] = {}
+    try:
+        with _fila_erp("/movimentos/notas"):
+            df = db.consultar_pedidos(vendedor, str(de), str(ate), empresas, base_data=base_data)
+            retornos = focco.retornos(vendedor, de, ate, empresas)
+        for r in df.to_dict("records"):
+            tipo = None if pd.isna(r["tipo_pedido_cod"]) else tipo_de.get(int(r["tipo_pedido_cod"]))
+            if (tipo is None or r["nota_situacao_cod"] == "C"
+                    or (operacoes is not None and r["operacao_cod"] not in operacoes)
+                    or movimentos.eh_acessorio(r["codigo_auxiliar"])):
+                continue
+            chave = (movimentos.normalizar_codigo(r["codigo_auxiliar"]), tipo, int(r["empresa"]),
+                     str(r["numero_nota"]), str(r["nota_movimento"])[:10])
+            somas[chave] = somas.get(chave, 0.0) + float(r["quantidade"] or 0)
+        for r in retornos:
+            if movimentos.eh_acessorio(r["codigo_auxiliar"]):
+                continue
+            chave = (movimentos.normalizar_codigo(r["codigo_auxiliar"]), "retorno", r["loja"],
+                     r["nota"], str(r["data"])[:10])
+            somas[chave] = somas.get(chave, 0.0) + r["retorno"]
+    except Exception as exc:
+        raise _erro_erp(exc)
+    dados = [{"key": k, "tipo": t, "loja": l, "nota": n, "data": d, "quantidade": q}
+             for (k, t, l, n, d), q in somas.items() if q]
+    if len(dados) > LIMITE_LINHAS:
+        raise HTTPException(413, "Período grande demais para listar as notas.")
+    return {"total": len(dados), "dados": dados}
 
 
 @app.get("/saidas", dependencies=PROTEGIDO)
@@ -873,6 +931,22 @@ def power_grau(codigo: str = Query(..., pattern="^[A-Z0-9]{1,13}$")):
         raise HTTPException(500, f"Não consegui ler as planilhas da Power: {exc}")
     if dados is None:
         raise HTTPException(404, "Grau não encontrado no estoque da Power.")
+    return dados
+
+
+@app.get("/oticas/estoque", dependencies=PROTEGIDO)
+def oticas_estoque():
+    """Estoque das Óticas por loja, das exportações do SSótica salvas nesta máquina.
+
+    Como a Power: arquivos locais, fora da fila do ERP, e 404 quando não há nenhum.
+    """
+    try:
+        dados = oticas.resumo()
+    except Exception as exc:
+        log.exception("Falha lendo as planilhas das Óticas")
+        raise HTTPException(500, f"Não consegui ler as planilhas das Óticas: {exc}")
+    if dados is None:
+        raise HTTPException(404, "Nenhuma exportação de produtos do SSótica encontrada.")
     return dados
 
 

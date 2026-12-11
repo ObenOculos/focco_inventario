@@ -269,7 +269,8 @@ def extrato(produto: str, de: date, loja: int = LOJA_QUE_VENDE) -> dict | None:
 # delas, e conta-las aqui inventaria peca devolvida. Cancelada (X) tambem fica fora.
 _SQL_RETORNOS = """
 SELECT k.eqpdg_codigo, k.eqpdm_observacao, MAX(gen.eqpdg_nome),
-       SUM(k.eqpdm_quantidademovimentada)
+       SUM(k.eqpdm_quantidademovimentada),
+       k.pgemp_codigo, SPLIT_PART(k.eqpdm_documento, ' / ', 2), k.eqpdm_data
 FROM eq_produtoespecificomovimento k
 JOIN eq_produtogenerico gen
   ON gen.pgemp_codigo = k.pgemp_codigo AND gen.eqpdg_codigo = k.eqpdg_codigo
@@ -289,23 +290,23 @@ WHERE k.pgemp_codigo = ANY(%(empresas)s)
         WHERE x.pgemp_codigo = k.pgemp_codigo AND x.pgfll_codigo = k.pgfll_codigo
           AND x.eqpdg_codigo = k.eqpdg_codigo AND x.eqpdm_documento = k.eqpdm_documento
           AND x.eqpdm_funcao = 'X')
-GROUP BY 1, 2
+GROUP BY 1, 2, 5, 6, 7
 """
 
 
 def retornos(vendedor: int, de: date, ate: date, empresas: list[int] | None = None) -> list[dict]:
-    """O que saiu da mala do representante e voltou ao deposito, por referencia e cor.
+    """O que saiu da mala do representante e voltou ao deposito, por nota, referencia e cor.
 
     A data e a da NOTA. Quando a peca volta antes de a nota ser feita, o retorno cai no
     periodo seguinte: em 2026-12 o Danilson contou dia 2 ja sem as pecas da nota do dia 7.
     """
     linhas = []
-    for cod, obs, nome, qtd in _consultar(_SQL_RETORNOS, {
+    for cod, obs, nome, qtd, loja, nota, data in _consultar(_SQL_RETORNOS, {
             "empresas": empresas or list(db.EMPRESAS_PADRAO), "de": de, "ate": ate,
             "vendedor": str(vendedor)}):
         # Observacao = "COR  TAMANHO"; o codigo auxiliar da mala e "REFERENCIA COR".
         partes = _texto(obs).split()
         cor = " ".join(partes[:-1]) if len(partes) > 1 else "".join(partes)
         linhas.append({"codigo_auxiliar": f"{_texto(cod)} {cor}".strip(), "nome": _texto(nome),
-                       "retorno": float(qtd)})
+                       "retorno": float(qtd), "loja": int(loja), "nota": _texto(nota), "data": data})
     return linhas

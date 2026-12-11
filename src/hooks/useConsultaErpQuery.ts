@@ -48,7 +48,7 @@ export interface PedidoErp {
   tipo_pedido_desc: string | null;
   /** Nome de quem digitou o pedido no ERP. Vazio quando a nota não veio de pedido. */
   criou_pedido: string | null;
-  /** 'VENDA' | 'REMESSA' | outros — derivado do CFOP em `regras.py`. */
+  /** 'VENDA' | 'REMESSA' | 'RETORNO DE REMESSA' (nota de entrada) | outros — vem do CFOP. */
   classif_operacao: string | null;
   classif_pedido: string | null;
   situacao_nota: string | null;
@@ -239,4 +239,33 @@ export function opcoesMovimentos(parametros: ParametrosMovimentos | null) {
     retry: repetirSeTransitorio,
     retryDelay: esperaEntreTentativas,
   };
+}
+
+/** Uma peça numa nota: o detalhe de cada número do `MovimentoErp`. */
+export interface NotaDoMovimento {
+  /** A mesma chave do `MovimentoErp`. */
+  key: string;
+  tipo: 'remessa' | 'venda' | 'retorno';
+  /** O número da nota se repete entre as lojas. */
+  loja: number;
+  nota: string;
+  data: string;
+  quantidade: number;
+}
+
+/** Consulta à parte porque só a página da mala mostra o número da nota. */
+export function useErpNotasQuery(parametros: ParametrosMovimentos | null) {
+  return useQuery<NotaDoMovimento[], ErroErp>({
+    queryKey: ['erp', 'movimentos-notas', parametros],
+    queryFn: async () => {
+      const r = await chamarErp<RespostaErp<NotaDoMovimento>>('movimentos-notas', {
+        ...parametros,
+      });
+      return r.dados;
+    },
+    enabled: parametros !== null,
+    staleTime: 5 * 60 * 1000,
+    retry: repetirSeTransitorio,
+    retryDelay: esperaEntreTentativas,
+  });
 }

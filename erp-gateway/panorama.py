@@ -692,6 +692,59 @@ ORDER BY quantidade DESC
     return _classificar_entrada(_consultar(sql, params))
 
 
+def notas_de_retorno(data_inicio, data_fim, vendedores=None, empresas=None,
+                     base_data="movimento") -> pd.DataFrame:
+    """Linhas das notas de retorno de remessa, com os nomes de coluna do `/pedidos`.
+
+    O retorno e nota de ENTRADA: nunca esteve em `consultar_pedidos`, que so le as de
+    saida. Mora aqui, e nao em `db.py`, para herdar o corte de versao cancelada e de
+    nota sem movimento. `vendedores` vazio = todos os representantes.
+
+    A cancelada entra e vem marcada, como as de saida: a tela tem filtro proprio.
+    """
+    col_data = COLUNAS_DATA_ENTRADA.get(base_data, COLUNAS_DATA_ENTRADA["movimento"])
+    naturezas = [k for k, v in CFOP_NATUREZA_ENTRADA.items() if v == "RETORNO DE REMESSA"]
+    condicoes, params = _where_entrada(
+        {"empresas": empresas or db.EMPRESAS_PADRAO, "data_inicio": data_inicio,
+         "data_fim": data_fim, "contrapartes": vendedores},
+        col_data, incluir_canceladas=True, incluir_sem_movimento=False)
+    condicoes.append("RIGHT(CAST(prod.pgnat_codigo AS TEXT), 3) = ANY(%(naturezas)s)")
+    # Retorno de conserto e de outros terceiros usa CFOP da mesma familia.
+    condicoes.append("EXISTS (SELECT 1 FROM pg_vendedor pv WHERE pv.pgven_codigo = n.pgfor_codigo)")
+    params["naturezas"] = naturezas
+    df = _consultar(f"""
+SELECT
+    n.pgemp_codigo                        AS empresa,
+    n.eqnfe_numeronotafiscal              AS numero_nota,
+    n.eqnfe_serienotafiscal               AS serie_nota,
+    n.eqnfe_datamovimento                 AS nota_movimento,
+    n.eqnfe_situacao                      AS nota_situacao_cod,
+    COALESCE(TRIM(forn.pgview_nome), '')  AS cliente_nome,
+    COALESCE(TRIM(forn.pgview_nome), '')  AS vendedor_nome,
+    COALESCE(TRIM(forn.pgview_estado), '') AS cliente_estado,
+    n.pgopr_codigo                        AS operacao_cod,
+    opr.pgopr_descricao                   AS operacao_desc,
+    prod.pgnat_codigo                     AS cfop,
+    nat.pgnat_descricao                   AS cfop_desc,
+    prod.eqpdg_codigo                     AS produto_cod,
+    {_SQL_CODIGO_AUXILIAR.strip()} AS codigo_auxiliar,
+    prod.eqnfp_nomeproduto                AS produto_desc,
+    {_categoria(CATEGORIAS["marca"])}     AS marca,
+    prod.eqcor_codigo                     AS cor_cod,
+    prod.eqtam_codigo                     AS tamanho_cod,
+    COALESCE(prod.eqnfp_quantidade, 0)    AS quantidade,
+    COALESCE(prod.eqnfp_valorliquidoreal, 0) AS valor_liquido
+{_SQL_FROM_ENTRADA.strip()}
+WHERE {" AND ".join(condicoes)}
+ORDER BY nota_movimento, numero_nota
+""", params)
+    df["classif_operacao"] = "RETORNO DE REMESSA"
+    df["situacao_nota"] = df["nota_situacao_cod"].map(regras.SITUACAO_NOTA).fillna("")
+    df["papel_vendedor"] = "devolveu (retorno)"
+    df["divergencia"] = ""
+    return df
+
+
 # ===========================================================================
 # ESTOQUE INTERNO - o saldo da empresa no Ciclone
 # ===========================================================================

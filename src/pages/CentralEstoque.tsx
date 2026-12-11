@@ -1,11 +1,12 @@
 import { useMemo, useState, type ReactNode } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { format, subDays } from 'date-fns';
-import { ChevronRight, FileSpreadsheet, RefreshCw } from 'lucide-react';
+import { ChevronRight, RefreshCw } from 'lucide-react';
 import { useIsFetching, useQueries, useQueryClient } from '@tanstack/react-query';
 import { AppLayout } from '@/components/layout/AppLayout';
 import { PageHeader } from '@/components/PageHeader';
 import { EstoqueFocco } from '@/components/central/EstoqueFocco';
+import { EstoqueOticas } from '@/components/central/EstoqueOticas';
 import { EstoquePower } from '@/components/central/EstoquePower';
 import { PerguntaRepresentante } from '@/components/mala/PerguntaRepresentante';
 import { usePerguntasDasMalas } from '@/hooks/usePerguntasDasMalas';
@@ -238,14 +239,28 @@ function VisaoPower({ seletor }: { seletor: ReactNode }) {
 }
 
 function VisaoOticas({ seletor }: { seletor: ReactNode }) {
+  const queryClient = useQueryClient();
+  const chave = ['erp', 'oticas'];
+  const buscando = useIsFetching({ queryKey: chave }) > 0;
   return (
     <>
-      <PageHeader title="Visão geral" description="Armações e óculos das lojas." />
+      <PageHeader
+        title="Visão geral"
+        description="O que cada ótica tem e o que uma loja pode mandar para a outra. Clique numa loja para ver só ela."
+        isFetching={buscando}
+        action={
+          <Button
+            variant="outline"
+            onClick={() => void queryClient.invalidateQueries({ queryKey: chave })}
+            disabled={buscando}
+          >
+            <RefreshCw className="mr-2 h-4 w-4" />
+            Atualizar
+          </Button>
+        }
+      />
       <div className="flex">{seletor}</div>
-      <div className="flex items-center gap-3 rounded-2xl border bg-card p-5 text-sm text-muted-foreground">
-        <FileSpreadsheet className="h-5 w-5 shrink-0" aria-hidden="true" />
-        O estoque das Óticas entra quando importarmos a planilha do SSótica.
-      </div>
+      <EstoqueOticas />
     </>
   );
 }

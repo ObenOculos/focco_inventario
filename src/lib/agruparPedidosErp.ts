@@ -29,8 +29,10 @@ export interface GrupoPedido {
   /** Identidade estável do grupo, para chave de render e estado de expansão. */
   chave: string;
   empresa: number;
-  /** `null` = notas sem pedido, que caem todas num balde por empresa. */
+  /** `null` = notas sem pedido, que caem todas num balde por empresa — menos o retorno. */
   numeroPedido: number | null;
+  /** Só no retorno da mala, que não tem pedido e é agrupado pela nota. */
+  numeroNota: number | null;
   /** Itens na ordem em que chegaram (já ordenada pela tabela). */
   itens: PedidoIndexado[];
   quantidade: number;
@@ -77,12 +79,20 @@ function unicoDe(itens: PedidoIndexado[], campo: keyof PedidoIndexado): ValorDoG
   return achado;
 }
 
+/** Devolução da mala ao depósito. Rótulo de `panorama.notas_de_retorno`, no gateway. */
+const RETORNO = 'RETORNO DE REMESSA';
+
 export function agruparPedidos(linhas: PedidoIndexado[]): GrupoPedido[] {
   // `Map` preserva a ordem de inserção: os grupos saem na ordem em que o pedido apareceu
   // pela primeira vez na tabela já ordenada.
   const porChave = new Map<string, PedidoIndexado[]>();
   for (const l of linhas) {
-    const chave = `${l.empresa}-${l.numero_pedido ?? 'sem'}`;
+    // O retorno nunca tem pedido: no balde comum, devoluções de representantes diferentes
+    // virariam uma linha só. O representante entra na chave porque a série se repete.
+    const chave =
+      l.numero_pedido === null && l.classif_operacao === RETORNO
+        ? `${l.empresa}-retorno-${l.numero_nota}-${l.serie_nota}-${l.cliente_nome}`
+        : `${l.empresa}-${l.numero_pedido ?? 'sem'}`;
     const atual = porChave.get(chave);
     if (atual) atual.push(l);
     else porChave.set(chave, [l]);
@@ -121,6 +131,10 @@ export function agruparPedidos(linhas: PedidoIndexado[]): GrupoPedido[] {
       chave,
       empresa: itens[0].empresa,
       numeroPedido: itens[0].numero_pedido,
+      numeroNota:
+        itens[0].numero_pedido === null && itens[0].classif_operacao === RETORNO
+          ? itens[0].numero_nota
+          : null,
       itens,
       quantidade,
       valor,
@@ -133,8 +147,13 @@ export function agruparPedidos(linhas: PedidoIndexado[]): GrupoPedido[] {
   });
 }
 
-/** `Pedido 1234` · `Pedido 1234 · Emp 2` · `(sem pedido)`. */
+/** `Pedido 1234` · `Pedido 1234 · Emp 2` · `Retorno, nota 1132` · `(sem pedido)`. */
 export function rotuloDoGrupo(g: GrupoPedido, mostrarEmpresa: boolean): string {
-  const base = g.numeroPedido === null ? '(sem pedido)' : `Pedido ${g.numeroPedido}`;
+  const base =
+    g.numeroNota !== null
+      ? `Retorno, nota ${g.numeroNota}`
+      : g.numeroPedido === null
+        ? '(sem pedido)'
+        : `Pedido ${g.numeroPedido}`;
   return mostrarEmpresa ? `${base} · Emp ${g.empresa}` : base;
 }

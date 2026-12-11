@@ -67,8 +67,13 @@ import { Segmentado } from '@/components/comparativo/Segmentado';
 import { Pagination } from '@/components/Pagination';
 import { TableSkeleton } from '@/components/skeletons/TableSkeleton';
 import { StatusInventarioBadge, rotuloStatusInventario } from '@/components/StatusInventarioBadge';
+import { NotasDaMala } from '@/components/mala/NotasDaMala';
 import { PerguntaRepresentante } from '@/components/mala/PerguntaRepresentante';
-import { paramsDaConferencia } from '@/hooks/usePerguntasDasMalas';
+import {
+  janelaDepoisDaContagem,
+  paramsDaConferencia,
+  SEM_NOTAS_DEPOIS,
+} from '@/hooks/usePerguntasDasMalas';
 import { perguntasDaMala } from '@/lib/perguntasMala';
 import { usePagination } from '@/hooks/usePagination';
 import { useIsMobile } from '@/hooks/use-mobile';
@@ -82,8 +87,10 @@ import {
 } from '@/hooks/useCompararInventariosQuery';
 import {
   useErpMovimentosQuery,
+  useErpNotasQuery,
   useErpRegrasQuery,
   type MovimentoErp,
+  type NotaDoMovimento,
 } from '@/hooks/useConsultaErpQuery';
 import {
   codigosSoMovimento,
@@ -93,6 +100,8 @@ import {
   remessaAConferir,
   retornoAindaNaMala,
 } from '@/lib/reconciliacao';
+import { normalizarCodigoErp } from '@/lib/codigoErp';
+import { diaDaNota, juntarPorNota, textoDasNotas } from '@/lib/notasMala';
 import { pecas } from '@/lib/reposicaoMala';
 import {
   casaComSelecao,
@@ -105,6 +114,8 @@ import {
 import { FiltroCategorias } from '@/components/FiltroCategorias';
 
 type Modo = 'contagens' | 'movimento';
+/** A linha com as notas dela por extenso: é o que a busca por número de nota lê. */
+type LinhaTela = LinhaExibida & { notas?: string };
 type Recorte = 'diferencas' | 'remessa' | 'retorno' | 'tudo';
 
 // Referências estáveis: `?? new Map()` criaria um mapa novo a cada render e faria os
@@ -112,8 +123,9 @@ type Recorte = 'diferencas' | 'remessa' | 'retorno' | 'tudo';
 const SEM_MAPA = new Map<string, MovimentoErp>();
 const SEM_FICHAS = new Map<string, FichaProduto>();
 const SEM_LINHAS: LinhaComparacao[] = [];
-const SEM_EXIBIDAS: LinhaExibida[] = [];
-const CAMPOS_BUSCA: (keyof LinhaExibida)[] = ['codigo_auxiliar', 'nome_produto'];
+const SEM_EXIBIDAS: LinhaTela[] = [];
+const SEM_NOTAS: NotaDoMovimento[] = [];
+const CAMPOS_BUSCA: (keyof LinhaTela)[] = ['codigo_auxiliar', 'nome_produto', 'notas'];
 
 const fmt = (n: number) => n.toLocaleString('pt-BR');
 const reais = (n: number) =>
@@ -287,6 +299,15 @@ export function ConferirContagem({
     [comMovimento, consultaMov.data]
   );
 
+  /** Não trava a conferência: sem os números das notas, a conta é a mesma. */
+  const consultaNotas = useErpNotasQuery(params);
+  const notasDoPeriodo = (params && consultaNotas.data) || SEM_NOTAS;
+  const notasPorChave = useMemo(() => {
+    const por = new Map<string, NotaDoMovimento[]>();
+    for (const n of notasDoPeriodo) por.set(n.key, [...(por.get(n.key) ?? []), n]);
+    return new Map([...por].map(([chave, notas]) => [chave, textoDasNotas(notas)] as const));
+  }, [notasDoPeriodo]);
+
   const codigosSemContagem = useMemo(
     () => (movPorChave.size ? codigosSoMovimento(linhas, movPorChave, movPorChave) : []),
     [linhas, movPorChave]
@@ -296,8 +317,16 @@ export function ConferirContagem({
 
   /** Ordem e recorte saem do número GRAVADO: corrigir uma linha não a faz pular de lugar. */
   const todas = useMemo(
-    () => reconciliarLinhas(linhas, movPorChave, movPorChave, fichas, movPorChave).sort(ordenar),
-    [linhas, movPorChave, fichas]
+    () =>
+      reconciliarLinhas(linhas, movPorChave, movPorChave, fichas, movPorChave)
+        .map(
+          (l): LinhaTela => ({
+            ...l,
+            notas: notasPorChave.get(normalizarCodigoErp(l.codigo_auxiliar)),
+          })
+        )
+        .sort(ordenar),
+    [linhas, movPorChave, fichas, notasPorChave]
   );
 
   const carregandoMovimento =
@@ -313,7 +342,7 @@ export function ConferirContagem({
   const totalEdicoes = Object.keys(edicoes).length;
 
   /** A linha como fica com a correção digitada. */
-  const comEdicao = (l: LinhaExibida): LinhaExibida => {
+  const comEdicao = (l: LinhaTela): LinhaTela => {
     const e = edicoes[l.codigo_auxiliar];
     return e === undefined ? l : { ...l, quantidade_b: e, diferenca: e - l.esperado };
   };
@@ -447,13 +476,40 @@ export function ConferirContagem({
   const rotuloAtual = atual ? diaCurto(atual.data_inventario) : 'Agora';
   const movimentoNaTela = comMovimento && pronto;
   /** A mala inteira, sem o recorte de marca: a pergunta vai ao representante, não à marca. */
-  const perguntas = useMemo(
-    () => (comRemessa && pronto ? perguntasDaMala(todas, rotuloAtual, edicoes) : []),
+  const perguntasIniciais = useMemo(
+    () => (comRemessa && pronto ? perguntasDaMala(todas, rotuloAtual, { edicoes }) : []),
     [comRemessa, pronto, todas, rotuloAtual, edicoes]
   );
-  /** Retorno é raro: a coluna só aparece no período em que houve algum. */
-  const temRetorno = porMarca.total.retorno > 0;
-
+  /**
+   * O que saiu em nota depois da contagem, até hoje. Não entra na conta, mas muda a
+   * leitura dela: a peça devolvida antes de a nota ser feita aparece aqui como falta.
+   */
+  const temProvisoria = perguntasIniciais.some((p) => p.provisoria);
+  const janelaDepois = comRemessa && pronto && janela ? janelaDepoisDaContagem(janela.ate) : null;
+  const consultaDepois = useErpMovimentosQuery(
+    paramsDaConferencia(codigo, janelaDepois, consultaRegras.data)
+  );
+  const retornoDepois = (janelaDepois ? (consultaDepois.data ?? []) : []).reduce(
+    (soma, m) => soma + (m.retorno ?? 0),
+    0
+  );
+  const consultaNotasDepois = useErpNotasQuery(
+    retornoDepois > 0 ? paramsDaConferencia(codigo, janelaDepois, consultaRegras.data) : null
+  );
+  const notasRetornoDepois = juntarPorNota(
+    (consultaNotasDepois.data ?? SEM_NOTAS).filter((n) => n.tipo === 'retorno')
+  );
+  const perguntas = useMemo(() => {
+    if (!temProvisoria) return perguntasIniciais;
+    const notasDepois = !janelaDepois
+      ? SEM_NOTAS_DEPOIS
+      : consultaDepois.data && new Map(consultaDepois.data.map((m) => [m.key, m] as const));
+    return notasDepois
+      ? perguntasDaMala(todas, rotuloAtual, { edicoes, notasDepois })
+      : perguntasIniciais.filter((p) => !p.provisoria);
+    // `janelaDepois` é objeto novo a cada render; o que importa é existir ou não.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [temProvisoria, perguntasIniciais, !janelaDepois, consultaDepois.data, todas, rotuloAtual, edicoes]);
   const editar = (l: LinhaExibida, valor: number) => {
     const qtd = Math.max(0, Math.floor(Number.isFinite(valor) ? valor : 0));
     setEdicoes((prev) => {
@@ -615,6 +671,7 @@ export function ConferirContagem({
               '− Venda': l.venda,
               '− Retorno': l.retorno,
               '= Deveria ter': l.esperado,
+              Notas: l.notas ?? '',
             }
           : {}),
         [`Contagem ${rotuloAtual}`]: l.quantidade_b,
@@ -624,7 +681,7 @@ export function ConferirContagem({
       }));
       const ws = XLSX.utils.json_to_sheet(linhasPlanilha);
       ws['!cols'] = Object.keys(linhasPlanilha[0]).map((k) => ({
-        wch: k === 'Produto' ? 40 : k === 'Código' ? 16 : Math.max(10, k.length + 2),
+        wch: k === 'Produto' || k === 'Notas' ? 40 : k === 'Código' ? 16 : Math.max(10, k.length + 2),
       }));
       const wb = XLSX.utils.book_new();
       XLSX.utils.book_append_sheet(wb, ws, movimentoNaTela ? 'Deveria x contou' : 'Contagens');
@@ -799,15 +856,9 @@ export function ConferirContagem({
         <p className="rounded-2xl border bg-card p-4 text-base leading-relaxed">
           De <strong>{format(new Date(`${janela.de}T12:00:00`), 'dd/MM')}</strong> a{' '}
           <strong>{format(new Date(`${janela.ate}T12:00:00`), 'dd/MM')}</strong>, {nome.split(' ')[0]}{' '}
-          recebeu <strong className="tabular-nums">{fmt(porMarca.total.remessa)}</strong> e vendeu{' '}
-          <strong className="tabular-nums">{fmt(porMarca.total.venda)}</strong> unidades
-          {porMarca.total.retorno > 0 && (
-            <>
-              {' '}e devolveu{' '}
-              <strong className="tabular-nums">{fmt(porMarca.total.retorno)}</strong> ao depósito
-            </>
-          )}
-          . Deveria ter{' '}
+          recebeu <strong className="tabular-nums">{fmt(porMarca.total.remessa)}</strong>, vendeu{' '}
+          <strong className="tabular-nums">{fmt(porMarca.total.venda)}</strong> e devolveu{' '}
+          <strong className="tabular-nums">{fmt(porMarca.total.retorno)}</strong> unidades. Deveria ter{' '}
           <strong className="tabular-nums">{fmt(porMarca.total.deveria)}</strong> e contou{' '}
           <strong className="tabular-nums">{fmt(porMarca.total.contou)}</strong>
           {porMarca.total.contou !== porMarca.total.deveria && (
@@ -880,6 +931,29 @@ export function ConferirContagem({
         </Alert>
       )}
 
+      {retornoDepois > 0 && (
+        <Alert variant="info">
+          <AlertDescription>
+            <p className="font-semibold tabular-nums">
+              Retorno depois da contagem: {fmt(retornoDepois)}{' '}
+              {retornoDepois === 1 ? 'unidade' : 'unidades'}
+            </p>
+            <p className="text-sm">
+              A nota saiu depois de {rotuloAtual} e entra na próxima conferência. Se a peça voltou
+              antes da nota, ela aparece aqui como falta.
+            </p>
+            {notasRetornoDepois.length > 0 && (
+              <p className="text-sm tabular-nums">
+                {notasRetornoDepois.length === 1 ? 'Nota' : 'Notas'}:{' '}
+                {notasRetornoDepois
+                  .map((n) => `${n.nota} (${diaDaNota(n.data)}, loja ${n.loja}, ${fmt(n.quantidade)} un)`)
+                  .join(' · ')}
+              </p>
+            )}
+          </AlertDescription>
+        </Alert>
+      )}
+
       {/* Os quatro números que respondem "a mala está certa?". */}
       <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
         <Numero
@@ -938,6 +1012,18 @@ export function ConferirContagem({
         />
       )}
 
+      {movimentoNaTela && (
+        <NotasDaMala
+          itens={notasDoPeriodo}
+          notaAberta={busca}
+          onNota={(numero) => {
+            setBusca((atual) => (atual === numero ? '' : numero));
+            // A nota pode ser só de peças que bateram: em "Diferenças" a lista viria vazia.
+            setRecorte('tudo');
+          }}
+        />
+      )}
+
       {/* A tabela. */}
       <Card>
         <CardContent className="space-y-4 p-5">
@@ -982,8 +1068,8 @@ export function ConferirContagem({
                 <Input
                   value={busca}
                   onChange={(e) => setBusca(e.target.value)}
-                  placeholder="Buscar código ou produto"
-                  aria-label="Buscar código ou produto"
+                  placeholder="Buscar código, produto ou nota"
+                  aria-label="Buscar código, produto ou nota"
                   className="pl-9"
                 />
               </div>
@@ -1037,9 +1123,9 @@ export function ConferirContagem({
           {!pronto ? (
             <div className="space-y-2">
               {carregandoMovimento && (
-                <p className="text-xs text-muted-foreground">Buscando remessas e vendas no ERP…</p>
+                <p className="text-xs text-muted-foreground">Buscando remessas, vendas e retornos no ERP…</p>
               )}
-              <TableSkeleton columns={comMovimento ? 8 : 5} rows={8} />
+              <TableSkeleton columns={comMovimento ? 9 : 5} rows={8} />
             </div>
           ) : paginacao.totalItems === 0 ? (
             <div className="flex flex-col items-center gap-3 py-10 text-center">
@@ -1087,7 +1173,7 @@ export function ConferirContagem({
                       <>
                         <th className="px-4 py-3 text-right">+ Remessa</th>
                         <th className="px-4 py-3 text-right">− Venda</th>
-                        {temRetorno && <th className="px-4 py-3 text-right">− Retorno</th>}
+                        <th className="px-4 py-3 text-right">− Retorno</th>
                         <th className="px-4 py-3 text-right">= Deveria</th>
                       </>
                     )}
@@ -1111,6 +1197,9 @@ export function ConferirContagem({
                             {l.codigo_auxiliar}
                           </p>
                           <p className="line-clamp-1">{l.nome_produto}</p>
+                          {l.notas && (
+                            <p className="text-xs tabular-nums text-muted-foreground">{l.notas}</p>
+                          )}
                         </td>
                         <td className="px-4 py-3 text-right tabular-nums">{fmt(l.quantidade_a)}</td>
                         {movimentoNaTela && (
@@ -1121,11 +1210,9 @@ export function ConferirContagem({
                             <td className="px-4 py-3 text-right tabular-nums text-muted-foreground">
                               {l.venda ? `−${fmt(l.venda)}` : '·'}
                             </td>
-                            {temRetorno && (
-                              <td className="px-4 py-3 text-right tabular-nums text-muted-foreground">
-                                {l.retorno ? `−${fmt(l.retorno)}` : '·'}
-                              </td>
-                            )}
+                            <td className="px-4 py-3 text-right tabular-nums text-muted-foreground">
+                              {l.retorno ? `−${fmt(l.retorno)}` : '·'}
+                            </td>
                             <td className="px-4 py-3 text-right font-semibold tabular-nums">
                               {fmt(l.esperado)}
                             </td>
@@ -1284,11 +1371,7 @@ function ResumoPorMarca({
           <>
             <td className={`${celula} text-muted-foreground`}>{l.remessa ? `+${fmt(l.remessa)}` : '·'}</td>
             <td className={`${celula} text-muted-foreground`}>{l.venda ? `−${fmt(l.venda)}` : '·'}</td>
-            {total.retorno > 0 && (
-              <td className={`${celula} text-muted-foreground`}>
-                {l.retorno ? `−${fmt(l.retorno)}` : '·'}
-              </td>
-            )}
+            <td className={`${celula} text-muted-foreground`}>{l.retorno ? `−${fmt(l.retorno)}` : '·'}</td>
             <td className={`${celula} font-semibold`}>{fmt(l.deveria)}</td>
           </>
         )}
@@ -1314,7 +1397,7 @@ function ResumoPorMarca({
                   <>
                     <th className="px-3 py-2.5 text-right">+ Remessa</th>
                     <th className="px-3 py-2.5 text-right">− Venda</th>
-                    {total.retorno > 0 && <th className="px-3 py-2.5 text-right">− Retorno</th>}
+                    <th className="px-3 py-2.5 text-right">− Retorno</th>
                     <th className="px-3 py-2.5 text-right">= Deveria</th>
                   </>
                 )}
@@ -1491,7 +1574,7 @@ function CartaoLinha({
   rotuloAnterior,
   rotuloAtual,
 }: {
-  linha: LinhaExibida;
+  linha: LinhaTela;
   editada: boolean;
   editavel: boolean;
   onEditar: (v: number) => void;
@@ -1507,6 +1590,7 @@ function CartaoLinha({
         <div className="min-w-0">
           <p className="font-mono text-xs text-muted-foreground">{l.codigo_auxiliar}</p>
           <p className="line-clamp-1 text-sm">{l.nome_produto}</p>
+          {l.notas && <p className="text-xs tabular-nums text-muted-foreground">{l.notas}</p>}
           <p className="mt-1 text-xs tabular-nums text-muted-foreground">
             {rotuloAnterior}: {fmt(l.quantidade_a)}
             {comMovimento && (

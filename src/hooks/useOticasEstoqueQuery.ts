@@ -1,0 +1,71 @@
+import { useQuery } from '@tanstack/react-query';
+import {
+  chamarErp,
+  esperaEntreTentativas,
+  repetirSeTransitorio,
+  type ErroErp,
+} from '@/lib/erpTransport';
+
+/** Estoque das Óticas, das exportações do SSótica que o gateway lê (`oticas.py`). */
+
+export interface LojaOtica {
+  codigo: string;
+  nome: string;
+  /** Quando a exportação desta loja foi tirada. */
+  foto: string;
+  unidades: number;
+  custo: number;
+  sem_custo: number;
+  negativas: number;
+  tem_venda_recente: boolean;
+}
+
+export interface SaldoNaLoja {
+  saldo: number;
+  /** Desde o começo do cadastro: diz se a loja gira o produto, não quanto repor. */
+  vendeu: number;
+  /** No período de `periodo_venda`; zero e sem sentido quando ele é nulo. */
+  venda: number;
+}
+
+export interface ProdutoOtica {
+  codigo: string;
+  nome: string;
+  grupo: string;
+  marca: string;
+  unidades: number;
+  custo: number;
+  lojas: Record<string, SaldoNaLoja>;
+}
+
+export interface SaldoAConferir {
+  loja: string;
+  produto: string;
+  motivo: 'saldo' | 'custo' | 'negativo';
+  saldo: number;
+  vendeu: number;
+  comprou: number;
+  custo: number;
+}
+
+export interface EstoqueOticas {
+  foto: string;
+  unidades: number;
+  custo: number;
+  sem_custo: number;
+  grupos: { grupo: string; unidades: number; custo: number }[];
+  lojas: LojaOtica[];
+  periodo_venda: { de: string; ate: string } | null;
+  produtos: ProdutoOtica[];
+  a_conferir: SaldoAConferir[];
+}
+
+export function useOticasEstoqueQuery() {
+  return useQuery<EstoqueOticas, ErroErp>({
+    queryKey: ['erp', 'oticas', 'estoque'],
+    queryFn: () => chamarErp<EstoqueOticas>('oticas-estoque'),
+    staleTime: 10 * 60 * 1000,
+    retry: repetirSeTransitorio,
+    retryDelay: esperaEntreTentativas,
+  });
+}
