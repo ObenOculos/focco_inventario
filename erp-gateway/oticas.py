@@ -1,9 +1,12 @@
 """
 Estoque das Óticas (SSótica) — lido das exportações de produtos salvas nesta máquina.
 
-O SSótica tem API paga, então a fonte é a planilha que a própria tela exporta, uma por
-loja (decisão de 30/11/2026). Como na Power, o gateway lê a pasta: salvar o arquivo novo
-basta, sem upload nem tabela.
+O SSótica tem API paga, então a fonte é a planilha que a tela "Posição atual" exporta, uma
+por loja (decisão de 30/11/2026). Como na Power, o gateway lê a pasta: arquivo novo basta,
+sem upload nem tabela. Desde 11/12/2026 quem baixa é a tarefa agendada
+`Cobranca_Estoque_SSOtica` (PROJETO_COBRANCA/scripts/ssotica/estoque_ssotica.py), que
+guarda de cada loja só o par mais novo. A tela exporta só produto ATIVO: o saldo que
+sobrou em cadastro inativo não entra aqui.
 
   exportacao-produtos-<loja>-AAAA-MM-DD_HH-MM-SS.xlsx
 
@@ -34,7 +37,9 @@ from pathlib import Path
 
 from openpyxl import load_workbook
 
-PASTA = Path(os.getenv("OTICAS_DADOS", r"C:\Users\User\Documents\Dados_Ssotica"))
+PASTA = Path(os.getenv(
+    "OTICAS_DADOS",
+    r"C:\Users\User\Documents\Projetos_Dev\PROJETO_COBRANCA\scripts\ssotica\saida\estoque"))
 
 _RE_ARQUIVO = re.compile(
     r"^exportacao-produtos-(.+)-(\d{4}-\d{2}-\d{2})_(\d{2})-(\d{2})-(\d{2})\.xlsx$", re.I)
@@ -51,7 +56,7 @@ _NOMES = {
     "oticas_luana_poranga": "Poranga",
     "oticas_luana_quiterionopolis": "Quiterianópolis",
     "oticas_luana_quiterianopolis": "Quiterianópolis",
-    "oticas_luana_messejana": "Messejana",
+    "excellence_oticas_messejana": "Messejana",
     "oticas_luana_amontada": "Amontada",
 }
 
@@ -208,8 +213,6 @@ def resumo() -> dict | None:
         com_periodo = [x for _, x in lidos if x["periodo"]]
         historico = max(com_periodo, key=lambda x: _dias(x["periodo"]), default=atual)
         recente = next((x for x in com_periodo if _dias(x["periodo"]) <= _DIAS_VENDA_RECENTE), None)
-        if recente:
-            periodos.append(recente["periodo"])
 
         acum: dict[str, dict] = defaultdict(
             lambda: {"saldo": 0.0, "negativo": 0.0, "custo": 0.0, "vendeu": 0.0, "comprou": 0.0,
@@ -254,7 +257,11 @@ def resumo() -> dict | None:
             else:
                 c["custo"] += saldo * x["custo"]
                 loja["custo"] += saldo * x["custo"]
-        lojas.append(loja)
+        # Amontada existe no SSótica com quatro cadastros e nenhum movimento: não é loja a mostrar.
+        if any(x["saldo"] for x in atual["itens"]) or any(x["vendeu"] for x in historico["itens"]):
+            lojas.append(loja)
+            if recente:
+                periodos.append(recente["periodo"])
 
     lista_produtos = []
     for chave, p in produtos.items():

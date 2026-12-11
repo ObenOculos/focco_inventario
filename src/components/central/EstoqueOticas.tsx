@@ -32,8 +32,8 @@ import { Local, Pendencia } from './estoqueGrupoUi';
  * item de Quiterianópolis tinha 3.929 unidades, quase o mesmo que as oito lojas somadas.
  */
 
-/** Foto mais velha que isto já não diz o que há na loja. */
-const DIAS_FOTO_VELHA = 7;
+/** A planilha é baixada toda manhã: mais velha que isto, a tarefa agendada parou. */
+const DIAS_FOTO_VELHA = 2;
 const RESUMIDOS = 12;
 const TODAS = 'todas';
 
