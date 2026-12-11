@@ -67,7 +67,9 @@ import { Segmentado } from '@/components/comparativo/Segmentado';
 import { Pagination } from '@/components/Pagination';
 import { TableSkeleton } from '@/components/skeletons/TableSkeleton';
 import { StatusInventarioBadge, rotuloStatusInventario } from '@/components/StatusInventarioBadge';
-import { selecaoPadrao } from '@/components/RegrasConciliacaoDialog';
+import { PerguntaRepresentante } from '@/components/mala/PerguntaRepresentante';
+import { paramsDaConferencia } from '@/hooks/usePerguntasDasMalas';
+import { perguntasDaMala } from '@/lib/perguntasMala';
 import { usePagination } from '@/hooks/usePagination';
 import { useIsMobile } from '@/hooks/use-mobile';
 import {
@@ -79,7 +81,6 @@ import {
   type LinhaExibida,
 } from '@/hooks/useCompararInventariosQuery';
 import {
-  empresasDaEscolha,
   useErpMovimentosQuery,
   useErpRegrasQuery,
   type MovimentoErp,
@@ -158,6 +159,7 @@ const ehAguardando = (status: string | undefined) => status === 'pendente' || st
 export function ConferirContagem({
   codigo,
   nome,
+  telefone,
   contagens,
   inventarioInicial,
   onAprovada,
@@ -165,6 +167,8 @@ export function ConferirContagem({
 }: {
   codigo: string;
   nome: string;
+  /** Para a pergunta pronta abrir no WhatsApp; `null` sem cadastro. */
+  telefone: string | null;
   /** Contagens deste representante, a mais recente primeiro. */
   contagens: InventarioOpcao[];
   /** Abre nesta contagem (link `?inventario=`); sem ela, na que espera aprovação. */
@@ -268,28 +272,11 @@ export function ConferirContagem({
   useEffect(() => setPeriodo(null), [idAnterior, idAtual]);
   const janela = periodo ?? janelaAuto;
   const periodoInvalido = !!periodo && !janelaValida(periodo);
-  const codigoErp = Number(codigo);
 
-  /**
-   * Os mesmos padrões da Conferência: regras do gateway sem retoque, as duas empresas,
-   * data de EMISSÃO (a do pedido fica mais perto do envio físico que a da nota). Uma
-   * consulta só serve remessa e venda, porque aqui as duas janelas são a mesma.
-   */
+  /** Uma consulta só serve remessa, venda e retorno: aqui as janelas são a mesma. */
   const params = useMemo(() => {
-    if (!comMovimento || !janela || !janelaValida(janela) || !consultaRegras.data) return null;
-    if (!Number.isFinite(codigoErp)) return null;
-    const p = selecaoPadrao(consultaRegras.data);
-    return {
-      vendedor: codigoErp,
-      de: janela.de,
-      ate: janela.ate,
-      empresas: empresasDaEscolha('ambas'),
-      base_data: 'emissao' as const,
-      tipos_venda: p.tiposVenda,
-      tipos_remessa: p.tiposRemessa,
-      operacoes: p.operacoes,
-    };
-  }, [comMovimento, janela, consultaRegras.data, codigoErp]);
+    return comMovimento ? paramsDaConferencia(codigo, janela, consultaRegras.data) : null;
+  }, [comMovimento, janela, consultaRegras.data, codigo]);
 
   const consultaMov = useErpMovimentosQuery(params);
   const movPorChave = useMemo(
@@ -459,6 +446,11 @@ export function ConferirContagem({
       : 'Antes';
   const rotuloAtual = atual ? diaCurto(atual.data_inventario) : 'Agora';
   const movimentoNaTela = comMovimento && pronto;
+  /** A mala inteira, sem o recorte de marca: a pergunta vai ao representante, não à marca. */
+  const perguntas = useMemo(
+    () => (comRemessa && pronto ? perguntasDaMala(todas, rotuloAtual, edicoes) : []),
+    [comRemessa, pronto, todas, rotuloAtual, edicoes]
+  );
   /** Retorno é raro: a coluna só aparece no período em que houve algum. */
   const temRetorno = porMarca.total.retorno > 0;
 
@@ -836,6 +828,8 @@ export function ConferirContagem({
           .
         </p>
       )}
+
+      <PerguntaRepresentante nome={nome} telefone={telefone} perguntas={perguntas} />
 
       {/* A remessa chegou? Só a comparação com o sistema confirma, nunca a contagem sozinha. */}
       {movimentoNaTela && recebimento.enviada > 0 && (

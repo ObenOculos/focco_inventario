@@ -7,6 +7,8 @@ import { AppLayout } from '@/components/layout/AppLayout';
 import { PageHeader } from '@/components/PageHeader';
 import { EstoqueFocco } from '@/components/central/EstoqueFocco';
 import { EstoquePower } from '@/components/central/EstoquePower';
+import { PerguntaRepresentante } from '@/components/mala/PerguntaRepresentante';
+import { usePerguntasDasMalas } from '@/hooks/usePerguntasDasMalas';
 import { PecasFocco } from '@/components/central/PecasFocco';
 import { Pendencia } from '@/components/central/estoqueGrupoUi';
 import { Segmentado } from '@/components/comparativo/Segmentado';
@@ -269,6 +271,12 @@ function VisaoFocco({ seletor }: { seletor: ReactNode }) {
 
   const giro = useGiroDasMalas(central?.malas);
 
+  // Só depois do giro: o gateway atende em fila, e os quadros do topo não podem esperar
+  // pelas perguntas.
+  // Representante inativo não tem mala na lista, mas entra aqui pela nota de retorno: a
+  // mercadoria de quem saiu é a que mais precisa ser cobrada.
+  const perguntas = usePerguntasDasMalas(vendedores.data, giro.pronto || giro.falhou);
+
   const totais = useMemo(() => {
     const t = { contar: 0, aprovar: 0, pecas: 0, unidades: 0, malasARepor: 0, semVenda: 0 };
     for (const m of central?.malas ?? []) {
@@ -409,6 +417,44 @@ function VisaoFocco({ seletor }: { seletor: ReactNode }) {
           </div>
         )}
       </section>
+
+      {/* Só ocupa a tela quando há o que perguntar. */}
+      {perguntas.malas.length > 0 && (
+        <section aria-labelledby="perguntas" className="space-y-3">
+          <h2 id="perguntas" className="text-lg font-semibold">
+            Perguntas para os representantes
+          </h2>
+          <div className="space-y-2.5">
+            {perguntas.malas.map((p) => {
+              const v = vendedores.data?.find((x) => x.codigo_vendedor === p.codigo);
+              return (
+                <PerguntaRepresentante
+                  key={p.codigo}
+                  nome={v?.nome ?? `Vendedor ${p.codigo}`}
+                  inativo={v?.ativo === false}
+                  telefone={v?.telefone ?? null}
+                  perguntas={p.perguntas}
+                  acao={
+                    <Button
+                      variant="outline"
+                      onClick={() =>
+                        navigate(`/central/mala/${p.codigo}?aba=conferir&inventario=${p.inventario}`)
+                      }
+                    >
+                      Ver peças
+                    </Button>
+                  }
+                />
+              );
+            })}
+          </div>
+        </section>
+      )}
+      {perguntas.falhou && (
+        <p className="text-sm text-muted-foreground">
+          Não foi possível conferir todas as malas agora; pode faltar alguma pergunta.
+        </p>
+      )}
 
       {/* 3 · Malas */}
       <section aria-labelledby="malas" className="space-y-3 rounded-2xl border bg-card p-4">

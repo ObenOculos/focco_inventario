@@ -232,16 +232,22 @@ export function somarContagens(
 }
 
 /**
- * Link de WhatsApp para pedir a contagem. O app não tem canal próprio com o vendedor,
- * e o WhatsApp é onde essa conversa já acontece. `null` sem telefone utilizável.
+ * Link de WhatsApp com a mensagem escrita. O app não tem canal próprio com o vendedor, e o
+ * WhatsApp é onde essa conversa já acontece. `null` sem telefone utilizável.
  */
-export function linkPedirContagem(telefone: string | null, nome: string): string | null {
+export function linkWhatsapp(telefone: string | null, texto: string): string | null {
   const digitos = (telefone ?? '').replace(/\D/g, '');
   if (digitos.length < 10) return null;
   const numero = digitos.length <= 11 ? `55${digitos}` : digitos;
-  const primeiroNome = nome.split(' ')[0];
-  const texto = `Olá, ${primeiroNome}! Pode fazer a contagem da sua mala no OPTISTOCK quando puder? Obrigado.`;
   return `https://wa.me/${numero}?text=${encodeURIComponent(texto)}`;
+}
+
+export function linkPedirContagem(telefone: string | null, nome: string): string | null {
+  const primeiroNome = nome.split(' ')[0];
+  return linkWhatsapp(
+    telefone,
+    `Olá, ${primeiroNome}! Pode fazer a contagem da sua mala no OPTISTOCK quando puder? Obrigado.`
+  );
 }
 
 /**

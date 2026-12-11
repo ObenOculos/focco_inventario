@@ -206,6 +206,7 @@ export default function FichaMala() {
           <ConferirContagem
             codigo={codigo}
             nome={nome}
+            telefone={vendedor?.telefone ?? null}
             contagens={contagens}
             inventarioInicial={pedida}
             onAprovada={() => irPara('repor')}

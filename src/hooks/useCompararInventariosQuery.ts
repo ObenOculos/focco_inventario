@@ -104,10 +104,15 @@ const BATCH_SIZE = 500;
  * conjunto inteiro.
  */
 export function useComparacaoQuery(inventarioA: string | null, inventarioB: string | null) {
-  return useQuery<LinhaComparacao[], Error>({
-    queryKey: ['comparacao-inventarios', inventarioA, inventarioB],
+  return useQuery<LinhaComparacao[], Error>(opcoesComparacao(inventarioA, inventarioB));
+}
+
+/** Fora do hook para a Visão geral comparar várias malas com a MESMA chave de cache. */
+export function opcoesComparacao(inventarioA: string | null, inventarioB: string | null) {
+  return {
+    queryKey: ['comparacao-inventarios', inventarioA, inventarioB] as const,
     enabled: !!inventarioB && inventarioA !== inventarioB,
-    queryFn: async () => {
+    queryFn: async (): Promise<LinhaComparacao[]> => {
       const todas: LinhaComparacao[] = [];
       let offset = 0;
 
@@ -150,7 +155,7 @@ export function useComparacaoQuery(inventarioA: string | null, inventarioB: stri
 
       return todas;
     },
-  });
+  };
 }
 
 /**
