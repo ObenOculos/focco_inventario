@@ -10,7 +10,9 @@ O que se aprendeu medindo (12/12/2026), e que governa as contas daqui:
 
   - A planilha dele ("Resumo Gerencial") é exatamente: notas de VENDA não canceladas que
     geram financeiro, por vendedor; "Core" = coleção CORE EYES e "OB+PW" = o resto. Outubro
-    bate no centavo (R$ 112.452,27) e cada vendedor de novembro também.
+    bate no centavo (R$ 112.452,27). Novembro difere R$ 89,90 porque a planilha foi tirada
+    antes de notas de 30/11 serem canceladas e refeitas (com pedido de dezembro): o mês
+    "fechado" ainda muda depois, e o número do Ciclone é o que vale.
   - A operação 51024/61024, "VENDA ... BLOCO 50%", NÃO repete a venda: é a outra parte de
     uma nota 51021/61021 do mesmo cliente, com as MESMAS peças e sem mexer no estoque. Os
     valores das duas somam o preço (quase sempre meio a meio; às vezes 1/4 na nota). Por isso
