@@ -7,6 +7,7 @@ import { AppLayout } from '@/components/layout/AppLayout';
 import { PageHeader } from '@/components/PageHeader';
 import { EstoqueFocco } from '@/components/central/EstoqueFocco';
 import { MesFocco } from '@/components/central/MesFocco';
+import { ResumoGeral } from '@/components/central/ResumoGeral';
 import { EstoqueOticas } from '@/components/central/EstoqueOticas';
 import { EstoquePower } from '@/components/central/EstoquePower';
 import { PerguntaRepresentante } from '@/components/mala/PerguntaRepresentante';
@@ -168,9 +169,12 @@ const ORDEM_ETAPA: Record<EtapaCiclo | 'em-dia', number> = {
   'em-dia': 3,
 };
 
-type Empresa = 'focco' | 'power' | 'oticas';
+type Empresa = 'geral' | 'focco' | 'power' | 'oticas';
 
+// Geral primeiro e como padrão (pedido do Erick, 12/12/2026): é a porta de entrada, e as
+// três empresas viram o detalhe dela.
 const EMPRESAS = [
+  { valor: 'geral', rotulo: 'Geral' },
   { valor: 'focco', rotulo: 'Focco' },
   { valor: 'power', rotulo: 'Power' },
   { valor: 'oticas', rotulo: 'Óticas' },
@@ -186,21 +190,23 @@ const EMPRESAS = [
 export default function CentralEstoque() {
   const [params, setParams] = useSearchParams();
   const pedida = params.get('empresa');
-  const empresa: Empresa = EMPRESAS.find((e) => e.valor === pedida)?.valor ?? 'focco';
+  const empresa: Empresa = EMPRESAS.find((e) => e.valor === pedida)?.valor ?? 'geral';
 
   const seletor = (
     <Segmentado<Empresa>
       nome="Empresa"
       opcoes={EMPRESAS}
       valor={empresa}
-      onValor={(e) => setParams(e === 'focco' ? {} : { empresa: e })}
+      onValor={(e) => setParams(e === 'geral' ? {} : { empresa: e })}
     />
   );
 
   return (
     <AppLayout>
       <div className="space-y-6">
-        {empresa === 'power' ? (
+        {empresa === 'geral' ? (
+          <VisaoGeral seletor={seletor} onAbrir={(e) => setParams({ empresa: e })} />
+        ) : empresa === 'power' ? (
           <VisaoPower seletor={seletor} />
         ) : empresa === 'oticas' ? (
           <VisaoOticas seletor={seletor} />
@@ -209,6 +215,38 @@ export default function CentralEstoque() {
         )}
       </div>
     </AppLayout>
+  );
+}
+
+function VisaoGeral({
+  seletor,
+  onAbrir,
+}: {
+  seletor: ReactNode;
+  onAbrir: (e: 'focco' | 'power' | 'oticas') => void;
+}) {
+  const queryClient = useQueryClient();
+  const buscando = useIsFetching({ queryKey: ['erp'] }) > 0;
+  return (
+    <>
+      <PageHeader
+        title="Visão geral"
+        description="As três empresas lado a lado. Clique numa para ver o detalhe."
+        isFetching={buscando}
+        action={
+          <Button
+            variant="outline"
+            onClick={() => void queryClient.invalidateQueries({ queryKey: ['erp'] })}
+            disabled={buscando}
+          >
+            <RefreshCw className="mr-2 h-4 w-4" />
+            Atualizar
+          </Button>
+        }
+      />
+      <div className="flex">{seletor}</div>
+      <ResumoGeral onAbrir={onAbrir} />
+    </>
   );
 }
 

@@ -30,7 +30,11 @@ const NOMES_LONGOS = [
   'julho', 'agosto', 'setembro', 'outubro', 'novembro', 'dezembro',
 ];
 const curto = (mes: string) => NOMES[Number(mes.slice(5, 7)) - 1];
-const longo = (mes: string) => `${NOMES_LONGOS[Number(mes.slice(5, 7)) - 1]} de ${mes.slice(0, 4)}`;
+// Maiúscula só na primeira letra: a classe `capitalize` escreveria "Novembro De 2026".
+const longo = (mes: string) => {
+  const nome = NOMES_LONGOS[Number(mes.slice(5, 7)) - 1];
+  return `${nome.charAt(0).toUpperCase()}${nome.slice(1)} de ${mes.slice(0, 4)}`;
+};
 
 const reais = (n: number) =>
   n.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL', maximumFractionDigits: 0 });
@@ -127,9 +131,9 @@ function Faturamento({ meses, mes, onMes }: { meses: Mes[]; mes: Mes; onMes: (m:
 
       <div className="flex flex-wrap items-end justify-between gap-x-8 gap-y-2">
         <div>
-          <p className="text-sm font-semibold capitalize text-muted-foreground">
+          <p className="text-sm font-semibold text-muted-foreground">
             {longo(mes.mes)}
-            {emCurso && <span className="font-normal normal-case"> · até hoje</span>}
+            {emCurso && <span className="font-normal"> · até hoje</span>}
           </p>
           <p className="text-4xl font-extrabold tabular-nums tracking-tight">{reais(mes.faturado)}</p>
         </div>
@@ -289,7 +293,9 @@ function Representantes({ mes }: { mes: Mes }) {
             {v.map((x) => (
               <tr key={x.codigo} className="border-t">
                 <td className="px-3 py-3">{nomeCurto(x.nome)}</td>
-                <td className="px-3 py-3 text-right tabular-nums">{reais(x.total - x.core)}</td>
+                <td className="px-3 py-3 text-right tabular-nums">
+                  {x.total - x.core >= 0.5 ? reais(x.total - x.core) : '—'}
+                </td>
                 <td className="px-3 py-3 text-right tabular-nums">{x.core ? reais(x.core) : '—'}</td>
                 <td className="px-3 py-3 text-right tabular-nums">{x.pecas_core ? fmt(x.pecas_core) : '—'}</td>
                 <td className="px-3 py-3 text-right font-semibold tabular-nums">{reais(x.total)}</td>
@@ -309,12 +315,15 @@ function Representantes({ mes }: { mes: Mes }) {
   );
 }
 
+// "MICHEL DE AREA LEAO" viraria "Michel De": a partícula não conta como sobrenome.
+const PARTICULAS = new Set(['de', 'da', 'do', 'das', 'dos', 'e']);
+
 /** "MISTERCLAUDIO SILVA PINHEIRO" → "Misterclaudio Silva". A razão social da Focco fica curta. */
 function nomeCurto(nome: string) {
-  return nome
-    .toLowerCase()
-    .split(/\s+/)
-    .slice(0, 2)
+  const [primeiro, ...resto] = nome.toLowerCase().split(/\s+/).filter(Boolean);
+  const sobrenome = resto.find((p) => !PARTICULAS.has(p));
+  return [primeiro, sobrenome]
+    .filter((p): p is string => Boolean(p))
     .map((p) => p.charAt(0).toUpperCase() + p.slice(1))
     .join(' ');
 }
@@ -330,7 +339,7 @@ function EstoqueDoMes({ mes }: { mes: Mes }) {
     <section aria-labelledby="estoque-mes-focco" className="space-y-5 rounded-2xl border bg-card p-5">
       <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-1">
         <h2 id="estoque-mes-focco" className="text-lg font-semibold">
-          Entradas e saídas · <span className="capitalize">{longo(mes.mes)}</span>
+          Entradas e saídas · {longo(mes.mes)}
         </h2>
         <Button
           variant="ghost"

@@ -10,9 +10,8 @@ import {
   type EstoqueExterno,
   type EstoqueInterno,
 } from '@/hooks/usePanoramaQuery';
-import { ehOculos } from '@/lib/centralEstoque';
+import { ehOculos, resumirEstoqueFocco } from '@/lib/centralEstoque';
 import { ENTRADA_TRANSFERENCIA, SAIDA_TRANSFERENCIA } from '@/lib/panoramaComparativo';
-import { LOJAS } from '@/lib/gerarXmlCiclone';
 import { fmt, fmtReais } from '@/lib/formatoEstoque';
 import { Local } from './estoqueGrupoUi';
 
@@ -40,30 +39,10 @@ export function EstoqueFocco({ interno, externo, falhou, onTentarDeNovo }: Props
   const saidas = useSaidasQuery(mes);
   const entradas = useEntradasQuery(mes);
 
-  const focco = useMemo(() => {
-    if (!interno || !externo) return null;
-    const porLoja = new Map<number, number>(LOJAS.map((l) => [l.codigo, 0]));
-    let custo = 0;
-    for (const l of interno) {
-      if (!ehOculos(l.tipo)) continue;
-      porLoja.set(l.empresa, (porLoja.get(l.empresa) ?? 0) + l.quantidade);
-      custo += l.custo;
-    }
-    let malas = 0;
-    const quais = new Set<number>();
-    for (const l of externo) {
-      if (!ehOculos(l.tipo)) continue;
-      malas += l.quantidade;
-      custo += l.custo;
-      if (l.terceiro_cod !== null && l.quantidade > 0) quais.add(l.terceiro_cod);
-    }
-    const lojas = [...porLoja.entries()].map(([codigo, quantidade]) => ({
-      rotulo: LOJAS.find((l) => l.codigo === codigo)?.nome ?? `Loja ${codigo}`,
-      quantidade,
-    }));
-    const naLoja = lojas.reduce((s, l) => s + l.quantidade, 0);
-    return { lojas, malas, quantasMalas: quais.size, total: naLoja + malas, custo };
-  }, [interno, externo]);
+  const focco = useMemo(
+    () => (interno && externo ? resumirEstoqueFocco(interno, externo) : null),
+    [interno, externo]
+  );
 
   const fluxo = useMemo(() => {
     if (!saidas.data || !entradas.data) return null;

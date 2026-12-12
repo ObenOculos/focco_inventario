@@ -18,6 +18,7 @@ import {
   type Reposicao,
 } from '@/lib/reposicaoMala';
 import { LOJAS } from '@/lib/gerarXmlCiclone';
+import type { EstoqueExterno, EstoqueInterno } from '@/hooks/usePanoramaQuery';
 
 /**
  * A loja que paga a reposição e serve de saldo para o acerto. A mesma que a aba
@@ -37,6 +38,37 @@ export const DIAS_VENCIDA = 60;
  */
 export function ehOculos(tipo: string | null | undefined): boolean {
   return (tipo ?? '').toUpperCase().startsWith('OCULOS');
+}
+
+/**
+ * Óculos da Focco por local: cada loja, as malas e o total a custo. Mora aqui porque o
+ * cartão da Focco e o resumo da aba Geral mostram o mesmo número e não podem divergir.
+ */
+export function resumirEstoqueFocco(
+  interno: Pick<EstoqueInterno, 'tipo' | 'empresa' | 'quantidade' | 'custo'>[],
+  externo: Pick<EstoqueExterno, 'tipo' | 'quantidade' | 'custo' | 'terceiro_cod'>[]
+) {
+  const porLoja = new Map<number, number>(LOJAS.map((l) => [l.codigo, 0]));
+  let custo = 0;
+  for (const l of interno) {
+    if (!ehOculos(l.tipo)) continue;
+    porLoja.set(l.empresa, (porLoja.get(l.empresa) ?? 0) + l.quantidade);
+    custo += l.custo;
+  }
+  let malas = 0;
+  const quais = new Set<number>();
+  for (const l of externo) {
+    if (!ehOculos(l.tipo)) continue;
+    malas += l.quantidade;
+    custo += l.custo;
+    if (l.terceiro_cod !== null && l.quantidade > 0) quais.add(l.terceiro_cod);
+  }
+  const lojas = [...porLoja.entries()].map(([codigo, quantidade]) => ({
+    rotulo: LOJAS.find((l) => l.codigo === codigo)?.nome ?? `Loja ${codigo}`,
+    quantidade,
+  }));
+  const naLoja = lojas.reduce((s, l) => s + l.quantidade, 0);
+  return { lojas, malas, quantasMalas: quais.size, total: naLoja + malas, custo };
 }
 
 export type PassoMala = 'aprovar' | 'contar' | 'em-dia';
