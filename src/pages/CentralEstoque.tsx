@@ -6,6 +6,7 @@ import { useIsFetching, useQueries, useQueryClient } from '@tanstack/react-query
 import { AppLayout } from '@/components/layout/AppLayout';
 import { PageHeader } from '@/components/PageHeader';
 import { EstoqueFocco } from '@/components/central/EstoqueFocco';
+import { MesFocco } from '@/components/central/MesFocco';
 import { EstoqueOticas } from '@/components/central/EstoqueOticas';
 import { EstoquePower } from '@/components/central/EstoquePower';
 import { PerguntaRepresentante } from '@/components/mala/PerguntaRepresentante';
@@ -379,6 +380,9 @@ function VisaoFocco({ seletor }: { seletor: ReactNode }) {
         falhou={interno.isError || externo.isError}
         onTentarDeNovo={atualizar}
       />
+
+      {/* 1b · O mês: faturamento (a planilha do Fábio) e entradas e saídas do estoque */}
+      <MesFocco />
 
       {/* 2 · Precisa de você */}
       <section aria-labelledby="precisa" className="space-y-3">

@@ -88,6 +88,7 @@ import regras  # noqa: E402
 # Importado DEPOIS dos módulos do Ciclone: `panorama` importa `db` e `regras`, que
 # só existem no import path depois de `_carregar_modulos_ciclone()`.
 import focco  # noqa: E402
+import focco_mes  # noqa: E402
 import oticas  # noqa: E402
 import panorama  # noqa: E402
 import power  # noqa: E402
@@ -979,6 +980,24 @@ def focco_extrato(
     if dados is None:
         raise HTTPException(404, "Referência não encontrada na Focco.")
     return dados
+
+
+@app.get("/focco/mes", dependencies=PROTEGIDO)
+def focco_mes_a_mes(
+    meses: int = Query(12, ge=1, le=24, description="Quantos meses, contando o atual."),
+):
+    """Faturamento (como na planilha do Fábio) e entradas e saídas do estoque, mês a mês."""
+    hoje = date.today()
+    ano, mes = hoje.year, hoje.month - (meses - 1)
+    while mes < 1:
+        ano, mes = ano - 1, mes + 12
+    try:
+        with _fila_erp("/focco/mes"):
+            return focco_mes.mes_a_mes(date(ano, mes, 1), hoje)
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise _erro_erp(exc)
 
 
 if __name__ == "__main__":

@@ -217,6 +217,17 @@ const OPERACOES: Record<string, { caminho: string; montar: (p: Params) => URLSea
       });
     },
   },
+  // O mês da Focco: faturamento como na planilha do Fábio e entradas/saídas do estoque.
+  'focco-mes': {
+    caminho: '/focco/mes',
+    montar: (p) => {
+      const meses = p.meses ?? 12;
+      if (typeof meses !== 'number' || !Number.isInteger(meses) || meses < 1 || meses > 24) {
+        throw new ErroDeEntrada("'meses' deve ser um inteiro de 1 a 24.");
+      }
+      return new URLSearchParams({ meses: String(meses) });
+    },
+  },
   estoque: {
     caminho: '/estoque',
     // Sem data: é foto, não fluxo. Um período aqui prometeria um histórico de saldo
