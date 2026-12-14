@@ -24,6 +24,9 @@ import { reais } from '@/lib/faturamentoFocco';
  * A data vem da compra: o que sobra de cada referência são as compras mais recentes dela. O
  * que não fecha com compra nenhuma fica numa linha própria, em vez de ganhar um ano inventado.
  * Usa a mesma consulta de Entradas e saídas (mesmo cache).
+ *
+ * "Unidades compradas" fica ao lado do "no estoque" (Erick, 14/12/2026): filtrando 2026, a
+ * compra é a mesma das Entradas e saídas (28.209), e a diferença é o que já saiu.
  */
 
 const SEM_COMPRA = 'sem_compra';
@@ -54,13 +57,18 @@ interface Soma {
   unidades: number;
   custo: number;
   venda: number;
+  comprado: number;
+  /** Unidades que têm ano de compra: a base do "% que já saiu" (sem compra não entra). */
+  comCompra: number;
 }
-const ZERO: Soma = { pecas: 0, unidades: 0, custo: 0, venda: 0 };
+const ZERO: Soma = { pecas: 0, unidades: 0, custo: 0, venda: 0, comprado: 0, comCompra: 0 };
 const somar = (t: Soma, x: Soma): Soma => ({
   pecas: t.pecas + x.pecas,
   unidades: t.unidades + x.unidades,
   custo: t.custo + x.custo,
   venda: t.venda + x.venda,
+  comprado: t.comprado + x.comprado,
+  comCompra: t.comCompra + x.comCompra,
 });
 
 export function IdadeEstoque() {
@@ -102,7 +110,14 @@ export function IdadeEstoque() {
   const porAno = new Map<string, Soma>();
   for (const x of idade) {
     if (!noIntervalo.has(x.ano) || (marca !== TODOS && x.marca !== marca)) continue;
-    porAno.set(x.ano, somar(porAno.get(x.ano) ?? ZERO, x));
+    porAno.set(
+      x.ano,
+      somar(porAno.get(x.ano) ?? ZERO, {
+        ...x,
+        comprado: x.comprado ?? 0,
+        comCompra: x.ano === SEM_COMPRA ? 0 : x.unidades,
+      })
+    );
   }
   const linhas = [...porAno.entries()].sort(([a], [b]) =>
     a === SEM_COMPRA ? 1 : b === SEM_COMPRA ? -1 : b.localeCompare(a)
@@ -114,8 +129,18 @@ export function IdadeEstoque() {
   const filtrado = atalho !== 'tudo' || marca !== TODOS;
   const celula = 'px-3 py-2.5 text-right tabular-nums';
 
+  const temComprado = idade.some((x) => x.comprado !== undefined);
+  const saiu = (l: Soma) =>
+    l.comprado ? `${Math.max(0, Math.round(100 * (1 - l.comCompra / l.comprado)))}%` : '—';
+
   const colunas = (l: Soma) => (
     <>
+      {temComprado && (
+        <>
+          <td className={celula}>{l.comprado ? fmt(l.comprado) : '—'}</td>
+          <td className={`${celula} border-r text-muted-foreground`}>{saiu(l)}</td>
+        </>
+      )}
       <td className={celula}>{fmt(l.pecas)}</td>
       <td className={celula}>{fmt(l.unidades)}</td>
       <td className={`${celula} text-muted-foreground`}>{pct(l.unidades)}</td>
@@ -214,8 +239,14 @@ export function IdadeEstoque() {
           <thead className="bg-muted/40 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
             <tr>
               <th className="px-4 py-3 text-left">Entrou em</th>
-              <th className="px-3 py-3 text-right">Peças</th>
-              <th className="px-3 py-3 text-right">Unidades</th>
+              {temComprado && (
+                <>
+                  <th className="px-3 py-3 text-right">Unidades compradas</th>
+                  <th className="border-r px-3 py-3 text-right">% que já saiu</th>
+                </>
+              )}
+              <th className="px-3 py-3 text-right">Peças no estoque</th>
+              <th className="px-3 py-3 text-right">Unidades no estoque</th>
               <th className="px-3 py-3 text-right">% das unidades</th>
               <th className="border-l px-3 py-3 text-right">Custo</th>
               <th className="px-4 py-3 text-right">Preço de venda</th>
@@ -224,7 +255,10 @@ export function IdadeEstoque() {
           <tbody>
             {linhas.length === 0 ? (
               <tr>
-                <td colSpan={6} className="px-4 py-6 text-center text-muted-foreground">
+                <td
+                  colSpan={temComprado ? 8 : 6}
+                  className="px-4 py-6 text-center text-muted-foreground"
+                >
                   Nada nesse recorte.
                 </td>
               </tr>
@@ -248,10 +282,60 @@ export function IdadeEstoque() {
           </tbody>
         </table>
       </div>
+      {temComprado && (
+        <ComoLer
+          total={total}
+          estoqueTodo={estoqueTodo}
+          estoqueHoje={(consulta.data?.hoje_marcas ?? []).reduce((t, m) => t + m.liquido, 0)}
+        />
+      )}
       <p className="text-xs text-muted-foreground">
-        Óculos. Custo e preço de venda são os do cadastro de hoje. O % é sobre as {fmt(estoqueTodo)}{' '}
-        unidades do estoque inteiro.
+        Óculos. Custo e preço de venda são os do cadastro de hoje. O % das unidades é sobre as{' '}
+        {fmt(estoqueTodo)} unidades do estoque inteiro.
       </p>
     </section>
+  );
+}
+
+/**
+ * A explicação em tela, e não no ⓘ (Erick, 14/12/2026: "para que não tenha dúvida depois"):
+ * por que este quadro não dá o mesmo número que Entradas e saídas. Os números seguem o filtro.
+ */
+function ComoLer({
+  total,
+  estoqueTodo,
+  estoqueHoje,
+}: {
+  total: Soma;
+  estoqueTodo: number;
+  estoqueHoje: number;
+}) {
+  const fora = Math.round(estoqueHoje - estoqueTodo);
+  return (
+    <div className="space-y-1.5 rounded-xl border border-info/30 bg-info-subtle p-4 text-sm">
+      <p className="font-semibold text-info-strong">Como ler junto com Entradas e saídas</p>
+      <ul className="list-disc space-y-1 pl-5">
+        <li>
+          Entradas e saídas mostra tudo o que <b>entrou</b>, inclusive o que já foi vendido. Este
+          quadro mostra só o que <b>ainda está</b> no estoque.
+        </li>
+        {total.comprado > 0 && (
+          <li>
+            No recorte escolhido: <b className="tabular-nums">{fmt(total.comprado)}</b> unidades
+            compradas, <b className="tabular-nums">{fmt(total.comCompra)}</b> ainda no estoque e{' '}
+            <b className="tabular-nums">{fmt(Math.max(0, total.comprado - total.comCompra))}</b> já
+            saíram (a mais antiga sai primeiro).
+          </li>
+        )}
+        {fora !== 0 && estoqueHoje > 0 && (
+          <li>
+            O estoque de hoje é <b className="tabular-nums">{fmt(estoqueHoje)}</b> unidades; aqui
+            somam <b className="tabular-nums">{fmt(estoqueTodo)}</b>. As{' '}
+            <b className="tabular-nums">{fmt(Math.abs(fora))}</b> de diferença são código sem cor e
+            saldo negativo no Ciclone, que não têm ano de entrada.
+          </li>
+        )}
+      </ul>
+    </div>
   );
 }

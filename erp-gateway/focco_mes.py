@@ -523,22 +523,39 @@ WHERE pe.pgemp_codigo = ANY(%(empresas)s)
 GROUP BY 1
 """
 
-# Cada compra (entrada de nota de fornecedor no depósito), sem as canceladas.
+# Cada compra (entrada de nota de fornecedor no depósito), descontado o cancelamento do MESMO
+# documento. Antes a nota com qualquer cancelamento saía inteira; mas há compra lançada duas
+# vezes e cancelada uma (30075/362 e outras de 2026), e sumiam 9.156 unidades de compra real.
 _SQL_IDADE_COMPRAS = """
-SELECT k.eqpdg_codigo, k.eqpdm_data, SUM(k.eqpdm_quantidademovimentada)
-FROM eq_produtoespecificomovimento k
+WITH c AS (
+    SELECT k.pgemp_codigo, k.pgfll_codigo, k.eqpdg_codigo, k.eqpdm_documento,
+           MIN(k.eqpdm_data) AS dia, SUM(k.eqpdm_quantidademovimentada) AS qtd
+    FROM eq_produtoespecificomovimento k
+    JOIN eq_produtogenerico gen
+      ON gen.pgemp_codigo = k.pgemp_codigo AND gen.eqpdg_codigo = k.eqpdg_codigo
+    WHERE k.pgemp_codigo = ANY(%(empresas)s)
+      AND gen.eqtpr_codigo = ANY(%(tipos)s)
+      AND k.eqpdm_funcao = 'C' AND k.eqpdm_entradasaida = 'E'
+      AND k.eqpdm_tipoestoquemovimento = 'I'
+    GROUP BY 1, 2, 3, 4
+),
+x AS (
+    SELECT k.pgemp_codigo, k.pgfll_codigo, k.eqpdg_codigo, k.eqpdm_documento,
+           SUM(CASE WHEN k.eqpdm_entradasaida = 'E' THEN 1 ELSE -1 END
+               * k.eqpdm_quantidademovimentada) AS qtd
+    FROM eq_produtoespecificomovimento k
+    WHERE k.pgemp_codigo = ANY(%(empresas)s)
+      AND k.eqpdm_funcao = 'X' AND k.eqpdm_tipoestoquemovimento = 'I'
+    GROUP BY 1, 2, 3, 4
+)
+SELECT c.eqpdg_codigo, c.dia,
+       GREATEST(LEAST(c.qtd + COALESCE(x.qtd, 0), c.qtd), 0),
+       COALESCE(MAX(col.eqcol_descricao) OVER (PARTITION BY c.eqpdg_codigo), 'SEM MARCA')
+FROM c
+LEFT JOIN x USING (pgemp_codigo, pgfll_codigo, eqpdg_codigo, eqpdm_documento)
 JOIN eq_produtogenerico gen
-  ON gen.pgemp_codigo = k.pgemp_codigo AND gen.eqpdg_codigo = k.eqpdg_codigo
-WHERE k.pgemp_codigo = ANY(%(empresas)s)
-  AND gen.eqtpr_codigo = ANY(%(tipos)s)
-  AND k.eqpdm_funcao = 'C' AND k.eqpdm_entradasaida = 'E'
-  AND k.eqpdm_tipoestoquemovimento = 'I'
-  AND NOT EXISTS (
-        SELECT 1 FROM eq_produtoespecificomovimento x
-        WHERE x.pgemp_codigo = k.pgemp_codigo AND x.pgfll_codigo = k.pgfll_codigo
-          AND x.eqpdg_codigo = k.eqpdg_codigo AND x.eqpdm_documento = k.eqpdm_documento
-          AND x.eqpdm_funcao = 'X')
-GROUP BY 1, 2
+  ON gen.pgemp_codigo = c.pgemp_codigo AND gen.eqpdg_codigo = c.eqpdg_codigo
+LEFT JOIN eq_colecao col ON col.eqcol_codigo = gen.eqcol_codigo
 """
 
 # Peças (código auxiliar = referência + cor) com saldo positivo hoje, por referência.
@@ -576,8 +593,13 @@ def idade(empresas: list[int]) -> list[dict]:
     precos = {_texto(cod): (float(c or 0), float(v or 0))
               for cod, c, v in _consultar(_SQL_IDADE_PRECO, p)}
     compras: dict[str, list] = defaultdict(list)
-    for cod, dia, qtd in _consultar(_SQL_IDADE_COMPRAS, p):
+    # Quanto foi comprado em cada ano, mesmo o que já saiu: "comprado × ainda no estoque".
+    comprado: dict[tuple, float] = defaultdict(float)
+    for cod, dia, qtd, marca in _consultar(_SQL_IDADE_COMPRAS, p):
+        if not qtd:
+            continue
         compras[_texto(cod)].append((dia, float(qtd)))
+        comprado[(str(dia.year), _texto(marca))] += float(qtd)
     pecas = {_texto(cod): int(n) for cod, n in _consultar(_SQL_IDADE_PECAS, p)}
     # [unidades, custo, venda, peças]
     faixas: dict[tuple, list[float]] = defaultdict(lambda: [0.0, 0.0, 0.0, 0])
@@ -602,8 +624,11 @@ def idade(empresas: list[int]) -> list[dict]:
             f = faixas[chave]
             f[0] += resto; f[1] += resto * custo; f[2] += resto * venda
         faixas[mais_nova][3] += pecas.get(cod, 0)
+    for chave in comprado:
+        faixas[chave]  # o ano em que tudo o que foi comprado já saiu também aparece
     return [{"ano": ano, "marca": marca, "pecas": v[3], "unidades": v[0],
-             "custo": round(v[1], 2), "venda": round(v[2], 2)}
+             "custo": round(v[1], 2), "venda": round(v[2], 2),
+             "comprado": round(comprado.get((ano, marca), 0.0), 2)}
             for (ano, marca), v in sorted(faixas.items())]
 
 

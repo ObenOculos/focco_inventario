@@ -62,6 +62,8 @@ export interface IdadeFocco {
   /** R$ das unidades pelo custo do cadastro e pelo preço de tabela. */
   custo: number;
   venda: number;
+  /** Unidades compradas naquele ano, inclusive as que já saíram. Ausente em gateway antigo. */
+  comprado?: number;
 }
 
 /** O saldo de hoje de uma marca. `sem_cor` = linhas de grade sem cor (código geral). */
