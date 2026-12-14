@@ -29,6 +29,8 @@ export interface MesFocco {
   /** Primeiro dia do mês, AAAA-MM-DD. */
   mes: string;
   faturado: number;
+  /** Dinheiro que entrou no mês (baixas de título em dinheiro, PIX, boleto…). */
+  recebido: number;
   formas: Partial<Record<FormaFaturamento, { valor: number; notas: number }>>;
   canceladas: { valor: number; notas: number };
   assistencia: { valor: number; pecas: number };
@@ -62,5 +64,57 @@ export function useFoccoMesQuery(meses = 12) {
     staleTime: 10 * 60 * 1000,
     retry: repetirSeTransitorio,
     retryDelay: esperaEntreTentativas,
+  });
+}
+
+/**
+ * Uma nota de venda, em tupla porque são centenas por mês. Peças e custo vêm zerados no
+ * bloco 50%: ele repete as peças da nota que completa (ver `erp-gateway/focco_mes.py`).
+ */
+export type NotaFocco = [
+  id: string,
+  numero: string,
+  data: string,
+  cliente: string,
+  vendedor: number,
+  nomeVendedor: string,
+  forma: FormaFaturamento,
+  cancelada: boolean,
+  financeiro: boolean,
+  valor: number,
+  valorCore: number,
+  pecas: number,
+  pecasCore: number,
+  custo: number,
+];
+
+/** Um título recebido. `dinheiro` falso = renegociação, desconto, perda, taxa… */
+export type RecebidoFocco = [
+  data: string,
+  titulo: string,
+  cliente: string,
+  vendedor: number | null,
+  nomeVendedor: string,
+  forma: string,
+  dinheiro: boolean,
+  valor: number,
+];
+
+export interface PeriodoFocco {
+  de: string;
+  ate: string;
+  notas: NotaFocco[];
+  recebidos: RecebidoFocco[];
+}
+
+export function useFoccoPeriodoQuery(de: string, ate: string) {
+  return useQuery<PeriodoFocco, ErroErp>({
+    queryKey: ['erp', 'focco', 'periodo', de, ate],
+    queryFn: () => chamarErp<PeriodoFocco>('focco-periodo', { de, ate }),
+    staleTime: 10 * 60 * 1000,
+    retry: repetirSeTransitorio,
+    retryDelay: esperaEntreTentativas,
+    // Trocar de período mantém o anterior na tela até o novo chegar, em vez de piscar.
+    placeholderData: (anterior) => anterior,
   });
 }

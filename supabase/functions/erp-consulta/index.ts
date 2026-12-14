@@ -228,6 +228,11 @@ const OPERACOES: Record<string, { caminho: string; montar: (p: Params) => URLSea
       return new URLSearchParams({ meses: String(meses) });
     },
   },
+  // Cada nota de venda e cada título recebido no período: o detalhe do faturamento.
+  'focco-periodo': {
+    caminho: '/focco/periodo',
+    montar: (p) => new URLSearchParams({ de: exigirData(p.de, 'de'), ate: exigirData(p.ate, 'ate') }),
+  },
   estoque: {
     caminho: '/estoque',
     // Sem data: é foto, não fluxo. Um período aqui prometeria um histórico de saldo

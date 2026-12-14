@@ -1000,6 +1000,24 @@ def focco_mes_a_mes(
         raise _erro_erp(exc)
 
 
+@app.get("/focco/periodo", dependencies=PROTEGIDO)
+def focco_periodo(
+    de: date = Query(..., description="Primeiro dia (AAAA-MM-DD)."),
+    ate: date = Query(..., description="Último dia (AAAA-MM-DD)."),
+):
+    """Cada nota de venda e cada título recebido no período: o detalhe do faturamento."""
+    if ate < de:
+        raise HTTPException(400, "'ate' antes de 'de'.")
+    if (ate - de).days > 400:
+        raise HTTPException(400, "Período de no máximo 400 dias.")
+    try:
+        with _fila_erp("/focco/periodo"):
+            return focco_mes.periodo(de, ate)
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise _erro_erp(exc)
+
 if __name__ == "__main__":
     import uvicorn
 

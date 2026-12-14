@@ -21,6 +21,15 @@ O que se aprendeu medindo (12/12/2026), e que governa as contas daqui:
     (como na planilha) e é a diferença entre peça faturada e peça que saiu.
   - Assistência (51025/61025) sai do estoque com nota, mas não é venda nem financeiro.
 
+Custo: o item da nota guarda `vdnfp_valorcusto`, o custo UNITÁRIO no momento da venda
+(conferido em 14/12/2026: preenchido em 99,5% dos itens de nov/2026). O bloco 50% repete as
+peças da nota que ele completa, então o custo dele não conta, como as peças.
+
+Recebido (pedido de 14/12/2026): as baixas de títulos a receber (`fn_crbaixa`), por forma de
+pagamento. Renegociação, desconto, perda, devolução e taxa também baixam título, mas não são
+dinheiro que entrou: vêm à parte e não somam no recebido. Em nov/2026 entraram ~R$ 318 mil
+contra R$ 243 mil faturados: o dinheiro do mês paga vendas de meses anteriores.
+
 O estoque vem do kardex (`eq_produtoespecificomovimento`), como o extrato da peça em
 `focco.py`, e pelas mesmas regras de motivo — ver lá. Aqui é o agregado do mês, só de
 óculos (o mesmo recorte do cartão "Estoque da Focco" logo acima na tela).
@@ -51,6 +60,11 @@ def _forma(descricao: str) -> str:
             return forma
     return "nota"
 
+
+# Formas de pagamento do Ciclone (`fn_formapagamento`) que são dinheiro entrando. As demais
+# (taxas, desconto, devolução, perda, renegociação, crédito em carteira) baixam o título
+# sem dinheiro novo.
+FORMAS_DINHEIRO = {1, 2, 3, 5, 6, 7, 8, 11, 12}
 
 # Item a item, porque Core e OB+PW se separam pela coleção do produto. A soma do valor
 # líquido dos itens fecha com o total da nota (conferido por vendedor em 2026-11).
@@ -113,6 +127,106 @@ SELECT k.mes, k.emp, k.doc, k.funcao, k.deposito, k.mala,
               AND CAST(n.vdnfs_numeronotafiscal AS TEXT) = SPLIT_PART(k.doc, ' / ', 2)
             LIMIT 1) END
 FROM k
+"""
+
+# Uma linha por nota: o detalhe que a tela agrega e filtra (forma, representante, período).
+_SQL_NOTAS = """
+SELECT n.pgemp_codigo,
+       n.vdnfs_sequencianotafiscal,
+       n.vdnfs_numeronotafiscal,
+       n.vdnfs_datamovimento,
+       MAX(cli.pgview_nome),
+       n.pgven_codigo,
+       MAX(ven.pgview_nome),
+       MAX(opr.pgopr_descricao),
+       COALESCE(n.vdnfs_situacao, '') = 'C',
+       n.vdnfs_gerafinanceiro = 'S',
+       SUM(COALESCE(prod.vdnfp_valorliquidoreal, 0)),
+       SUM(CASE WHEN COALESCE(col.eqcol_descricao, '') LIKE 'CORE%%'
+                THEN COALESCE(prod.vdnfp_valorliquidoreal, 0) ELSE 0 END),
+       SUM(CASE WHEN COALESCE(gen.eqtpr_codigo, 0) = ANY(%(tipos)s)
+                THEN COALESCE(prod.vdnfp_quantidade, 0) ELSE 0 END),
+       SUM(CASE WHEN COALESCE(gen.eqtpr_codigo, 0) = ANY(%(tipos)s)
+                 AND COALESCE(col.eqcol_descricao, '') LIKE 'CORE%%'
+                THEN COALESCE(prod.vdnfp_quantidade, 0) ELSE 0 END),
+       SUM(COALESCE(prod.vdnfp_quantidade, 0) * COALESCE(prod.vdnfp_valorcusto, 0))
+FROM vd_notafiscalsaida n
+JOIN vd_notafiscalsaidaproduto prod
+      ON  n.pgemp_codigo = prod.pgemp_codigo
+      AND n.pgfll_codigo = prod.pgfll_codigo
+      AND n.vdnfs_sequencianotafiscal = prod.vdnfs_sequencianotafiscal
+JOIN pg_operacaofiscal opr ON opr.pgopr_codigo = n.pgopr_codigo
+LEFT JOIN eq_produtogenerico gen
+      ON gen.pgemp_codigo = n.pgemp_codigo AND gen.eqpdg_codigo = prod.eqpdg_codigo
+LEFT JOIN eq_colecao col ON col.eqcol_codigo = gen.eqcol_codigo
+LEFT JOIN pg_view_relacionaclnforfun cli ON cli.pgview_codigo = n.pgcln_codigo
+LEFT JOIN pg_view_relacionaclnforfun ven ON ven.pgview_codigo = n.pgven_codigo
+WHERE n.pgemp_codigo = ANY(%(empresas)s)
+  AND n.vdnfs_datamovimento BETWEEN %(de)s AND %(ate)s
+  AND opr.pgopr_descricao ILIKE 'VENDA%%'
+GROUP BY n.pgemp_codigo, n.pgfll_codigo, n.vdnfs_sequencianotafiscal
+ORDER BY n.vdnfs_datamovimento, n.vdnfs_numeronotafiscal
+"""
+
+# Uma linha por titulo baixado. A forma e a da maior parte da baixa: uma baixa paga com
+# duas formas e rara, e dividi-la por titulo inventaria precisao que o Ciclone nao tem.
+_SQL_RECEBIDO = """
+SELECT b.fncrb_databaixa,
+       t.fncrt_numerotitulo,
+       t.fncrt_parcela,
+       cli.pgview_nome,
+       t.pgven_codigo,
+       ven.pgview_nome,
+       f.fnfpt_codigo,
+       f.fnfpt_descricao,
+       tb.fntbd_valorbaixa
+FROM fn_crbaixa b
+JOIN fn_crtitulobaixado tb
+      ON  tb.pgemp_codigo = b.pgemp_codigo
+      AND tb.pgfll_codigo = b.pgfll_codigo
+      AND tb.fncrb_numerobaixa = b.fncrb_numerobaixa
+JOIN fn_crtitulo t
+      ON  t.pgemp_codigo = tb.pgemp_codigo
+      AND t.pgfll_codigo = tb.pgfll_codigo
+      AND t.pgcln_codigo = tb.pgcln_codigo
+      AND t.fncrt_sequenciatitulo = tb.fncrt_sequenciatitulo
+LEFT JOIN LATERAL (
+    SELECT fp.fnfpt_codigo, fp.fnfpt_descricao
+    FROM fn_crbaixaformapagamento bf
+    JOIN fn_formapagamento fp ON fp.fnfpt_codigo = bf.fnfpt_codigo
+    WHERE bf.pgemp_codigo = b.pgemp_codigo
+      AND bf.pgfll_codigo = b.pgfll_codigo
+      AND bf.fncrb_numerobaixa = b.fncrb_numerobaixa
+    ORDER BY bf.fnbfp_valor DESC
+    LIMIT 1) f ON TRUE
+LEFT JOIN pg_view_relacionaclnforfun cli ON cli.pgview_codigo = tb.pgcln_codigo
+LEFT JOIN pg_view_relacionaclnforfun ven ON ven.pgview_codigo = t.pgven_codigo
+WHERE b.pgemp_codigo = ANY(%(empresas)s)
+  AND b.fncrb_databaixa BETWEEN %(de)s AND %(ate)s
+  AND COALESCE(b.fncrb_situacao, '') <> 'C'
+ORDER BY b.fncrb_databaixa
+"""
+
+# Recebido por mes para o grafico: so a soma, a mesma regra de forma da lista acima.
+_SQL_RECEBIDO_MES = """
+SELECT date_trunc('month', b.fncrb_databaixa)::date, f.fnfpt_codigo, SUM(tb.fntbd_valorbaixa)
+FROM fn_crbaixa b
+JOIN fn_crtitulobaixado tb
+      ON  tb.pgemp_codigo = b.pgemp_codigo
+      AND tb.pgfll_codigo = b.pgfll_codigo
+      AND tb.fncrb_numerobaixa = b.fncrb_numerobaixa
+LEFT JOIN LATERAL (
+    SELECT bf.fnfpt_codigo
+    FROM fn_crbaixaformapagamento bf
+    WHERE bf.pgemp_codigo = b.pgemp_codigo
+      AND bf.pgfll_codigo = b.pgfll_codigo
+      AND bf.fncrb_numerobaixa = b.fncrb_numerobaixa
+    ORDER BY bf.fnbfp_valor DESC
+    LIMIT 1) f ON TRUE
+WHERE b.pgemp_codigo = ANY(%(empresas)s)
+  AND b.fncrb_databaixa BETWEEN %(de)s AND %(ate)s
+  AND COALESCE(b.fncrb_situacao, '') <> 'C'
+GROUP BY 1, 2
 """
 
 # Saldo de hoje, depósito + malas, das duas lojas: o ponto de partida para refazer o saldo de
@@ -221,6 +335,10 @@ def mes_a_mes(de: date, ate: date, empresas: list[int] | None = None) -> dict:
     empresas = empresas or list(db.EMPRESAS_PADRAO)
     faturamento = _faturamento(empresas, de, ate)
     estoque, liquido = _estoque(empresas, de)
+    recebido: dict[str, float] = defaultdict(float)
+    for mes, forma, valor in _consultar(_SQL_RECEBIDO_MES, {"empresas": empresas, "de": de, "ate": ate}):
+        if forma in FORMAS_DINHEIRO:
+            recebido[mes.isoformat()] += float(valor or 0)
     saldo_hoje = float(_consultar(_SQL_SALDO_HOJE, {
         "empresas": empresas, "tipos": list(TIPOS_OCULOS)})[0][0] or 0)
 
@@ -236,6 +354,7 @@ def mes_a_mes(de: date, ate: date, empresas: list[int] | None = None) -> dict:
             saida.append({
                 "mes": chave,
                 "faturado": f["faturado"] if f else 0.0,
+                "recebido": recebido.get(chave, 0.0),
                 "formas": {k: v for k, v in f["formas"].items()} if f else {},
                 "canceladas": f["canceladas"] if f else {"valor": 0.0, "notas": 0},
                 "assistencia": f["assistencia"] if f else {"valor": 0.0, "pecas": 0.0},
@@ -254,3 +373,40 @@ def mes_a_mes(de: date, ate: date, empresas: list[int] | None = None) -> dict:
         saldo_final = saldo_inicial
     saida.sort(key=lambda m: m["mes"])
     return {"de": de.isoformat(), "ate": ate.isoformat(), "saldo_hoje": saldo_hoje, "meses": saida}
+
+
+def periodo(de: date, ate: date, empresas: list[int] | None = None) -> dict:
+    """Cada nota de venda e cada título recebido entre `de` e `ate`, para a tela agregar.
+
+    A tela filtra por forma, representante e período sem voltar ao Ciclone; por isso vem a
+    lista, não a soma. As regras de cada número estão em `_faturamento` e no topo do módulo.
+    Notas em tupla: são centenas por mês.
+    """
+    empresas = empresas or list(db.EMPRESAS_PADRAO)
+    notas = []
+    for (emp, seq, numero, dia, cliente, ven, vendedor, operacao, cancelada, financeiro,
+         valor, valor_core, pecas, pecas_core, custo) in _consultar(_SQL_NOTAS, {
+            "empresas": empresas, "de": de, "ate": ate, "tipos": list(TIPOS_OCULOS)}):
+        forma = _forma(operacao)
+        if forma == "assistencia":
+            continue
+        # O bloco 50% leva as peças da nota que ele completa: peça e custo contam lá.
+        repete = forma == "bloco50"
+        notas.append([
+            f"{emp}-{seq}", str(numero), dia.isoformat(), _texto(cliente), ven,
+            _texto(vendedor) or f"Vendedor {ven}", forma, bool(cancelada), bool(financeiro),
+            round(float(valor or 0), 2), round(float(valor_core or 0), 2),
+            0 if repete else float(pecas or 0), 0 if repete else float(pecas_core or 0),
+            0.0 if repete else round(float(custo or 0), 2),
+        ])
+
+    recebidos = []
+    for dia, titulo, parcela, cliente, ven, vendedor, forma, nome_forma, valor in _consultar(
+            _SQL_RECEBIDO, {"empresas": empresas, "de": de, "ate": ate}):
+        recebidos.append([
+            dia.isoformat(), f"{_texto(titulo)}/{parcela}", _texto(cliente), ven,
+            _texto(vendedor) or (f"Vendedor {ven}" if ven else ""),
+            _texto(nome_forma).title() or "Sem forma", forma in FORMAS_DINHEIRO,
+            round(float(valor or 0), 2),
+        ])
+    return {"de": de.isoformat(), "ate": ate.isoformat(), "notas": notas, "recebidos": recebidos}

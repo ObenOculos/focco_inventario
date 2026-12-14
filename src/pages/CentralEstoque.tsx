@@ -7,6 +7,7 @@ import { AppLayout } from '@/components/layout/AppLayout';
 import { PageHeader } from '@/components/PageHeader';
 import { EstoqueFocco } from '@/components/central/EstoqueFocco';
 import { MesFocco } from '@/components/central/MesFocco';
+import { FaturamentoFocco } from '@/components/central/FaturamentoFocco';
 import { ResumoGeral } from '@/components/central/ResumoGeral';
 import { EstoqueOticas } from '@/components/central/EstoqueOticas';
 import { EstoquePower } from '@/components/central/EstoquePower';
@@ -348,7 +349,7 @@ function VisaoFocco({
         title="Visão geral"
         description={
           aba === 'estoque'
-            ? 'Óculos da Focco: onde estão, quanto vendeu no mês e cada referência.'
+            ? 'Óculos da Focco: onde estão, quanto vendeu e recebeu, o que entrou e saiu e cada referência.'
             : 'O que precisa de você nas malas. Clique numa mala para conferir, aprovar e repor.'
         }
         isFetching={buscando}
@@ -400,6 +401,7 @@ function FoccoEstoque({ onTentarDeNovo }: { onTentarDeNovo: () => void }) {
         falhou={interno.isError || externo.isError}
         onTentarDeNovo={onTentarDeNovo}
       />
+      <FaturamentoFocco />
       <MesFocco />
       <PecasFocco />
     </>
