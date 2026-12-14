@@ -16,9 +16,9 @@ export default function PecaFocco() {
       <div className="space-y-6">
         <div>
           <Button variant="ghost" size="sm" asChild className="-ml-2">
-            <Link to="/central?empresa=focco">
+            <Link to="/central?empresa=focco&aba=referencias">
               <ArrowLeft className="mr-1.5 h-4 w-4" aria-hidden="true" />
-              Visão geral
+              Referências
             </Link>
           </Button>
         </div>

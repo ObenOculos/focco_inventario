@@ -1,7 +1,7 @@
 import { useMemo, useState, type ReactNode } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { format, subDays } from 'date-fns';
-import { ChevronRight, ClipboardCheck, Package, RefreshCw } from 'lucide-react';
+import { ChevronRight, ClipboardCheck, Glasses, Package, Receipt, RefreshCw } from 'lucide-react';
 import { useIsFetching, useQueries, useQueryClient } from '@tanstack/react-query';
 import { AppLayout } from '@/components/layout/AppLayout';
 import { PageHeader } from '@/components/PageHeader';
@@ -178,7 +178,9 @@ type Empresa = 'geral' | 'focco' | 'power' | 'oticas';
  * trabalho do inventário (malas, contagens, perguntas). Juntas numa página só, o ciclo da
  * mala ficava espremido entre o faturamento e as referências.
  */
-type AbaFocco = 'estoque' | 'malas';
+type AbaFocco = 'vendas' | 'estoque' | 'referencias' | 'malas';
+// Uma aba por assunto (pedido de 14/12/2026: "evite grandes volumes numa única página").
+const ABAS_FOCCO: AbaFocco[] = ['vendas', 'estoque', 'referencias', 'malas'];
 
 // Geral primeiro e como padrão (pedido do Erick, 12/12/2026): é a porta de entrada, e as
 // três empresas viram o detalhe dela.
@@ -200,7 +202,7 @@ export default function CentralEstoque() {
   const [params, setParams] = useSearchParams();
   const pedida = params.get('empresa');
   const empresa: Empresa = EMPRESAS.find((e) => e.valor === pedida)?.valor ?? 'geral';
-  const abaFocco: AbaFocco = params.get('aba') === 'malas' ? 'malas' : 'estoque';
+  const abaFocco: AbaFocco = ABAS_FOCCO.find((a) => a === params.get('aba')) ?? 'vendas';
 
   const seletor = (
     <Segmentado<Empresa>
@@ -227,7 +229,9 @@ export default function CentralEstoque() {
           <VisaoFocco
             seletor={seletor}
             aba={abaFocco}
-            onAba={(aba) => setParams(aba === 'estoque' ? { empresa: 'focco' } : { empresa: 'focco', aba })}
+            onAba={(aba) =>
+              setParams(aba === 'vendas' ? { empresa: 'focco' } : { empresa: 'focco', aba })
+            }
           />
         )}
       </div>
@@ -347,11 +351,7 @@ function VisaoFocco({
     <>
       <PageHeader
         title="Visão geral"
-        description={
-          aba === 'estoque'
-            ? 'Óculos da Focco: onde estão, quanto vendeu e recebeu, o que entrou e saiu e cada referência.'
-            : 'O que precisa de você nas malas. Clique numa mala para conferir, aprovar e repor.'
-        }
+        description={DESCRICAO_ABA[aba]}
         isFetching={buscando}
         action={
           <Button variant="outline" onClick={atualizar} disabled={buscando}>
@@ -367,17 +367,31 @@ function VisaoFocco({
           representante) só roda quando "Malas e contagens" está aberta. */}
       <Tabs value={aba} onValueChange={(v) => onAba(v as AbaFocco)}>
         <TabsList className="flex-wrap">
+          <TabsTrigger value="vendas" className="gap-2">
+            <Receipt className="h-4 w-4" aria-hidden="true" />
+            Vendas
+          </TabsTrigger>
           <TabsTrigger value="estoque" className="gap-2">
             <Package className="h-4 w-4" aria-hidden="true" />
-            Estoque e vendas
+            Estoque
+          </TabsTrigger>
+          <TabsTrigger value="referencias" className="gap-2">
+            <Glasses className="h-4 w-4" aria-hidden="true" />
+            Referências
           </TabsTrigger>
           <TabsTrigger value="malas" className="gap-2">
             <ClipboardCheck className="h-4 w-4" aria-hidden="true" />
             Malas e contagens
           </TabsTrigger>
         </TabsList>
+        <TabsContent value="vendas" className="mt-6 space-y-6">
+          <FaturamentoFocco />
+        </TabsContent>
         <TabsContent value="estoque" className="mt-6 space-y-6">
           <FoccoEstoque onTentarDeNovo={atualizar} />
+        </TabsContent>
+        <TabsContent value="referencias" className="mt-6 space-y-6">
+          <PecasFocco />
         </TabsContent>
         <TabsContent value="malas" className="mt-6 space-y-6">
           <FoccoMalas />
@@ -387,7 +401,14 @@ function VisaoFocco({
   );
 }
 
-/** Estoque por local, o mês (a planilha do Fábio) e as referências. */
+const DESCRICAO_ABA: Record<AbaFocco, string> = {
+  vendas: 'Quanto a Focco faturou e recebeu, como faturou e por representante.',
+  estoque: 'Onde estão os óculos e o que entrou e saiu de cada marca.',
+  referencias: 'Cada referência: o que falta, o que está acabando e onde está.',
+  malas: 'O que precisa de você nas malas. Clique numa mala para conferir, aprovar e repor.',
+};
+
+/** Onde estão os óculos e a movimentação por marca (a planilha do Fábio). */
 function FoccoEstoque({ onTentarDeNovo }: { onTentarDeNovo: () => void }) {
   // O Ciclone vai sem clique: esta é a tela de abrir e ver. O cache de 10 minutos das
   // consultas do Panorama evita repetir a viagem a cada volta para a página.
@@ -401,9 +422,7 @@ function FoccoEstoque({ onTentarDeNovo }: { onTentarDeNovo: () => void }) {
         falhou={interno.isError || externo.isError}
         onTentarDeNovo={onTentarDeNovo}
       />
-      <FaturamentoFocco />
       <MesFocco />
-      <PecasFocco />
     </>
   );
 }
@@ -552,7 +571,9 @@ function FoccoMalas() {
                     <Button
                       variant="outline"
                       onClick={() =>
-                        navigate(`/central/mala/${p.codigo}?aba=conferir&inventario=${p.inventario}`)
+                        navigate(
+                          `/central/mala/${p.codigo}?aba=conferir&inventario=${p.inventario}`
+                        )
                       }
                     >
                       Ver peças
@@ -676,7 +697,10 @@ function UltimasContagens() {
                   </span>
                   <span className="min-w-0 flex-1 truncate">{c.nome_vendedor}</span>
                   <StatusInventarioBadge status={c.status} className="shrink-0" />
-                  <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+                  <ChevronRight
+                    className="h-4 w-4 shrink-0 text-muted-foreground"
+                    aria-hidden="true"
+                  />
                 </button>
               </li>
             ))}
@@ -804,7 +828,10 @@ function LinhaDaMala({
         <span className="text-right tabular-nums">
           <span className="block text-base font-semibold">{naMala}</span>
           {m.referencias !== null && (
-            <span className="block text-xs text-muted-foreground" title="Referências diferentes na mala">
+            <span
+              className="block text-xs text-muted-foreground"
+              title="Referências diferentes na mala"
+            >
               {fmt(m.referencias)} ref.
             </span>
           )}

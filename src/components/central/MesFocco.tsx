@@ -17,6 +17,8 @@ import {
 } from '@/hooks/useFoccoMesQuery';
 import { fmt } from '@/lib/formatoEstoque';
 import { Segmentado } from '@/components/comparativo/Segmentado';
+import { MovimentoPorMarca } from './MovimentoPorMarca';
+import type { MarcaMesFocco } from '@/hooks/useFoccoMesQuery';
 
 /**
  * Entradas e saídas de óculos da Focco num intervalo de meses (o faturamento mora em
@@ -96,6 +98,25 @@ function juntarMotivos(listas: MotivoEstoque[][]): MotivoEstoque[] {
   return [...por.values()].sort((a, b) => b.pecas - a.pecas);
 }
 
+/** Cada marca no intervalo: começa no primeiro mês, termina no último, motivos somados. */
+function somarMarcas(lista: Mes[]): MarcaMesFocco[] {
+  const nomes = new Set(lista.flatMap((m) => (m.marcas ?? []).map((x) => x.marca)));
+  return [...nomes].map((marca) => {
+    const doMes = (m: Mes) => m.marcas?.find((x) => x.marca === marca);
+    // Marca ausente num mês é marca sem saldo nem movimento naquele mês.
+    const primeiro = doMes(lista[0]);
+    const ultimo = doMes(lista[lista.length - 1]);
+    const presentes = lista.map(doMes).filter((x): x is MarcaMesFocco => !!x);
+    return {
+      marca,
+      inicio: primeiro?.inicio ?? {},
+      fim: ultimo?.fim ?? {},
+      entradas: juntarMotivos(presentes.map((x) => x.entradas)),
+      saidas: juntarMotivos(presentes.map((x) => x.saidas)),
+    };
+  });
+}
+
 /** Os meses do intervalo como se fossem um só: o que entra/sai soma, os saldos são das pontas. */
 function somarMeses(lista: Mes[]): Mes {
   const soma = (f: (m: Mes) => number) => lista.reduce((t, m) => t + f(m), 0);
@@ -112,6 +133,7 @@ function somarMeses(lista: Mes[]): Mes {
     remessa: soma((m) => m.remessa),
     retorno: soma((m) => m.retorno),
     notas_canceladas_estoque: soma((m) => m.notas_canceladas_estoque),
+    marcas: somarMarcas(lista),
   };
 }
 
@@ -231,7 +253,7 @@ function EstoqueDoMes({
     >
       <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-1">
         <h2 id="estoque-mes-focco" className="text-lg font-semibold">
-          Entradas e saídas
+          Entradas e saídas por marca
         </h2>
         <Button
           variant="ghost"
@@ -298,12 +320,17 @@ function EstoqueDoMes({
         </div>
       )}
 
-      <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
-        <Numero rotulo="Começou com" valor={fmt(mes.saldo_inicial)} />
-        <Numero rotulo="Entrou" valor={`+${fmt(entrou)}`} tom="text-success-strong" />
-        <Numero rotulo="Saiu" valor={`−${fmt(saiu)}`} tom="text-info-strong" />
-        <Numero rotulo="Terminou com" valor={fmt(mes.saldo_final)} />
-      </div>
+      {mes.marcas?.length ? (
+        <MovimentoPorMarca marcas={mes.marcas} />
+      ) : (
+        // Gateway ainda sem a marca: a conta da empresa toda, como antes.
+        <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+          <Numero rotulo="Começou com" valor={fmt(mes.saldo_inicial)} />
+          <Numero rotulo="Entrou" valor={`+${fmt(entrou)}`} tom="text-success-strong" />
+          <Numero rotulo="Saiu" valor={`−${fmt(saiu)}`} tom="text-info-strong" />
+          <Numero rotulo="Terminou com" valor={fmt(mes.saldo_final)} />
+        </div>
+      )}
 
       {semNota.length > 0 && (
         <p className="flex items-start gap-2 rounded-xl bg-warning-subtle p-3 text-sm text-warning-strong">
@@ -322,10 +349,12 @@ function EstoqueDoMes({
 
       <PecasFaturadas mes={mes} />
 
-      <div className="grid gap-4 sm:grid-cols-2">
-        <Motivos titulo="Entrou" motivos={mes.entradas} />
-        <Motivos titulo="Saiu" motivos={mes.saidas} />
-      </div>
+      {!mes.marcas?.length && (
+        <div className="grid gap-4 sm:grid-cols-2">
+          <Motivos titulo="Entrou" motivos={mes.entradas} />
+          <Motivos titulo="Saiu" motivos={mes.saidas} />
+        </div>
+      )}
 
       {(mes.remessa > 0 || mes.retorno > 0) && (
         <p className="border-t pt-4 text-sm text-muted-foreground">

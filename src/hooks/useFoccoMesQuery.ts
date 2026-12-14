@@ -1,5 +1,10 @@
 import { useQuery } from '@tanstack/react-query';
-import { chamarErp, ErroErp, esperaEntreTentativas, repetirSeTransitorio } from '@/lib/erpTransport';
+import {
+  chamarErp,
+  ErroErp,
+  esperaEntreTentativas,
+  repetirSeTransitorio,
+} from '@/lib/erpTransport';
 
 /** O mês da Focco: faturamento e entradas/saídas do estoque (ver `erp-gateway/focco_mes.py`). */
 
@@ -23,6 +28,18 @@ export interface MotivoEstoque {
   pecas: number;
   /** Acerto de inventário: nenhuma nota fiscal por trás do movimento. */
   sem_nota: boolean;
+}
+
+/** Onde a peça está: depósito de cada empresa e as malas das duas juntas. */
+export type LugarFocco = 'focco01' | 'focco02' | 'malas';
+
+/** Uma marca (coleção no Ciclone) no mês: saldo por lugar no início e no fim, e o motivo. */
+export interface MarcaMesFocco {
+  marca: string;
+  inicio: Partial<Record<LugarFocco, number>>;
+  fim: Partial<Record<LugarFocco, number>>;
+  entradas: MotivoEstoque[];
+  saidas: MotivoEstoque[];
 }
 
 export interface MesFocco {
@@ -50,6 +67,8 @@ export interface MesFocco {
   remessa: number;
   retorno: number;
   notas_canceladas_estoque: number;
+  /** A mesma conta por marca. Ausente em resposta de gateway antigo. */
+  marcas?: MarcaMesFocco[];
 }
 
 export interface FoccoMes {
