@@ -488,7 +488,7 @@ function Grafico({
   );
 }
 
-type CampoRep = 'nome' | 'pecas' | 'obpw' | 'valor' | 'custo' | 'core' | 'recebido';
+type CampoRep = 'nome' | 'pecas' | 'obpw' | 'valor' | 'custo' | 'core' | 'pecasCore' | 'recebido';
 
 const VALOR_REP: Record<CampoRep, (l: LinhaRepresentante) => string | number> = {
   nome: (l) => l.nome,
@@ -498,6 +498,7 @@ const VALOR_REP: Record<CampoRep, (l: LinhaRepresentante) => string | number> = 
   valor: (l) => l.valor,
   custo: (l) => l.custo,
   core: (l) => l.core,
+  pecasCore: (l) => l.pecasCore,
   recebido: (l) => l.recebido,
 };
 
@@ -543,9 +544,10 @@ function Representantes({
       valor: s.valor + l.valor,
       custo: s.custo + l.custo,
       core: s.core + l.core,
+      pecasCore: s.pecasCore + l.pecasCore,
       recebido: s.recebido + l.recebido,
     }),
-    { pecas: 0, valor: 0, custo: 0, core: 0, recebido: 0 }
+    { pecas: 0, valor: 0, custo: 0, core: 0, pecasCore: 0, recebido: 0 }
   );
   const titulo = (
     <div className="flex flex-wrap items-center justify-between gap-2">
@@ -610,13 +612,6 @@ function Representantes({
                 onOrdenar={onOrdenar}
               />
               <CabecalhoOrdenavel
-                rotulo="Peças"
-                campo="pecas"
-                ordenacao={ordem}
-                onOrdenar={onOrdenar}
-                alinhamento="right"
-              />
-              <CabecalhoOrdenavel
                 rotulo="OB+PW"
                 campo="obpw"
                 ordenacao={ordem}
@@ -631,11 +626,26 @@ function Representantes({
                 alinhamento="right"
               />
               <CabecalhoOrdenavel
+                rotulo="Peças Core"
+                campo="pecasCore"
+                ordenacao={ordem}
+                onOrdenar={onOrdenar}
+                alinhamento="right"
+              />
+              <CabecalhoOrdenavel
                 rotulo="Venda"
                 campo="valor"
                 ordenacao={ordem}
                 onOrdenar={onOrdenar}
                 alinhamento="right"
+              />
+              <CabecalhoOrdenavel
+                rotulo="Peças"
+                campo="pecas"
+                ordenacao={ordem}
+                onOrdenar={onOrdenar}
+                alinhamento="right"
+                className="border-l"
               />
               <CabecalhoOrdenavel
                 rotulo="Custo"
@@ -673,25 +683,19 @@ function Representantes({
                   </button>
                 </TableCell>
                 <TableCell className="text-right tabular-nums">
-                  {l.pecas ? fmt(l.pecas) : '—'}
-                </TableCell>
-                <TableCell className="text-right tabular-nums">
                   {l.valor - l.core ? reais(l.valor - l.core) : '—'}
                 </TableCell>
                 <TableCell className="text-right tabular-nums">
-                  {l.core ? (
-                    <>
-                      {reais(l.core)}
-                      <span className="block text-xs text-muted-foreground">
-                        {fmt(l.pecasCore)} peças
-                      </span>
-                    </>
-                  ) : (
-                    '—'
-                  )}
+                  {l.core ? reais(l.core) : '—'}
+                </TableCell>
+                <TableCell className="text-right tabular-nums">
+                  {l.pecasCore ? fmt(l.pecasCore) : '—'}
                 </TableCell>
                 <TableCell className="text-right font-semibold tabular-nums">
                   {l.valor ? reais(l.valor) : '—'}
+                </TableCell>
+                <TableCell className="border-l text-right tabular-nums">
+                  {l.pecas ? fmt(l.pecas) : '—'}
                 </TableCell>
                 <TableCell className="text-right tabular-nums">
                   {l.custo ? reais(l.custo) : '—'}
@@ -704,12 +708,15 @@ function Representantes({
             {linhas.length > 1 && (
               <TableRow className="bg-muted/40 font-semibold hover:bg-muted/40">
                 <TableCell>Equipe</TableCell>
-                <TableCell className="text-right tabular-nums">{fmt(total.pecas)}</TableCell>
                 <TableCell className="text-right tabular-nums">
                   {reais(total.valor - total.core)}
                 </TableCell>
                 <TableCell className="text-right tabular-nums">{reais(total.core)}</TableCell>
+                <TableCell className="text-right tabular-nums">{fmt(total.pecasCore)}</TableCell>
                 <TableCell className="text-right tabular-nums">{reais(total.valor)}</TableCell>
+                <TableCell className="border-l text-right tabular-nums">
+                  {fmt(total.pecas)}
+                </TableCell>
                 <TableCell className="text-right tabular-nums">{reais(total.custo)}</TableCell>
                 <TableCell className="text-right tabular-nums">{reais(total.recebido)}</TableCell>
               </TableRow>
@@ -718,7 +725,9 @@ function Representantes({
         </Table>
       </div>
       <p className="text-xs text-muted-foreground">
-        Clique num representante para ver as notas dele. Recebido é pelo representante do título.
+        As quatro primeiras colunas são as do Resumo Gerencial. Peças conta todos os óculos
+        vendidos. Clique num representante para ver as notas dele. Recebido é pelo representante do
+        título.
       </p>
     </div>
   );
