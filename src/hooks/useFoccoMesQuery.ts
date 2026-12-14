@@ -43,6 +43,8 @@ export interface MotivoEstoque {
   sem_nota: boolean;
   /** Em R$, a custo de depósito. Ausente em resposta de gateway antigo. */
   valor?: number;
+  /** Em R$, a preço de tabela do cadastro. */
+  venda?: number;
 }
 
 /** Onde a peça está: depósito de cada empresa e as malas das duas juntas. */
@@ -84,6 +86,9 @@ export interface MarcaMesFocco {
   /** Os mesmos saldos em R$, a custo de depósito. */
   inicio_valor?: Partial<Record<LugarFocco, number>>;
   fim_valor?: Partial<Record<LugarFocco, number>>;
+  /** Os mesmos saldos a preço de tabela do cadastro. */
+  inicio_venda?: Partial<Record<LugarFocco, number>>;
+  fim_venda?: Partial<Record<LugarFocco, number>>;
   entradas: MotivoEstoque[];
   saidas: MotivoEstoque[];
 }

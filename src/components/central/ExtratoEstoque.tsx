@@ -33,11 +33,14 @@ function motivos(c: MarcaMesFocco, k: 'entradas' | 'saidas') {
 export function ExtratoEstoque({
   unidades,
   reais: emReais,
+  venda,
 }: {
   /** O recorte (marca ou todas) em unidades… */
   unidades: MarcaMesFocco;
-  /** …e o mesmo recorte em R$ a custo (ver `emReais`). */
+  /** …o mesmo recorte em R$ a custo (ver `emReais`)… */
   reais: MarcaMesFocco;
+  /** …e a preço de venda do cadastro (ver `emVenda`). */
+  venda: MarcaMesFocco;
 }) {
   const entradas = motivos(unidades, 'entradas');
   const saidas = motivos(unidades, 'saidas');
@@ -51,6 +54,7 @@ export function ExtratoEstoque({
     rotulo: React.ReactNode,
     u: number,
     v: number,
+    pv: number,
     opcoes: { sinal?: string; tom?: string; classe?: string; cabeca?: string } = {}
   ) => (
     <tr key={chave} className={opcoes.classe ?? 'border-t border-border/40'}>
@@ -59,6 +63,7 @@ export function ExtratoEstoque({
       </th>
       <td className={`${celula} ${opcoes.tom ?? neg(u)}`}>{n(u, opcoes.sinal)}</td>
       <td className={`${celula} border-l ${opcoes.tom ?? neg(v)}`}>{r(v, opcoes.sinal)}</td>
+      <td className={`${celula} ${opcoes.tom ?? neg(pv)}`}>{r(pv, opcoes.sinal)}</td>
     </tr>
   );
 
@@ -86,19 +91,28 @@ export function ExtratoEstoque({
             </th>
             <th className="px-4 py-3 text-right">Unidades</th>
             <th className="border-l px-4 py-3 text-right">R$ a custo</th>
+            <th className="px-4 py-3 text-right">R$ a preço de venda</th>
           </tr>
         </thead>
         <tbody>
-          {linha('inicio', 'Começou com', somaDe(unidades.inicio), somaDe(emReais.inicio), {
-            classe: 'border-t font-semibold',
-            cabeca: 'font-semibold',
-          })}
+          {linha(
+            'inicio',
+            'Começou com',
+            somaDe(unidades.inicio),
+            somaDe(emReais.inicio),
+            somaDe(venda.inicio),
+            {
+              classe: 'border-t font-semibold',
+              cabeca: 'font-semibold',
+            }
+          )}
           {entradas.map((m) =>
             linha(
               `e-${m.motivo}`,
               motivo(m, '+'),
               doMotivo(unidades.entradas, m.motivo),
               doMotivo(emReais.entradas, m.motivo),
+              doMotivo(venda.entradas, m.motivo),
               { sinal: '+', tom: 'text-success-strong', classe: LINHA_ENTRADA }
             )
           )}
@@ -108,6 +122,7 @@ export function ExtratoEstoque({
               motivo(m, '−'),
               doMotivo(unidades.saidas, m.motivo),
               doMotivo(emReais.saidas, m.motivo),
+              doMotivo(venda.saidas, m.motivo),
               { sinal: '−', tom: 'text-destructive-strong', classe: LINHA_SAIDA }
             )
           )}
@@ -116,17 +131,32 @@ export function ExtratoEstoque({
               'nada',
               <span className="text-muted-foreground">Nada entrou nem saiu</span>,
               0,
+              0,
               0
             )}
-          {linha('fim', 'Terminou com', somaDe(unidades.fim), somaDe(emReais.fim), {
-            classe: 'border-t-2 border-foreground/20 font-semibold',
-            cabeca: 'font-semibold',
-          })}
+          {linha(
+            'fim',
+            'Terminou com',
+            somaDe(unidades.fim),
+            somaDe(emReais.fim),
+            somaDe(venda.fim),
+            {
+              classe: 'border-t-2 border-foreground/20 font-semibold',
+              cabeca: 'font-semibold',
+            }
+          )}
           {LUGARES.map(({ lugar, rotulo }) =>
-            linha(lugar, rotulo, unidades.fim[lugar] ?? 0, emReais.fim[lugar] ?? 0, {
-              classe: 'text-xs text-muted-foreground',
-              cabeca: 'pl-8 font-normal',
-            })
+            linha(
+              lugar,
+              rotulo,
+              unidades.fim[lugar] ?? 0,
+              emReais.fim[lugar] ?? 0,
+              venda.fim[lugar] ?? 0,
+              {
+                classe: 'text-xs text-muted-foreground',
+                cabeca: 'pl-8 font-normal',
+              }
+            )
           )}
         </tbody>
       </table>

@@ -15,6 +15,18 @@ export function emReais(m: MarcaMesFocco): MarcaMesFocco {
   };
 }
 
+/** O mesmo, a preço de venda (preço de tabela do cadastro). */
+export function emVenda(m: MarcaMesFocco): MarcaMesFocco {
+  const motivos = (l: MotivoEstoque[]) => l.map((x) => ({ ...x, pecas: x.venda ?? 0 }));
+  return {
+    ...m,
+    inicio: m.inicio_venda ?? {},
+    fim: m.fim_venda ?? {},
+    entradas: motivos(m.entradas),
+    saidas: motivos(m.saidas),
+  };
+}
+
 export const LUGARES: { lugar: LugarFocco; rotulo: string }[] = [
   { lugar: 'focco02', rotulo: 'na Focco 02' },
   { lugar: 'focco01', rotulo: 'na Focco 01' },

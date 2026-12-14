@@ -18,7 +18,7 @@ import {
 import { fmt } from '@/lib/formatoEstoque';
 import { Segmentado } from '@/components/comparativo/Segmentado';
 import type { MarcaMesFocco } from '@/hooks/useFoccoMesQuery';
-import { emReais, somaDe, totalDe } from '@/lib/movimentoFocco';
+import { emReais, emVenda, somaDe, totalDe } from '@/lib/movimentoFocco';
 import { ExtratoEstoque } from './ExtratoEstoque';
 
 const TODAS = 'todas';
@@ -187,37 +187,65 @@ export function MesFocco() {
   return <EstoqueDoMes meses={meses} mes={mes} intervalo={intervalo} onIntervalo={setEscolhido} />;
 }
 
-/** "Faturou tantas peças, porém saíram quantas": a diferença tem de ter nome. */
+/**
+ * "Faturou tantas peças, porém saíram quantas" (Fábio, 12/12/2026). Uma linha de tabela, cada
+ * número com o nome do que é, e a diferença com o motivo ao lado. A versão de antes (frase com
+ * seta) não deixava claro de onde vinha cada número (Erick, 14/12/2026).
+ */
 function PecasFaturadas({ mes }: { mes: Mes }) {
-  const explicado = mes.pecas_sem_baixa;
-  const resto = mes.pecas_faturadas - mes.pecas_saiu_venda - explicado;
-  const bate = mes.pecas_faturadas === mes.pecas_saiu_venda;
+  const semBaixa = mes.pecas_sem_baixa;
+  const diferenca = mes.pecas_faturadas - mes.pecas_saiu_venda;
+  const semExplicacao = diferenca - semBaixa;
+  const celula = 'px-4 py-3 text-right text-base font-semibold tabular-nums';
 
   return (
-    <div className="space-y-2 rounded-2xl border p-4">
-      <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-        <span className="text-sm text-muted-foreground">Óculos vendidos</span>
-        <span className="text-sm">
-          Faturados <b className="text-lg tabular-nums">{fmt(mes.pecas_faturadas)}</b>
-        </span>
-        <ArrowRight className="h-4 w-4 text-muted-foreground" aria-hidden="true" />
-        <span className="text-sm">
-          Saíram do estoque <b className="text-lg tabular-nums">{fmt(mes.pecas_saiu_venda)}</b>
-        </span>
-        {bate && <Badge variant="success">Bate</Badge>}
+    <div className="space-y-2">
+      <h3 className="text-sm font-semibold">
+        O que foi faturado saiu do estoque?{' '}
+        <span className="font-normal text-muted-foreground">Unidades de óculos</span>
+      </h3>
+      <div className="overflow-x-auto rounded-xl border border-border/80">
+        <table className="w-full text-sm">
+          <thead className="bg-muted/40 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+            <tr>
+              <th className="px-4 py-3 text-right">Faturado nas notas</th>
+              <th className="px-4 py-3 text-right">Saiu do estoque</th>
+              <th className="px-4 py-3 text-right">Diferença</th>
+              <th className="border-l px-4 py-3 text-left">Por quê</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr className="border-t">
+              <td className={celula}>{fmt(mes.pecas_faturadas)}</td>
+              <td className={celula}>{fmt(mes.pecas_saiu_venda)}</td>
+              <td className={`${celula} ${semExplicacao ? 'text-destructive-strong' : ''}`}>
+                {fmt(diferenca)}
+              </td>
+              <td className="border-l px-4 py-3 text-sm">
+                {diferenca === 0 ? (
+                  <Badge variant="success">Bate</Badge>
+                ) : (
+                  <ul className="space-y-0.5">
+                    {semBaixa > 0 && (
+                      <li>
+                        <b className="tabular-nums">{fmt(semBaixa)}</b> em notas de venda sem
+                        financeiro e estoque, que não baixam o estoque
+                      </li>
+                    )}
+                    {semExplicacao !== 0 && (
+                      <li className="text-destructive-strong">
+                        <b className="tabular-nums">{fmt(Math.abs(semExplicacao))}</b>{' '}
+                        {semExplicacao > 0 ? 'faturadas a mais' : 'saíram a mais'}, sem nota que
+                        explique
+                      </li>
+                    )}
+                  </ul>
+                )}
+              </td>
+            </tr>
+          </tbody>
+        </table>
       </div>
-      {explicado > 0 && (
-        <p className="text-sm text-warning-strong">
-          <b className="tabular-nums">{fmt(explicado)}</b> faturados sem baixar o estoque (venda sem
-          financeiro e estoque).
-        </p>
-      )}
-      {resto !== 0 && (
-        <p className="text-sm text-destructive-strong">
-          <b className="tabular-nums">{fmt(Math.abs(resto))}</b>{' '}
-          {resto > 0 ? 'faturados a mais' : 'saíram a mais'}, sem explicação nas notas.
-        </p>
-      )}
     </div>
   );
 }
@@ -349,7 +377,11 @@ function EstoqueDoMes({
       )}
 
       {temMarcas ? (
-        <ExtratoEstoque unidades={totalDe(recorte)} reais={totalDe(recorte.map(emReais))} />
+        <ExtratoEstoque
+          unidades={totalDe(recorte)}
+          reais={totalDe(recorte.map(emReais))}
+          venda={totalDe(recorte.map(emVenda))}
+        />
       ) : (
         // Gateway ainda sem a marca: a conta da empresa toda, como antes.
         <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
