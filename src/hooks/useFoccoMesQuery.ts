@@ -53,8 +53,11 @@ export type LugarFocco = 'focco01' | 'focco02' | 'malas';
 export interface IdadeFocco {
   ano: string;
   marca: string;
+  /** Peças = códigos auxiliares (referência + cor), cada uma num ano só. */
   pecas: number;
-  /** R$ pelo custo do cadastro e pelo preço de tabela, para a mesma quantidade. */
+  /** Unidades = quantidade. */
+  unidades: number;
+  /** R$ das unidades pelo custo do cadastro e pelo preço de tabela. */
   custo: number;
   venda: number;
 }

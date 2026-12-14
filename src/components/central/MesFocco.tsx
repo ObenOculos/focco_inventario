@@ -18,14 +18,10 @@ import {
 import { fmt } from '@/lib/formatoEstoque';
 import { Segmentado } from '@/components/comparativo/Segmentado';
 import type { MarcaMesFocco } from '@/hooks/useFoccoMesQuery';
-import { emReais, somaDe, totalDe, type Unidade } from '@/lib/movimentoFocco';
+import { emReais, somaDe, totalDe } from '@/lib/movimentoFocco';
 import { ExtratoEstoque } from './ExtratoEstoque';
 
-/** O que vira coluna no extrato: as marcas ou os meses. As linhas não mudam. */
-type Colunas = 'marca' | 'mes';
-
-const MESES_CURTOS = 'jan fev mar abr mai jun jul ago set out nov dez'.split(' ');
-const curto = (mes: string) => `${MESES_CURTOS[Number(mes.slice(5, 7)) - 1]}/${mes.slice(2, 4)}`;
+const TODAS = 'todas';
 
 /**
  * Entradas e saídas de óculos da Focco num intervalo de meses (o faturamento mora em
@@ -256,20 +252,21 @@ function EstoqueDoMes({
       </SelectItem>
     ));
   const [explicar, setExplicar] = useState(false);
-  const [colunas, setColunas] = useState<Colunas>('marca');
-  const [unidade, setUnidade] = useState<Unidade>('pecas');
+  // A marca é filtro (Erick, 14/12/2026): unidades e R$ ficam em colunas fixas.
+  const [marca, setMarca] = useState<string>(TODAS);
   const temMarcas = !!mes.marcas?.length;
   const entrou = mes.entradas.reduce((s, m) => s + m.pecas, 0);
   const saiu = mes.saidas.reduce((s, m) => s + m.pecas, 0);
 
-  const naUnidade = (l: MarcaMesFocco[]) => (unidade === 'reais' ? l.map(emReais) : l);
-  const marcas = naUnidade(mes.marcas ?? []);
-  const total = totalDe(marcas, colunas === 'mes' ? 'Período' : 'Total');
-  const lista =
-    colunas === 'marca'
-      ? // A maior primeiro: é a que pesa na conta.
-        [...marcas].sort((a, b) => somaDe(b.fim) - somaDe(a.fim))
-      : meses.slice(de, ate + 1).map((m) => totalDe(naUnidade(m.marcas ?? []), curto(m.mes)));
+  const todas = mes.marcas ?? [];
+  const recorte = marca === TODAS ? todas : todas.filter((m) => m.marca === marca);
+  const opcoesMarca = [
+    { valor: TODAS, rotulo: 'Todas' },
+    // A maior primeiro: é a que pesa na conta.
+    ...[...todas]
+      .sort((a, b) => somaDe(b.fim) - somaDe(a.fim))
+      .map((m) => ({ valor: m.marca, rotulo: m.marca })),
+  ];
 
   return (
     <section
@@ -347,30 +344,12 @@ function EstoqueDoMes({
 
       {temMarcas && (
         <div className="flex flex-wrap items-center justify-between gap-2 border-t pt-4">
-          <Segmentado<Colunas>
-            nome="Colunas"
-            opcoes={[
-              { valor: 'marca', rotulo: 'Por marca' },
-              { valor: 'mes', rotulo: 'Por mês' },
-            ]}
-            valor={colunas}
-            onValor={setColunas}
-          />
-          <Segmentado<Unidade>
-            nome="Unidade"
-            tamanho="sm"
-            opcoes={[
-              { valor: 'pecas', rotulo: 'Peças' },
-              { valor: 'reais', rotulo: 'R$ (custo)' },
-            ]}
-            valor={unidade}
-            onValor={setUnidade}
-          />
+          <Segmentado<string> nome="Marca" opcoes={opcoesMarca} valor={marca} onValor={setMarca} />
         </div>
       )}
 
       {temMarcas ? (
-        <ExtratoEstoque colunas={lista} total={total} unidade={unidade} />
+        <ExtratoEstoque unidades={totalDe(recorte)} reais={totalDe(recorte.map(emReais))} />
       ) : (
         // Gateway ainda sem a marca: a conta da empresa toda, como antes.
         <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">

@@ -388,7 +388,7 @@ function Produtos({ dados, loja }: { dados: Dados; loja: string | null }) {
   return (
     <section aria-labelledby="produtos-oticas" className="space-y-3 rounded-2xl border bg-card p-4">
       <h2 id="produtos-oticas" className="text-lg font-semibold">
-        Onde está cada produto
+        Onde está cada peça
       </h2>
       <div className="flex flex-wrap items-center gap-2.5">
         <div className="max-w-full overflow-x-auto">
@@ -455,7 +455,7 @@ function Produtos({ dados, loja }: { dados: Dados; loja: string | null }) {
           <table className="w-full text-sm">
             <thead className="bg-muted/40 text-xs font-semibold text-muted-foreground">
               <tr>
-                <th className="px-4 py-3 text-left">Produto</th>
+                <th className="px-4 py-3 text-left">Peça</th>
                 {!loja && <th className="px-3 py-3 text-right">Total</th>}
                 {lojas.map((l) => (
                   <th key={l.codigo} className="px-3 py-3 text-right">
@@ -499,7 +499,7 @@ function Produtos({ dados, loja }: { dados: Dados; loja: string | null }) {
       )}
       {filtrados.length > RESUMIDOS && (
         <Button variant="outline" className="w-full" onClick={() => setTodos((v) => !v)}>
-          {todos ? 'Mostrar menos' : `Ver todos os ${fmt(filtrados.length)} produtos`}
+          {todos ? 'Mostrar menos' : `Ver todas as ${fmt(filtrados.length)} peças`}
         </Button>
       )}
       <p className="text-xs text-muted-foreground">

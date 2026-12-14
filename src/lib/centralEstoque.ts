@@ -45,15 +45,18 @@ export function ehOculos(tipo: string | null | undefined): boolean {
  * cartão da Focco e o resumo da aba Geral mostram o mesmo número e não podem divergir.
  */
 export function resumirEstoqueFocco(
-  interno: Pick<EstoqueInterno, 'tipo' | 'empresa' | 'quantidade' | 'custo'>[],
-  externo: Pick<EstoqueExterno, 'tipo' | 'quantidade' | 'custo' | 'terceiro_cod'>[]
+  interno: Pick<EstoqueInterno, 'tipo' | 'empresa' | 'quantidade' | 'custo' | 'valor'>[],
+  externo: Pick<EstoqueExterno, 'tipo' | 'quantidade' | 'custo' | 'valor' | 'terceiro_cod'>[]
 ) {
   const porLoja = new Map<number, number>(LOJAS.map((l) => [l.codigo, 0]));
   let custo = 0;
+  // Preço de tabela do cadastro: a coluna "preço de venda" do resumo.
+  let venda = 0;
   for (const l of interno) {
     if (!ehOculos(l.tipo)) continue;
     porLoja.set(l.empresa, (porLoja.get(l.empresa) ?? 0) + l.quantidade);
     custo += l.custo;
+    venda += l.valor;
   }
   let malas = 0;
   const quais = new Set<number>();
@@ -61,6 +64,7 @@ export function resumirEstoqueFocco(
     if (!ehOculos(l.tipo)) continue;
     malas += l.quantidade;
     custo += l.custo;
+    venda += l.valor;
     if (l.terceiro_cod !== null && l.quantidade > 0) quais.add(l.terceiro_cod);
   }
   const lojas = [...porLoja.entries()].map(([codigo, quantidade]) => ({
@@ -68,7 +72,7 @@ export function resumirEstoqueFocco(
     quantidade,
   }));
   const naLoja = lojas.reduce((s, l) => s + l.quantidade, 0);
-  return { lojas, malas, quantasMalas: quais.size, total: naLoja + malas, custo };
+  return { lojas, malas, quantasMalas: quais.size, total: naLoja + malas, custo, venda };
 }
 
 export type PassoMala = 'aprovar' | 'contar' | 'em-dia';

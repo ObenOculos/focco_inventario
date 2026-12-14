@@ -64,7 +64,7 @@ export function SaldoHojePorMarca() {
         </table>
       </div>
       <p className="text-xs text-muted-foreground">
-        Em peças, nas duas empresas e nas malas. Negativo é produto com saldo abaixo de zero no
+        Em unidades, nas duas empresas e nas malas. Negativo é produto com saldo abaixo de zero no
         Ciclone: venda ou remessa lançada sem a peça ter entrado.
       </p>
     </section>

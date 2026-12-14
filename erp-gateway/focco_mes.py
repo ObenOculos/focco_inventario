@@ -479,6 +479,21 @@ WHERE k.pgemp_codigo = ANY(%(empresas)s)
 GROUP BY 1, 2
 """
 
+# Peças (código auxiliar = referência + cor) com saldo positivo hoje, por referência.
+_SQL_IDADE_PECAS = """
+SELECT cod, COUNT(*) FROM (
+    SELECT est.eqpdg_codigo AS cod, est.eqpee_cor
+    FROM eq_produtoespecificoestoque est
+    JOIN eq_produtogenerico gen
+      ON gen.pgemp_codigo = est.pgemp_codigo AND gen.eqpdg_codigo = est.eqpdg_codigo
+    WHERE est.pgemp_codigo = ANY(%(empresas)s)
+      AND gen.eqtpr_codigo = ANY(%(tipos)s)
+      AND COALESCE(est.eqpee_cor, '') NOT IN ('', 'COR')
+    GROUP BY 1, 2
+    HAVING SUM(COALESCE(est.eqpee_estoque, 0) + COALESCE(est.eqpee_estoqueemterceiro, 0)) > 0
+) x GROUP BY 1
+"""
+
 SEM_COMPRA = "sem_compra"
 
 
@@ -490,6 +505,10 @@ def idade(empresas: list[int]) -> list[dict]:
     comprado (entrou por acerto de inventário, ou antes do kardex de 2021) fica em
     "sem compra": dizer um ano ali seria inventar. Produto com saldo líquido negativo fica
     fora, porque não tem idade.
+
+    Peça é código auxiliar (referência + cor); unidade é quantidade. O kardex é por
+    referência, sem cor: as unidades se dividem entre as compras, mas cada peça conta UMA
+    vez, no ano da compra mais recente da referência, para a soma dos anos dar o total.
     """
     p = {"empresas": empresas, "tipos": list(TIPOS_OCULOS)}
     precos = {_texto(cod): (float(c or 0), float(v or 0))
@@ -497,24 +516,33 @@ def idade(empresas: list[int]) -> list[dict]:
     compras: dict[str, list] = defaultdict(list)
     for cod, dia, qtd in _consultar(_SQL_IDADE_COMPRAS, p):
         compras[_texto(cod)].append((dia, float(qtd)))
-    faixas: dict[tuple, list[float]] = defaultdict(lambda: [0.0, 0.0, 0.0])
+    pecas = {_texto(cod): int(n) for cod, n in _consultar(_SQL_IDADE_PECAS, p)}
+    # [unidades, custo, venda, peças]
+    faixas: dict[tuple, list[float]] = defaultdict(lambda: [0.0, 0.0, 0.0, 0])
     for cod, marca, saldo in _consultar(_SQL_IDADE_SALDO, p):
         cod, resto = _texto(cod), float(saldo or 0)
         if resto <= 0:
             continue
         custo, venda = precos.get(cod, (0.0, 0.0))
+        mais_nova = None
         for dia, qtd in sorted(compras[cod], reverse=True):
             if resto <= 0:
                 break
             usa = min(qtd, resto)
             resto -= usa
-            f = faixas[(str(dia.year), _texto(marca))]
+            chave = (str(dia.year), _texto(marca))
+            mais_nova = mais_nova or chave
+            f = faixas[chave]
             f[0] += usa; f[1] += usa * custo; f[2] += usa * venda
         if resto > 0:
-            f = faixas[(SEM_COMPRA, _texto(marca))]
+            chave = (SEM_COMPRA, _texto(marca))
+            mais_nova = mais_nova or chave
+            f = faixas[chave]
             f[0] += resto; f[1] += resto * custo; f[2] += resto * venda
-    return [{"ano": ano, "marca": marca, "pecas": v[0], "custo": round(v[1], 2),
-             "venda": round(v[2], 2)} for (ano, marca), v in sorted(faixas.items())]
+        faixas[mais_nova][3] += pecas.get(cod, 0)
+    return [{"ano": ano, "marca": marca, "pecas": v[3], "unidades": v[0],
+             "custo": round(v[1], 2), "venda": round(v[2], 2)}
+            for (ano, marca), v in sorted(faixas.items())]
 
 
 def mes_a_mes(de: date, ate: date, empresas: list[int] | None = None) -> dict:

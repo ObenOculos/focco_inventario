@@ -60,7 +60,11 @@ interface Resumo {
   /** Dias de venda que a `vendeu` cobre (30, ou o período da exportação do SSótica). */
   diasDeVenda: number;
   falta: number | null;
-  /** Do que é a falta: "cores", "graus", "produtos". */
+  /** Peças = produtos distintos com saldo (na Focco, referência + cor). `null` = a fonte não diz. */
+  pecas: number | null;
+  /** Estoque a preço de venda. Só a Focco tem preço de tabela; as outras fontes, só custo. */
+  venda: number | null;
+  /** Do que é a falta: "cores", "graus", "peças". */
   faltaDe: string;
   fonte: Fonte | null;
 }
@@ -88,9 +92,19 @@ export function ResumoGeral({
     if (!interno.data || !externo.data) return null;
     const e = resumirEstoqueFocco(interno.data, externo.data);
     const linhas = pecas.data?.pecas.map(resumirPeca);
+    // Peça = referência + cor: a lista vem por cor e tamanho, então junta por cor.
+    const pecasComSaldo = pecas.data
+      ? pecas.data.pecas.reduce((t, p) => {
+          const porCor = new Map<string, number>();
+          for (const c of p.cores) porCor.set(c[0], (porCor.get(c[0]) ?? 0) + c[2] + c[3] + c[4]);
+          return t + [...porCor.values()].filter((q) => q > 0).length;
+        }, 0)
+      : null;
     return {
       quantidade: e.total,
-      unidade: 'óculos',
+      unidade: 'unidades',
+      pecas: pecasComSaldo,
+      venda: e.venda,
       custo: e.custo,
       vendeu: linhas ? linhas.reduce((s, l) => s + l.vendeu30, 0) : null,
       diasDeVenda: pecas.data?.dias_de_venda ?? 30,
@@ -106,7 +120,10 @@ export function ResumoGeral({
     const quando = lerData(p.gerado_em);
     return {
       quantidade: p.unidades,
-      unidade: 'lentes',
+      unidade: 'unidades',
+      // O relatório do Microbit não traz a contagem de graus com saldo nem o preço de venda.
+      pecas: null,
+      venda: null,
       custo: p.custo,
       // Janela sem o relatório de um dos meses dá venda menor e um estoque que "dura" mais
       // do que dura: melhor não mostrar.
@@ -126,6 +143,8 @@ export function ResumoGeral({
     return {
       quantidade: o.unidades,
       unidade: 'unidades',
+      pecas: o.produtos.filter((p) => p.unidades > 0).length,
+      venda: null,
       custo: o.custo,
       // Sem período de venda o SSótica só diz "já vendeu um dia", que não é venda do mês.
       vendeu: periodo
@@ -138,7 +157,7 @@ export function ResumoGeral({
         ? Math.round((Date.parse(periodo.ate) - Date.parse(periodo.de)) / 86_400_000) + 1
         : 30,
       falta: faltasDasOticas(o).length,
-      faltaDe: 'produtos',
+      faltaDe: 'peças',
       fonte: quando ? { nome: 'SSótica', quando, aoVivo: false } : null,
     };
   }, [oticas.data]);
@@ -287,19 +306,7 @@ function FaixaDoGrupo({
         </div>
       )}
 
-      <ul className="flex flex-wrap gap-x-6 gap-y-1 text-sm">
-        {partes.map((p, i) =>
-          p.resumo ? (
-            <li key={p.nome} className="flex items-center gap-2">
-              <span className={`h-2.5 w-2.5 rounded-sm ${TOM_PARTE[i]}`} aria-hidden="true" />
-              <span className="font-semibold">{p.nome}</span>
-              <span className="tabular-nums text-muted-foreground">
-                {fmtReais(p.resumo.custo)} · {pct(p.resumo.custo)}%
-              </span>
-            </li>
-          ) : null
-        )}
-      </ul>
+      <TabelaDoGrupo partes={partes} total={total} pct={pct} />
     </section>
   );
 }
@@ -370,6 +377,11 @@ function Cartao({
           <span className="ml-2 text-base font-normal text-muted-foreground">{resumo.unidade}</span>
         </p>
         <p className="text-sm text-muted-foreground">
+          {resumo.pecas !== null && (
+            <>
+              <b className="tabular-nums text-foreground">{fmt(resumo.pecas)}</b> peças ·{' '}
+            </>
+          )}
           A custo <b className="tabular-nums text-foreground">{fmtReais(resumo.custo)}</b>
         </p>
         <DaPara resumo={resumo} />
@@ -428,5 +440,78 @@ function Cartao({
       </span>
       {corpo}
     </button>
+  );
+}
+
+/**
+ * As três empresas lado a lado, cada número na sua coluna (Erick, 14/12/2026: "tudo claro por
+ * coluna"). Peça = produto distinto; unidade = quantidade. "—" é o que a fonte não informa.
+ */
+function TabelaDoGrupo({
+  partes,
+  total,
+  pct,
+}: {
+  partes: { nome: string; resumo: Resumo | null; falhou: boolean }[];
+  total: number;
+  pct: (custo: number) => number;
+}) {
+  const comDado = partes.filter((p): p is typeof p & { resumo: Resumo } => !!p.resumo);
+  const soma = (f: (r: Resumo) => number) => comDado.reduce((t, p) => t + f(p.resumo), 0);
+  const celula = 'px-3 py-2.5 text-right tabular-nums';
+  const ou = (n: number | null, f: (n: number) => string) => (n === null ? '—' : f(n));
+
+  return (
+    <div className="overflow-x-auto rounded-xl border border-border/80">
+      <table className="w-full text-sm">
+        <thead className="bg-muted/40 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+          <tr>
+            <th className="px-4 py-3 text-left">Empresa</th>
+            <th className="px-3 py-3 text-right">Peças</th>
+            <th className="px-3 py-3 text-right">Unidades</th>
+            <th className="border-l px-3 py-3 text-right">Custo</th>
+            <th className="px-3 py-3 text-right">Preço de venda</th>
+            <th className="px-4 py-3 text-right">% do custo</th>
+          </tr>
+        </thead>
+        <tbody>
+          {partes.map((p, i) => (
+            <tr key={p.nome} className="border-t border-border/60">
+              <td className="px-4 py-2.5 font-medium">
+                <span className="flex items-center gap-2">
+                  <span className={`h-2.5 w-2.5 rounded-sm ${TOM_PARTE[i]}`} aria-hidden="true" />
+                  {p.nome}
+                </span>
+              </td>
+              {p.resumo ? (
+                <>
+                  <td className={celula}>{ou(p.resumo.pecas, fmt)}</td>
+                  <td className={celula}>{fmt(p.resumo.quantidade)}</td>
+                  <td className={`${celula} border-l`}>{fmtReais(p.resumo.custo)}</td>
+                  <td className={celula}>{ou(p.resumo.venda, fmtReais)}</td>
+                  <td className={`${celula} px-4`}>{pct(p.resumo.custo)}%</td>
+                </>
+              ) : (
+                <td colSpan={5} className="px-4 py-2.5 text-right text-muted-foreground">
+                  {p.falhou ? 'Fora do ar agora' : 'Carregando…'}
+                </td>
+              )}
+            </tr>
+          ))}
+          <tr className="border-t-2 bg-muted/40 font-semibold">
+            <td className="px-4 py-2.5">Grupo</td>
+            <td className={celula}>{fmt(soma((r) => r.pecas ?? 0))}</td>
+            <td className={celula}>{fmt(soma((r) => r.quantidade))}</td>
+            <td className={`${celula} border-l`}>{fmtReais(total)}</td>
+            <td className={celula}>{fmtReais(soma((r) => r.venda ?? 0))}</td>
+            <td className={`${celula} px-4`}>100%</td>
+          </tr>
+        </tbody>
+      </table>
+      <p className="border-t px-4 py-2 text-xs text-muted-foreground">
+        Peça é o produto distinto; unidade é a quantidade. Power e Óticas não informam preço de
+        venda, e a Power não informa peças: o total dessas colunas é só do que tem dado.
+      </p>
+    </div>
   );
 }

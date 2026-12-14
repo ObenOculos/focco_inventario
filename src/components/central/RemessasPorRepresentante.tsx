@@ -197,8 +197,8 @@ function Conteudo() {
         <p className="flex items-start gap-2 rounded-xl bg-warning-subtle p-3 text-sm text-warning-strong">
           <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
           <span>
-            <b className="tabular-nums">{fmt(semVolta)}</b> peças foram em remessa para cadastros da
-            própria Focco e não voltaram. Onde elas estão?
+            <b className="tabular-nums">{fmt(semVolta)}</b> unidades foram em remessa para cadastros
+            da própria Focco e não voltaram. Onde elas estão?
           </span>
         </p>
       )}
@@ -311,7 +311,7 @@ function Conteudo() {
         </div>
       )}
       <p className="text-xs text-muted-foreground">
-        Em peças de óculos. Enviadas e devolvidas contam quando o depósito confirma; remessa
+        Em unidades de óculos. Enviadas e devolvidas contam quando o depósito confirma; remessa
         cancelada fica fora. "Na mala hoje" é o saldo do Ciclone; a conta peça a peça fica na ficha
         de cada mala.
       </p>

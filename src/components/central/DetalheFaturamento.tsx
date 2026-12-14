@@ -117,7 +117,7 @@ function ListaNotas({ notas }: { notas: NotaFocco[] }) {
               {dataBr(n[2])} · Nº {n[1]} · {rotuloForma(n[6])} · {nomeCurto(n[5])}
             </p>
             <p className="text-xs text-muted-foreground tabular-nums">
-              {fmt(n[11])} peças · custo {reais(n[13])}
+              {fmt(n[11])} unidades · custo {reais(n[13])}
             </p>
           </li>
         ))}
@@ -155,7 +155,7 @@ function ListaNotas({ notas }: { notas: NotaFocco[] }) {
               onOrdenar={onOrdenar}
             />
             <CabecalhoOrdenavel
-              rotulo="Peças"
+              rotulo="Unidades"
               campo="pecas"
               ordenacao={ordem}
               onOrdenar={onOrdenar}

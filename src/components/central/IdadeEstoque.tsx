@@ -9,35 +9,27 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
-import { useFoccoMesQuery, type IdadeFocco } from '@/hooks/useFoccoMesQuery';
+import { useFoccoMesQuery } from '@/hooks/useFoccoMesQuery';
 import { fmt } from '@/lib/formatoEstoque';
 import { reais } from '@/lib/faturamentoFocco';
 
 /**
  * O estoque de hoje pelo ano em que a peça entrou (pedido B do Fábio, 14/12/2026: "estoque
- * por ano 2024, 2025, 2026", lido pelo Erick como IDADE da peça), com o valor alternando
- * entre custo e preço de venda num clique.
+ * por ano 2024, 2025, 2026", lido pelo Erick como IDADE da peça).
  *
- * A data vem da compra: o que sobra de cada produto são as compras mais recentes dele. O que
- * não fecha com compra nenhuma fica numa linha própria, em vez de ganhar um ano inventado.
+ * Tudo em coluna, sem botão que troca a unidade (Erick, 14/12/2026): peças, unidades, custo
+ * e venda lado a lado. Peça = código auxiliar; unidade = quantidade (o vocabulário do
+ * inventário). O recorte é por filtro: intervalo De/Até de ano e marca.
+ *
+ * A data vem da compra: o que sobra de cada referência são as compras mais recentes dela. O
+ * que não fecha com compra nenhuma fica numa linha própria, em vez de ganhar um ano inventado.
  * Usa a mesma consulta de Entradas e saídas (mesmo cache).
  */
 
-type Preco = 'custo' | 'venda';
-const PRECOS: { valor: Preco; rotulo: string }[] = [
-  { valor: 'custo', rotulo: 'R$ a custo' },
-  { valor: 'venda', rotulo: 'R$ a preço de venda' },
-];
-
 const SEM_COMPRA = 'sem_compra';
+const TODOS = 'todos';
 
-/** Uma linha por ano; "sem compra" é a faixa mais antiga (antes de 2021 ou por acerto). */
-function faixa(ano: string, atual: number): { chave: string; rotulo: string; ordem: number } {
-  if (ano === SEM_COMPRA) return { chave: ano, rotulo: 'Sem compra registrada', ordem: 99 };
-  return { chave: ano, rotulo: ano, ordem: atual - Number(ano) };
-}
-
-/** O intervalo é por posição na lista do mais antigo ao mais novo: [de, até]. */
+/** Índices [de, até] na lista de anos, do mais antigo ao mais novo ("sem compra" é o 0). */
 type Intervalo = [number, number];
 
 type Atalho = 'este-ano' | 'tres-anos' | 'tudo';
@@ -55,54 +47,30 @@ function doAtalho(a: Atalho, anos: string[]): Intervalo {
   return [0, ultimo];
 }
 
-interface Linha {
-  chave: string;
-  rotulo: string;
-  ordem: number;
-  porMarca: Map<string, number>;
+const rotuloAno = (a: string) => (a === SEM_COMPRA ? 'Sem compra registrada' : a);
+
+interface Soma {
   pecas: number;
+  unidades: number;
   custo: number;
   venda: number;
 }
-
-function montar(idade: IdadeFocco[]) {
-  const atual = new Date().getFullYear();
-  const linhas = new Map<string, Linha>();
-  const pesoMarca = new Map<string, number>();
-  for (const x of idade) {
-    const f = faixa(x.ano, atual);
-    const l = linhas.get(f.chave) ?? {
-      ...f,
-      porMarca: new Map<string, number>(),
-      pecas: 0,
-      custo: 0,
-      venda: 0,
-    };
-    l.porMarca.set(x.marca, (l.porMarca.get(x.marca) ?? 0) + x.pecas);
-    l.pecas += x.pecas;
-    l.custo += x.custo;
-    l.venda += x.venda;
-    linhas.set(f.chave, l);
-    pesoMarca.set(x.marca, (pesoMarca.get(x.marca) ?? 0) + x.pecas);
-  }
-  // A maior marca primeiro, como no saldo por marca.
-  const marcas = [...pesoMarca.entries()].sort((a, b) => b[1] - a[1]).map(([m]) => m);
-  return { linhas: [...linhas.values()].sort((a, b) => a.ordem - b.ordem), marcas, pesoMarca };
-}
-
-const TODOS = 'todos';
+const ZERO: Soma = { pecas: 0, unidades: 0, custo: 0, venda: 0 };
+const somar = (t: Soma, x: Soma): Soma => ({
+  pecas: t.pecas + x.pecas,
+  unidades: t.unidades + x.unidades,
+  custo: t.custo + x.custo,
+  venda: t.venda + x.venda,
+});
 
 export function IdadeEstoque() {
   const consulta = useFoccoMesQuery();
-  const [preco, setPreco] = useState<Preco>('custo');
   const [explicar, setExplicar] = useState(false);
-  // O Fábio escolhe o recorte (14/12/2026): intervalo De/Até de ano e a marca.
   const [escolhido, setEscolhido] = useState<Intervalo | null>(null);
   const [marca, setMarca] = useState<string>(TODOS);
   const idade = consulta.data?.idade;
   if (!idade?.length) return null;
 
-  const atual = new Date().getFullYear();
   // Do mais antigo ao mais novo, com "sem compra" na frente.
   const anos = [...new Set(idade.map((x) => x.ano))].sort((a, b) =>
     a === SEM_COMPRA ? -1 : b === SEM_COMPRA ? 1 : a.localeCompare(b)
@@ -113,60 +81,64 @@ export function IdadeEstoque() {
     const [x, y] = doAtalho(a.valor, anos);
     return x === de && y === ate;
   })?.valor;
-  const rotuloAno = (a: string) => (a === SEM_COMPRA ? 'Sem compra (antes de 2021)' : a);
   // Mais recente primeiro na lista, como no resto do app.
   const opcoes = anos
     .map((a, i) => ({ a, i }))
     .reverse()
     .map(({ a, i }) => (
       <SelectItem key={a} value={String(i)}>
-        {rotuloAno(a)}
+        {a === SEM_COMPRA ? 'Sem compra (antes de 2021)' : a}
       </SelectItem>
     ));
 
-  const geral = montar(idade);
+  const pesoMarca = new Map<string, number>();
+  for (const x of idade) pesoMarca.set(x.marca, (pesoMarca.get(x.marca) ?? 0) + x.unidades);
   const opcoesMarca = [
     { valor: TODOS, rotulo: 'Todas' },
-    ...geral.marcas.map((m) => ({ valor: m, rotulo: m })),
+    ...[...pesoMarca.entries()].sort((a, b) => b[1] - a[1]).map(([m]) => ({ valor: m, rotulo: m })),
   ];
-  const recorte = idade.filter(
-    (x) => noIntervalo.has(x.ano) && (marca === TODOS || x.marca === marca)
+
+  // Uma linha por ano, mais nova primeiro; "sem compra" por último.
+  const porAno = new Map<string, Soma>();
+  for (const x of idade) {
+    if (!noIntervalo.has(x.ano) || (marca !== TODOS && x.marca !== marca)) continue;
+    porAno.set(x.ano, somar(porAno.get(x.ano) ?? ZERO, x));
+  }
+  const linhas = [...porAno.entries()].sort(([a], [b]) =>
+    a === SEM_COMPRA ? 1 : b === SEM_COMPRA ? -1 : b.localeCompare(a)
   );
-  const { linhas, marcas, pesoMarca } = montar(recorte);
-  const total = linhas.reduce(
-    (t, l) => ({ pecas: t.pecas + l.pecas, custo: t.custo + l.custo, venda: t.venda + l.venda }),
-    { pecas: 0, custo: 0, venda: 0 }
-  );
-  // O % é sempre do estoque inteiro: com filtro, ele diz quanto aquele recorte pesa.
-  const estoqueTodo = idade.reduce((t, x) => t + x.pecas, 0);
-  const celula = 'px-3 py-2.5 text-right tabular-nums';
+  const total = linhas.reduce((t, [, l]) => somar(t, l), ZERO);
+  // O % é das unidades do estoque inteiro: com filtro, ele diz quanto aquele recorte pesa.
+  const estoqueTodo = idade.reduce((t, x) => t + x.unidades, 0);
   const pct = (n: number) => (estoqueTodo ? `${Math.round((100 * n) / estoqueTodo)}%` : '—');
   const filtrado = atalho !== 'tudo' || marca !== TODOS;
+  const celula = 'px-3 py-2.5 text-right tabular-nums';
+
+  const colunas = (l: Soma) => (
+    <>
+      <td className={celula}>{fmt(l.pecas)}</td>
+      <td className={celula}>{fmt(l.unidades)}</td>
+      <td className={`${celula} text-muted-foreground`}>{pct(l.unidades)}</td>
+      <td className={`${celula} border-l`}>{reais(l.custo)}</td>
+      <td className={`${celula} px-4`}>{reais(l.venda)}</td>
+    </>
+  );
 
   return (
     <section aria-labelledby="idade-estoque" className="space-y-3 rounded-2xl border bg-card p-5">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-1">
-          <h2 id="idade-estoque" className="text-lg font-semibold">
-            Estoque por ano de entrada
-          </h2>
-          <Button
-            variant="ghost"
-            size="iconSm"
-            aria-label="Como o ano de entrada é calculado"
-            aria-expanded={explicar}
-            onClick={() => setExplicar((v) => !v)}
-          >
-            <Info className="h-4 w-4" aria-hidden="true" />
-          </Button>
-        </div>
-        <Segmentado<Preco>
-          nome="Valor"
-          tamanho="sm"
-          opcoes={PRECOS}
-          valor={preco}
-          onValor={setPreco}
-        />
+      <div className="flex items-center gap-1">
+        <h2 id="idade-estoque" className="text-lg font-semibold">
+          Estoque por ano de entrada
+        </h2>
+        <Button
+          variant="ghost"
+          size="iconSm"
+          aria-label="Como o ano de entrada é calculado"
+          aria-expanded={explicar}
+          onClick={() => setExplicar((v) => !v)}
+        >
+          <Info className="h-4 w-4" aria-hidden="true" />
+        </Button>
       </div>
 
       <div className="flex flex-wrap items-center gap-2">
@@ -223,11 +195,15 @@ export function IdadeEstoque() {
         <div className="space-y-1.5 rounded-xl bg-muted p-4 text-sm text-muted-foreground">
           <p>
             Óculos de hoje, nas duas lojas e nas malas. O ano é o da nota de compra: de cada
-            produto, as peças que sobraram são as das compras mais recentes.
+            referência, as unidades que sobraram são as das compras mais recentes.
+          </p>
+          <p>
+            Peça é a referência com a cor; unidade é a quantidade. O Ciclone registra a compra sem a
+            cor, então cada peça conta uma vez só, no ano da compra mais recente da referência.
           </p>
           <p>
             "Sem compra registrada" é estoque que entrou por acerto de inventário ou antes de 2021,
-            quando o Ciclone começou. Produto com saldo negativo fica fora.
+            quando o Ciclone começou. Referência com saldo negativo fica fora.
           </p>
         </div>
       )}
@@ -237,50 +213,43 @@ export function IdadeEstoque() {
           <thead className="bg-muted/40 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
             <tr>
               <th className="px-4 py-3 text-left">Entrou em</th>
-              {marcas.map((m) => (
-                <th key={m} className="whitespace-nowrap px-3 py-3 text-right">
-                  {m}
-                </th>
-              ))}
-              <th className="border-l px-3 py-3 text-right">Peças</th>
-              <th className="px-3 py-3 text-right">%</th>
-              <th className="px-4 py-3 text-right">{preco === 'custo' ? 'Custo' : 'Venda'}</th>
+              <th className="px-3 py-3 text-right">Peças</th>
+              <th className="px-3 py-3 text-right">Unidades</th>
+              <th className="px-3 py-3 text-right">% das unidades</th>
+              <th className="border-l px-3 py-3 text-right">Custo</th>
+              <th className="px-4 py-3 text-right">Preço de venda</th>
             </tr>
           </thead>
           <tbody>
-            {linhas.map((l) => (
-              <tr
-                key={l.chave}
-                className={`border-t border-border/60 ${l.chave === 'sem_compra' ? 'text-muted-foreground' : ''}`}
-              >
-                <td className="px-4 py-2.5 font-medium">{l.rotulo}</td>
-                {marcas.map((m) => (
-                  <td key={m} className={celula}>
-                    {l.porMarca.get(m) ? fmt(l.porMarca.get(m) ?? 0) : '—'}
-                  </td>
-                ))}
-                <td className={`${celula} border-l font-semibold`}>{fmt(l.pecas)}</td>
-                <td className={celula}>{pct(l.pecas)}</td>
-                <td className={`${celula} px-4`}>{reais(l[preco])}</td>
-              </tr>
-            ))}
-            <tr className="border-t-2 bg-muted/40 font-semibold">
-              <td className="px-4 py-2.5">Total</td>
-              {marcas.map((m) => (
-                <td key={m} className={celula}>
-                  {fmt(pesoMarca.get(m) ?? 0)}
+            {linhas.length === 0 ? (
+              <tr>
+                <td colSpan={6} className="px-4 py-6 text-center text-muted-foreground">
+                  Nada nesse recorte.
                 </td>
-              ))}
-              <td className={`${celula} border-l`}>{fmt(total.pecas)}</td>
-              <td className={celula}>{pct(total.pecas)}</td>
-              <td className={`${celula} px-4`}>{reais(total[preco])}</td>
-            </tr>
+              </tr>
+            ) : (
+              linhas.map(([ano, l]) => (
+                <tr
+                  key={ano}
+                  className={`border-t border-border/60 ${ano === SEM_COMPRA ? 'text-muted-foreground' : ''}`}
+                >
+                  <td className="px-4 py-2.5 font-medium">{rotuloAno(ano)}</td>
+                  {colunas(l)}
+                </tr>
+              ))
+            )}
+            {linhas.length > 1 && (
+              <tr className="border-t-2 bg-muted/40 font-semibold">
+                <td className="px-4 py-2.5">Total</td>
+                {colunas(total)}
+              </tr>
+            )}
           </tbody>
         </table>
       </div>
       <p className="text-xs text-muted-foreground">
-        Em peças de óculos. Custo e preço de venda são os do cadastro de hoje. O % é sobre o estoque
-        inteiro ({fmt(estoqueTodo)} peças).
+        Óculos. Custo e preço de venda são os do cadastro de hoje. O % é sobre as {fmt(estoqueTodo)}{' '}
+        unidades do estoque inteiro.
       </p>
     </section>
   );

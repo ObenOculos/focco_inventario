@@ -1,8 +1,4 @@
 import type { LugarFocco, MarcaMesFocco, MotivoEstoque } from '@/hooks/useFoccoMesQuery';
-import { fmt } from '@/lib/formatoEstoque';
-import { reais } from '@/lib/faturamentoFocco';
-
-export type Unidade = 'pecas' | 'reais';
 
 /**
  * A mesma marca com os números em R$ (a custo de depósito) no lugar das peças: o resto da
@@ -18,8 +14,6 @@ export function emReais(m: MarcaMesFocco): MarcaMesFocco {
     saidas: motivos(m.saidas),
   };
 }
-
-export const formatador = (u: Unidade) => (u === 'reais' ? reais : fmt);
 
 export const LUGARES: { lugar: LugarFocco; rotulo: string }[] = [
   { lugar: 'focco02', rotulo: 'na Focco 02' },

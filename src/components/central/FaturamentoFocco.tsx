@@ -180,7 +180,7 @@ export function FaturamentoFocco() {
               onClick={() => abrirNotas('Custo do que foi vendido', dados.faturadas)}
             />
             <Bloco
-              rotulo="Peças"
+              rotulo="Unidades"
               valor={fmt(dados.soma.pecas)}
               unidade="óculos"
               apoio={
@@ -188,7 +188,7 @@ export function FaturamentoFocco() {
                   ? `média ${reais(dados.soma.valor / dados.soma.pecas)} por peça`
                   : 'nenhuma peça'
               }
-              onClick={() => abrirNotas('Peças vendidas', dados.faturadas)}
+              onClick={() => abrirNotas('Unidades vendidas', dados.faturadas)}
             />
             <Bloco
               rotulo="Recebido"
@@ -256,14 +256,14 @@ function Explicacao() {
       <p>
         <b className="text-foreground">Venda</b>: notas de venda do Ciclone que geram financeiro,
         sem as canceladas. É a conta da planilha “Resumo Gerencial”: Core é a coleção CORE EYES,
-        OB+PW é o resto. Custo e peças são dessas mesmas notas; o custo é o que a nota guardou no
+        OB+PW é o resto. Custo e unidades são dessas mesmas notas; o custo é o que a nota guardou no
         dia da venda.
       </p>
       <p>
         <b className="text-foreground">Bloco junto da nota</b> é a outra parte de uma nota fiscal
-        (operação “bloco 50%”): mesmo cliente e mesmas peças. O valor soma; peças e custo contam uma
-        vez, na nota. <b className="text-foreground">Sem financeiro</b> (operação 51027) fica fora
-        da venda, como na planilha.
+        (operação “bloco 50%”): mesmo cliente e mesmas unidades. O valor soma; unidades e custo
+        contam uma vez, na nota. <b className="text-foreground">Sem financeiro</b> (operação 51027)
+        fica fora da venda, como na planilha.
       </p>
       <p>
         <b className="text-foreground">Recebido</b>: títulos pagos no período, em dinheiro, PIX,
@@ -401,7 +401,7 @@ function TresNumeros({
   );
   return (
     <span className="flex flex-col gap-0.5 border-t pt-1.5 text-xs">
-      {item('Peças', pecas === null ? '—' : fmt(pecas))}
+      {item('Unidades', pecas === null ? '—' : fmt(pecas))}
       {item('Custo', custo === null ? '—' : reais(custo))}
       {item('Documentos', fmt(documentos))}
     </span>
@@ -504,7 +504,7 @@ const VALOR_REP: Record<CampoRep, (l: LinhaRepresentante) => string | number> = 
 
 const ORDENS_CELULAR: { valor: CampoRep; rotulo: string }[] = [
   { valor: 'valor', rotulo: 'Venda' },
-  { valor: 'pecas', rotulo: 'Peças' },
+  { valor: 'pecas', rotulo: 'Unidades' },
   { valor: 'recebido', rotulo: 'Recebido' },
 ];
 
@@ -588,7 +588,7 @@ function Representantes({
                   <span className="font-bold tabular-nums">{reais(l.valor)}</span>
                 </span>
                 <span className="block text-xs text-muted-foreground tabular-nums">
-                  {fmt(l.pecas)} peças · custo {reais(l.custo)} · recebeu {reais(l.recebido)}
+                  {fmt(l.pecas)} unidades · custo {reais(l.custo)} · recebeu {reais(l.recebido)}
                 </span>
               </button>
             </li>
@@ -626,7 +626,7 @@ function Representantes({
                 alinhamento="right"
               />
               <CabecalhoOrdenavel
-                rotulo="Peças Core"
+                rotulo="Unidades Core"
                 campo="pecasCore"
                 ordenacao={ordem}
                 onOrdenar={onOrdenar}
@@ -640,7 +640,7 @@ function Representantes({
                 alinhamento="right"
               />
               <CabecalhoOrdenavel
-                rotulo="Peças"
+                rotulo="Unidades"
                 campo="pecas"
                 ordenacao={ordem}
                 onOrdenar={onOrdenar}
@@ -725,7 +725,7 @@ function Representantes({
         </Table>
       </div>
       <p className="text-xs text-muted-foreground">
-        As quatro primeiras colunas são as do Resumo Gerencial. Peças conta todos os óculos
+        As quatro primeiras colunas são as do Resumo Gerencial. Unidades conta todos os óculos
         vendidos. Clique num representante para ver as notas dele. Recebido é pelo representante do
         título.
       </p>
@@ -798,7 +798,7 @@ function ComoFoiFaturado({
             <TableRow>
               <TableHead className="font-semibold">Forma</TableHead>
               <TableHead className="text-right font-semibold">Venda</TableHead>
-              <TableHead className="text-right font-semibold">Peças</TableHead>
+              <TableHead className="text-right font-semibold">Unidades</TableHead>
               <TableHead className="text-right font-semibold">Custo</TableHead>
               <TableHead className="text-right font-semibold">Documentos</TableHead>
             </TableRow>
@@ -811,7 +811,7 @@ function ComoFoiFaturado({
                   <>
                     {l.rotulo}
                     <span className="block text-xs text-muted-foreground">
-                      peças e custo contam na nota
+                      unidades e custo contam na nota
                     </span>
                   </>
                 ) : (
