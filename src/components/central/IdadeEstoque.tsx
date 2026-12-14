@@ -65,20 +65,45 @@ function montar(idade: IdadeFocco[]) {
   return { linhas: [...linhas.values()].sort((a, b) => a.ordem - b.ordem), marcas, pesoMarca };
 }
 
+const TODOS = 'todos';
+
 export function IdadeEstoque() {
   const consulta = useFoccoMesQuery();
   const [preco, setPreco] = useState<Preco>('custo');
   const [explicar, setExplicar] = useState(false);
+  // O Fábio gosta de escolher o recorte (14/12/2026): ano e marca filtram a tabela inteira.
+  const [ano, setAno] = useState<string>(TODOS);
+  const [marca, setMarca] = useState<string>(TODOS);
   const idade = consulta.data?.idade;
   if (!idade?.length) return null;
 
-  const { linhas, marcas, pesoMarca } = montar(idade);
+  const atual = new Date().getFullYear();
+  const geral = montar(idade);
+  const opcoesAno = [
+    { valor: TODOS, rotulo: 'Todos' },
+    ...geral.linhas.map((l) => ({
+      valor: l.chave,
+      rotulo: l.chave === 'sem_compra' ? 'Sem compra' : l.rotulo,
+    })),
+  ];
+  const opcoesMarca = [
+    { valor: TODOS, rotulo: 'Todas' },
+    ...geral.marcas.map((m) => ({ valor: m, rotulo: m })),
+  ];
+  const recorte = idade.filter(
+    (x) =>
+      (ano === TODOS || faixa(x.ano, atual).chave === ano) && (marca === TODOS || x.marca === marca)
+  );
+  const { linhas, marcas, pesoMarca } = montar(recorte);
   const total = linhas.reduce(
     (t, l) => ({ pecas: t.pecas + l.pecas, custo: t.custo + l.custo, venda: t.venda + l.venda }),
     { pecas: 0, custo: 0, venda: 0 }
   );
+  // O % é sempre do estoque inteiro: com filtro, ele diz quanto aquele recorte pesa.
+  const estoqueTodo = idade.reduce((t, x) => t + x.pecas, 0);
   const celula = 'px-3 py-2.5 text-right tabular-nums';
-  const pct = (n: number) => (total.pecas ? `${Math.round((100 * n) / total.pecas)}%` : '—');
+  const pct = (n: number) => (estoqueTodo ? `${Math.round((100 * n) / estoqueTodo)}%` : '—');
+  const filtrado = ano !== TODOS || marca !== TODOS;
 
   return (
     <section aria-labelledby="idade-estoque" className="space-y-3 rounded-2xl border bg-card p-5">
@@ -104,6 +129,23 @@ export function IdadeEstoque() {
           valor={preco}
           onValor={setPreco}
         />
+      </div>
+
+      <div className="flex flex-wrap items-center gap-2">
+        <Segmentado<string> nome="Ano de entrada" opcoes={opcoesAno} valor={ano} onValor={setAno} />
+        <Segmentado<string> nome="Marca" opcoes={opcoesMarca} valor={marca} onValor={setMarca} />
+        {filtrado && (
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={() => {
+              setAno(TODOS);
+              setMarca(TODOS);
+            }}
+          >
+            Limpar filtros
+          </Button>
+        )}
       </div>
 
       {explicar && (
@@ -159,14 +201,15 @@ export function IdadeEstoque() {
                 </td>
               ))}
               <td className={`${celula} border-l`}>{fmt(total.pecas)}</td>
-              <td className={celula}>100%</td>
+              <td className={celula}>{pct(total.pecas)}</td>
               <td className={`${celula} px-4`}>{reais(total[preco])}</td>
             </tr>
           </tbody>
         </table>
       </div>
       <p className="text-xs text-muted-foreground">
-        Em peças de óculos. Custo e preço de venda são os do cadastro de hoje.
+        Em peças de óculos. Custo e preço de venda são os do cadastro de hoje. O % é sobre o estoque
+        inteiro ({fmt(estoqueTodo)} peças).
       </p>
     </section>
   );
