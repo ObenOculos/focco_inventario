@@ -64,6 +64,9 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import { Segmentado } from '@/components/comparativo/Segmentado';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { CabecalhoOrdenavel } from '@/components/CabecalhoOrdenavel';
+import { alternarOrdem, type Ordenacao } from '@/lib/ordenacao';
 import { Pagination } from '@/components/Pagination';
 import { TableSkeleton } from '@/components/skeletons/TableSkeleton';
 import { StatusInventarioBadge, rotuloStatusInventario } from '@/components/StatusInventarioBadge';
@@ -117,6 +120,43 @@ type Modo = 'contagens' | 'movimento';
 /** A linha com as notas dela por extenso: é o que a busca por número de nota lê. */
 type LinhaTela = LinhaExibida & { notas?: string };
 type Recorte = 'diferencas' | 'remessa' | 'retorno' | 'tudo';
+/** As três leituras do detalhe, em abas (pedido de 14/12/2026: a página estava comprida demais). */
+type AbaDetalhe = 'pecas' | 'marcas' | 'notas';
+type CampoPeca =
+  | 'produto'
+  | 'anterior'
+  | 'remessa'
+  | 'venda'
+  | 'retorno'
+  | 'deveria'
+  | 'contou'
+  | 'diferenca';
+
+const VALOR_PECA: Record<CampoPeca, (l: LinhaExibida) => string | number> = {
+  produto: (l) => l.codigo_auxiliar,
+  anterior: (l) => l.quantidade_a,
+  remessa: (l) => l.remessa,
+  venda: (l) => l.venda,
+  retorno: (l) => l.retorno,
+  deveria: (l) => l.esperado,
+  contou: (l) => l.quantidade_b,
+  diferenca: (l) => l.diferenca,
+};
+
+/** A ordem de leitura do gerente (`ordenar`): faltas, sobras, o que bateu. */
+const ORDEM_PADRAO: Ordenacao<CampoPeca | 'padrao'> = { campo: 'padrao', direcao: 'asc' };
+
+/** Diferença começa na maior FALTA (o número mais negativo); o resto, no maior número. */
+const INICIO_PECA: Record<CampoPeca, 'asc' | 'desc'> = {
+  produto: 'asc',
+  anterior: 'desc',
+  remessa: 'desc',
+  venda: 'desc',
+  retorno: 'desc',
+  deveria: 'desc',
+  contou: 'desc',
+  diferenca: 'asc',
+};
 
 // Referências estáveis: `?? new Map()` criaria um mapa novo a cada render e faria os
 // useMemo de baixo recalcularem sempre.
@@ -210,6 +250,10 @@ export function ConferirContagem({
   const [devolvendo, setDevolvendo] = useState(false);
   const [motivo, setMotivo] = useState('');
   const [revertendo, setRevertendo] = useState(false);
+  const [abaDetalhe, setAbaDetalhe] = useState<AbaDetalhe>('pecas');
+  const [explicar, setExplicar] = useState(false);
+  /** `padrao` = a ordem de leitura do gerente (`ordenar`): faltas, sobras, o que bateu. */
+  const [ordem, setOrdem] = useState<Ordenacao<CampoPeca | 'padrao'>>(ORDEM_PADRAO);
 
   // Abre na contagem pedida pelo link, senão na que espera aprovação, senão na mais
   // recente — e compara com a imediatamente anterior, o par que o gerente quer quase sempre.
@@ -275,7 +319,10 @@ export function ConferirContagem({
         ? janelaDeReconciliacao(diaIso(anterior.data_inventario), diaIso(atual.data_inventario))
         : atual && partidaVazia
           ? // Mala vazia: o ano da contagem final inteiro, como a planilha do Python.
-            { de: `${diaIso(atual.data_inventario).slice(0, 4)}-01-01`, ate: diaIso(atual.data_inventario) }
+            {
+              de: `${diaIso(atual.data_inventario).slice(0, 4)}-01-01`,
+              ate: diaIso(atual.data_inventario),
+            }
           : null,
     [anterior, atual, partidaVazia]
   );
@@ -330,13 +377,15 @@ export function ConferirContagem({
   );
 
   const carregandoMovimento =
-    comMovimento &&
-    (consultaRegras.isLoading || consultaMov.isLoading || consultaFichas.isLoading);
+    comMovimento && (consultaRegras.isLoading || consultaMov.isLoading || consultaFichas.isLoading);
   const erroMovimento = comMovimento ? (consultaRegras.error ?? consultaMov.error) : null;
   // Data inválida no meio da digitação: sem isto a tela mostraria "deveria = tinha",
   // como se não houvesse remessa nem venda.
   const pronto =
-    !comparacao.isLoading && !carregandoMovimento && !erroMovimento && !(comMovimento && periodoInvalido);
+    !comparacao.isLoading &&
+    !carregandoMovimento &&
+    !erroMovimento &&
+    !(comMovimento && periodoInvalido);
 
   const editavel = ehAguardando(atual?.status);
   const totalEdicoes = Object.keys(edicoes).length;
@@ -381,10 +430,26 @@ export function ConferirContagem({
   );
   const porMarca = useMemo(() => {
     const grupos = new Map<string, LinhaMarca>();
-    const total: LinhaMarca = { marca: 'Total', tinha: 0, remessa: 0, venda: 0, retorno: 0, deveria: 0, contou: 0 };
+    const total: LinhaMarca = {
+      marca: 'Total',
+      tinha: 0,
+      remessa: 0,
+      venda: 0,
+      retorno: 0,
+      deveria: 0,
+      contou: 0,
+    };
     for (const l of semMarca) {
       const nomeMarca = categoriaDa(l, 'marca');
-      const g = grupos.get(nomeMarca) ?? { marca: nomeMarca, tinha: 0, remessa: 0, venda: 0, retorno: 0, deveria: 0, contou: 0 };
+      const g = grupos.get(nomeMarca) ?? {
+        marca: nomeMarca,
+        tinha: 0,
+        remessa: 0,
+        venda: 0,
+        retorno: 0,
+        deveria: 0,
+        contou: 0,
+      };
       const contou = edicoes[l.codigo_auxiliar] ?? l.quantidade_b;
       for (const alvo of [g, total]) {
         alvo.tinha += l.quantidade_a;
@@ -461,8 +526,25 @@ export function ConferirContagem({
             : daMarca,
     [daMarca, recorteAtivo, remessasAbertas, retornosAbertos]
   );
+  // Ordena pelo número GRAVADO, como `ordenar`: corrigir uma linha não a faz pular de lugar.
+  const ordenadas = useMemo(() => {
+    if (ordem.campo === 'padrao') return visiveis;
+    const f = VALOR_PECA[ordem.campo];
+    const sinal = ordem.direcao === 'asc' ? 1 : -1;
+    return [...visiveis].sort((a, b) => {
+      const x = f(a);
+      const y = f(b);
+      return (
+        (typeof x === 'number' && typeof y === 'number'
+          ? x - y
+          : String(x).localeCompare(String(y), 'pt-BR')) * sinal
+      );
+    });
+  }, [visiveis, ordem]);
+  const onOrdenar = (c: CampoPeca | 'padrao') =>
+    setOrdem((o) => (c === 'padrao' ? ORDEM_PADRAO : alternarOrdem(o, c, INICIO_PECA[c])));
   const paginacao = usePagination({
-    data: visiveis,
+    data: ordenadas,
     itemsPerPage: 50,
     searchTerm: busca,
     searchFields: CAMPOS_BUSCA,
@@ -499,17 +581,25 @@ export function ConferirContagem({
   const notasRetornoDepois = juntarPorNota(
     (consultaNotasDepois.data ?? SEM_NOTAS).filter((n) => n.tipo === 'retorno')
   );
+  // `janelaDepois` é objeto novo a cada render; o que importa ao memo é existir ou não.
+  const semJanelaDepois = !janelaDepois;
   const perguntas = useMemo(() => {
     if (!temProvisoria) return perguntasIniciais;
-    const notasDepois = !janelaDepois
+    const notasDepois = semJanelaDepois
       ? SEM_NOTAS_DEPOIS
       : consultaDepois.data && new Map(consultaDepois.data.map((m) => [m.key, m] as const));
     return notasDepois
       ? perguntasDaMala(todas, rotuloAtual, { edicoes, notasDepois })
       : perguntasIniciais.filter((p) => !p.provisoria);
-    // `janelaDepois` é objeto novo a cada render; o que importa é existir ou não.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [temProvisoria, perguntasIniciais, !janelaDepois, consultaDepois.data, todas, rotuloAtual, edicoes]);
+  }, [
+    temProvisoria,
+    perguntasIniciais,
+    semJanelaDepois,
+    consultaDepois.data,
+    todas,
+    rotuloAtual,
+    edicoes,
+  ]);
   const editar = (l: LinhaExibida, valor: number) => {
     const qtd = Math.max(0, Math.floor(Number.isFinite(valor) ? valor : 0));
     setEdicoes((prev) => {
@@ -681,7 +771,8 @@ export function ConferirContagem({
       }));
       const ws = XLSX.utils.json_to_sheet(linhasPlanilha);
       ws['!cols'] = Object.keys(linhasPlanilha[0]).map((k) => ({
-        wch: k === 'Produto' || k === 'Notas' ? 40 : k === 'Código' ? 16 : Math.max(10, k.length + 2),
+        wch:
+          k === 'Produto' || k === 'Notas' ? 40 : k === 'Código' ? 16 : Math.max(10, k.length + 2),
       }));
       const wb = XLSX.utils.book_new();
       XLSX.utils.book_append_sheet(wb, ws, movimentoNaTela ? 'Deveria x contou' : 'Contagens');
@@ -696,26 +787,67 @@ export function ConferirContagem({
   };
 
   const ocupado = gravando !== null;
+  const temMarcas = pronto && temBase && porMarca.linhas.length > 0;
+  const quantasNotas = useMemo(() => juntarPorNota(notasDoPeriodo).length, [notasDoPeriodo]);
+  const temNotas = movimentoNaTela && quantasNotas > 0;
+  // Trocar de modo ou de contagem pode sumir com a aba aberta: volta às peças.
+  const abaAtiva: AbaDetalhe =
+    (abaDetalhe === 'marcas' && !temMarcas) || (abaDetalhe === 'notas' && !temNotas)
+      ? 'pecas'
+      : abaDetalhe;
 
   return (
     <div className="space-y-6">
-      {/* O que comparar. Três perguntas, cada uma com rótulo: de onde parte, até onde
-          vai e — no modo remessa/venda — de quando a quando contam as notas. O período
-          das notas vem preenchido com o automático e pode ser digitado. */}
+      {/* O que comparar, numa faixa só: a contagem (a fita, de onde o gerente escolhe), contra
+          o quê e de quando a quando contam as notas. A explicação longa mora no ⓘ. */}
       <Card>
-        <CardContent className="space-y-4 p-5">
-          <Segmentado<Modo>
-            nome="Forma de comparar"
-            valor={modo}
-            onValor={setModo}
-            opcoes={[
-              { valor: 'movimento', rotulo: 'Deveria ter × contou' },
-              { valor: 'contagens', rotulo: 'Uma contagem × outra' },
-            ]}
-          />
+        <CardContent className="space-y-3 p-4">
+          <div className="space-y-1.5">
+            <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+              Contagens de {nome.split(' ')[0]} · {fmt(contagens.length)}
+            </p>
+            <ul className="flex gap-2 overflow-x-auto pb-1">
+              {contagens.map((c) => {
+                const aberta = c.id === idAtual;
+                return (
+                  <li key={c.id} className="shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => !aberta && trocarAtual(c.id)}
+                      // Com correção não salva, trocar perderia a digitação em silêncio.
+                      disabled={totalEdicoes > 0 && !aberta}
+                      aria-pressed={aberta}
+                      className={`flex flex-col items-start gap-1 rounded-xl border px-3 py-2 text-left transition-colors hover:border-primary/50 disabled:pointer-events-none disabled:opacity-50 ${
+                        aberta ? 'border-2 border-primary bg-primary/5' : 'border-border/80 bg-card'
+                      }`}
+                    >
+                      <span className="font-semibold tabular-nums">
+                        {diaLongo(c.data_inventario)}
+                      </span>
+                      <StatusInventarioBadge status={c.status} />
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+            {totalEdicoes > 0 && (
+              <p className="text-xs text-warning-strong">
+                Salve ou desfaça as correções para trocar de contagem.
+              </p>
+            )}
+          </div>
 
-          <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-[auto_auto_1fr]">
-            <Campo rotulo="Parte da contagem de">
+          <div className="flex flex-wrap items-end gap-x-4 gap-y-3 border-t pt-3">
+            <Segmentado<Modo>
+              nome="Forma de comparar"
+              valor={modo}
+              onValor={setModo}
+              opcoes={[
+                { valor: 'movimento', rotulo: 'Deveria ter × contou' },
+                { valor: 'contagens', rotulo: 'Uma contagem × outra' },
+              ]}
+            />
+            <Campo rotulo="Contra a contagem de">
               <SeletorContagem
                 valor={idAnterior}
                 opcoes={candidatasAnterior}
@@ -725,17 +857,8 @@ export function ConferirContagem({
                 comMalaVazia
               />
             </Campo>
-            <Campo rotulo="Até a contagem de">
-              <SeletorContagem
-                valor={idAtual}
-                opcoes={contagens}
-                onValor={trocarAtual}
-                rotulo="Contagem final"
-                desabilitado={totalEdicoes > 0}
-              />
-            </Campo>
             {modo === 'movimento' && janela && (
-              <Campo rotulo="Remessas, vendas e retornos no período">
+              <Campo rotulo="Notas de">
                 <div className="flex flex-wrap items-center gap-2">
                   <Input
                     type="date"
@@ -761,20 +884,36 @@ export function ConferirContagem({
                 </div>
               </Campo>
             )}
+            <Button
+              variant="ghost"
+              size="icon"
+              aria-label="Como a conta é feita"
+              aria-expanded={explicar}
+              onClick={() => setExplicar((v) => !v)}
+            >
+              <Info className="h-4 w-4" />
+            </Button>
           </div>
 
-          <p className="flex items-start gap-1.5 text-xs text-muted-foreground">
-            <Info className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-            {modo === 'movimento'
-              ? periodoInvalido
-                ? 'A data inicial precisa ser antes da final.'
-                : periodo
-                  ? 'Período escolhido à mão. "Automático" volta para o dia seguinte à contagem de partida até a contagem final.'
-                  : partidaVazia
-                    ? 'Mala vazia: deveria ter = remessas − vendas − retornos do período. O período começa em 1º de janeiro; mude as datas se quiser outro.'
-                    : 'Deveria ter = contagem de partida + remessas − vendas − retornos do período. O período já vem do dia seguinte à contagem de partida até a contagem final; mude as datas se quiser outro.'
-              : 'Compara uma contagem com a outra, peça a peça, sem remessa nem venda.'}
-          </p>
+          {(explicar || (modo === 'movimento' && periodoInvalido)) && (
+            <p
+              className={`text-xs ${
+                modo === 'movimento' && periodoInvalido
+                  ? 'text-destructive-strong'
+                  : 'text-muted-foreground'
+              }`}
+            >
+              {modo === 'movimento'
+                ? periodoInvalido
+                  ? 'A data inicial precisa ser antes da final.'
+                  : periodo
+                    ? 'Período escolhido à mão. "Automático" volta para o dia seguinte à contagem de partida até a contagem final.'
+                    : partidaVazia
+                      ? 'Mala vazia: deveria ter = remessas − vendas − retornos do período. O período começa em 1º de janeiro; mude as datas se quiser outro.'
+                      : 'Deveria ter = contagem de partida + remessas − vendas − retornos do período. O período já vem do dia seguinte à contagem de partida até a contagem final; mude as datas se quiser outro.'
+                : 'Compara uma contagem com a outra, peça a peça, sem remessa nem venda.'}
+            </p>
+          )}
         </CardContent>
       </Card>
 
@@ -851,34 +990,76 @@ export function ConferirContagem({
         </Alert>
       )}
 
-      {/* A resposta numa frase, antes de qualquer número solto. */}
-      {movimentoNaTela && janela && (
-        <p className="rounded-2xl border bg-card p-4 text-base leading-relaxed">
-          De <strong>{format(new Date(`${janela.de}T12:00:00`), 'dd/MM')}</strong> a{' '}
-          <strong>{format(new Date(`${janela.ate}T12:00:00`), 'dd/MM')}</strong>, {nome.split(' ')[0]}{' '}
-          recebeu <strong className="tabular-nums">{fmt(porMarca.total.remessa)}</strong>, vendeu{' '}
-          <strong className="tabular-nums">{fmt(porMarca.total.venda)}</strong> e devolveu{' '}
-          <strong className="tabular-nums">{fmt(porMarca.total.retorno)}</strong> unidades. Deveria ter{' '}
-          <strong className="tabular-nums">{fmt(porMarca.total.deveria)}</strong> e contou{' '}
-          <strong className="tabular-nums">{fmt(porMarca.total.contou)}</strong>
-          {porMarca.total.contou !== porMarca.total.deveria && (
-            <>
-              {' '}(
-              <span
-                className={`font-bold tabular-nums ${
-                  porMarca.total.contou < porMarca.total.deveria
-                    ? 'text-destructive-strong'
-                    : 'text-warning-strong'
-                }`}
-              >
-                {comSinal(porMarca.total.contou - porMarca.total.deveria)}
-              </span>
-              )
-            </>
+      {/* A resposta: a frase do período em cima, os quatro números que dizem "a mala está
+          certa?" embaixo, num cartão só. */}
+      <Card>
+        <CardContent className="space-y-4 p-5">
+          {movimentoNaTela && janela && (
+            <p className="text-sm text-muted-foreground">
+              De{' '}
+              <strong className="text-foreground">
+                {format(new Date(`${janela.de}T12:00:00`), 'dd/MM')}
+              </strong>{' '}
+              a{' '}
+              <strong className="text-foreground">
+                {format(new Date(`${janela.ate}T12:00:00`), 'dd/MM')}
+              </strong>
+              , {nome.split(' ')[0]} recebeu{' '}
+              <strong className="tabular-nums text-foreground">
+                {fmt(porMarca.total.remessa)}
+              </strong>
+              , vendeu{' '}
+              <strong className="tabular-nums text-foreground">{fmt(porMarca.total.venda)}</strong>{' '}
+              e devolveu{' '}
+              <strong className="tabular-nums text-foreground">
+                {fmt(porMarca.total.retorno)}
+              </strong>{' '}
+              unidades.
+            </p>
           )}
-          .
-        </p>
-      )}
+          <div className="grid grid-cols-2 gap-x-4 gap-y-5 xl:grid-cols-4">
+            <Numero
+              rotulo={`Contou ${rotuloAtual}`}
+              valor={pronto ? fmt(resumo.contou) : null}
+              apoio="unidades"
+            />
+            <Numero
+              rotulo={movimentoNaTela ? 'Deveria ter' : `Tinha ${rotuloAnterior}`}
+              valor={pronto ? (temBase ? fmt(resumo.base) : '—') : null}
+              apoio={temBase ? 'unidades' : 'sem contagem anterior'}
+            />
+            <Numero
+              rotulo="Diferença"
+              valor={pronto ? (temBase ? comSinal(resumo.contou - resumo.base) : '—') : null}
+              tom={
+                !pronto || !temBase || resumo.contou === resumo.base
+                  ? undefined
+                  : resumo.contou < resumo.base
+                    ? 'falta'
+                    : 'sobra'
+              }
+              apoio={
+                temBase
+                  ? `faltam ${fmt(resumo.faltam)} · sobram ${fmt(resumo.sobram)} unidades${
+                      resumo.valorFalta > 0 ? ` · ${reais(resumo.valorFalta)} em falta` : ''
+                    }`
+                  : undefined
+              }
+            />
+            <Numero
+              rotulo="Bateu"
+              valor={
+                pronto
+                  ? temBase && resumo.produtos > 0
+                    ? `${Math.round((resumo.bateu / resumo.produtos) * 100)}%`
+                    : '—'
+                  : null
+              }
+              apoio={temBase ? `${fmt(resumo.bateu)} de ${pecas(resumo.produtos)}` : undefined}
+            />
+          </div>
+        </CardContent>
+      </Card>
 
       <PerguntaRepresentante nome={nome} telefone={telefone} perguntas={perguntas} />
 
@@ -946,7 +1127,10 @@ export function ConferirContagem({
               <p className="text-sm tabular-nums">
                 {notasRetornoDepois.length === 1 ? 'Nota' : 'Notas'}:{' '}
                 {notasRetornoDepois
-                  .map((n) => `${n.nota} (${diaDaNota(n.data)}, loja ${n.loja}, ${fmt(n.quantidade)} un)`)
+                  .map(
+                    (n) =>
+                      `${n.nota} (${diaDaNota(n.data)}, loja ${n.loja}, ${fmt(n.quantidade)} un)`
+                  )
                   .join(' · ')}
               </p>
             )}
@@ -954,307 +1138,353 @@ export function ConferirContagem({
         </Alert>
       )}
 
-      {/* Os quatro números que respondem "a mala está certa?". */}
-      <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
-        <Numero
-          rotulo={`Contou ${rotuloAtual}`}
-          valor={pronto ? fmt(resumo.contou) : null}
-          apoio="unidades"
-        />
-        <Numero
-          rotulo={movimentoNaTela ? 'Deveria ter' : `Tinha ${rotuloAnterior}`}
-          valor={pronto ? (temBase ? fmt(resumo.base) : '—') : null}
-          apoio={temBase ? 'unidades' : 'sem contagem anterior'}
-        />
-        <Numero
-          rotulo="Diferença"
-          valor={pronto ? (temBase ? comSinal(resumo.contou - resumo.base) : '—') : null}
-          tom={
-            !pronto || !temBase || resumo.contou === resumo.base
-              ? undefined
-              : resumo.contou < resumo.base
-                ? 'falta'
-                : 'sobra'
-          }
-          apoio={
-            temBase
-              ? `faltam ${fmt(resumo.faltam)} · sobram ${fmt(resumo.sobram)} unidades${
-                  resumo.valorFalta > 0 ? ` · ${reais(resumo.valorFalta)} em falta` : ''
-                }`
-              : undefined
-          }
-        />
-        <Numero
-          rotulo="Bateu"
-          valor={
-            pronto
-              ? temBase && resumo.produtos > 0
-                ? `${Math.round((resumo.bateu / resumo.produtos) * 100)}%`
-                : '—'
-              : null
-          }
-          apoio={temBase ? `${fmt(resumo.bateu)} de ${pecas(resumo.produtos)}` : undefined}
-        />
-      </div>
+      {/* O detalhe, em abas: a página empilhava marca, notas e peças, e a tabela de peças
+          (o trabalho de verdade) ficava lá embaixo. Clicar numa marca ou numa nota leva às
+          peças já recortadas. */}
+      <Tabs value={abaAtiva} onValueChange={(v) => setAbaDetalhe(v as AbaDetalhe)}>
+        <TabsList className="flex-wrap">
+          <TabsTrigger value="pecas">
+            Peças{pronto && temBase ? ` · ${fmt(comDiferenca)} com diferença` : ''}
+          </TabsTrigger>
+          {temMarcas && <TabsTrigger value="marcas">Por marca</TabsTrigger>}
+          {temNotas && <TabsTrigger value="notas">Notas · {fmt(quantasNotas)}</TabsTrigger>}
+        </TabsList>
 
-      {pronto && temBase && porMarca.linhas.length > 0 && (
-        <ResumoPorMarca
-          linhas={porMarca.linhas}
-          total={porMarca.total}
-          comMovimento={movimentoNaTela}
-          rotuloAnterior={rotuloAnterior}
-          rotuloAtual={rotuloAtual}
-          marca={marca}
-          onMarca={(m) =>
-            // Trocar de marca solta tipo/subtipo/grupo que talvez nem existam na nova.
-            setSelecao((s) => ({ ...s, marca: s.marca === m ? null : m }))
-          }
-        />
-      )}
-
-      {movimentoNaTela && (
-        <NotasDaMala
-          itens={notasDoPeriodo}
-          notaAberta={busca}
-          onNota={(numero) => {
-            setBusca((atual) => (atual === numero ? '' : numero));
-            // A nota pode ser só de peças que bateram: em "Diferenças" a lista viria vazia.
-            setRecorte('tudo');
-          }}
-        />
-      )}
-
-      {/* A tabela. */}
-      <Card>
-        <CardContent className="space-y-4 p-5">
-          <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
-            <div className="flex flex-wrap items-center gap-2">
-              <Segmentado<Recorte>
-                nome="Linhas exibidas"
-                valor={recorteAtivo}
-                onValor={setRecorte}
-                opcoes={[
-                  { valor: 'diferencas', rotulo: `Só diferenças · ${fmt(comDiferenca)}` },
-                  ...(movimentoNaTela && remessasAbertas.length > 0
-                    ? [
-                        {
-                          valor: 'remessa' as const,
-                          rotulo: `Remessa a conferir · ${fmt(remessasAbertas.length)}`,
-                        },
-                      ]
-                    : []),
-                  ...(movimentoNaTela && retornosAbertos.length > 0
-                    ? [
-                        {
-                          valor: 'retorno' as const,
-                          rotulo: `Retorno ainda na mala · ${fmt(retornosAbertos.length)}`,
-                        },
-                      ]
-                    : []),
-                  { valor: 'tudo', rotulo: `Tudo · ${fmt(daMarca.length)}` },
-                ]}
-              />
-              {atual && <StatusInventarioBadge status={atual.status} />}
-              {temSelecao(selecao) && (
-                <Button variant="ghost" size="sm" onClick={() => setSelecao(SELECAO_VAZIA)}>
-                  <X className="mr-1.5 h-3.5 w-3.5" aria-hidden="true" />
-                  Limpar filtros
-                </Button>
-              )}
-            </div>
-            <div className="flex flex-wrap items-center gap-2">
-              <div className="relative min-w-0 flex-1 lg:w-72 lg:flex-none">
-                <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-                <Input
-                  value={busca}
-                  onChange={(e) => setBusca(e.target.value)}
-                  placeholder="Buscar código, produto ou nota"
-                  aria-label="Buscar código, produto ou nota"
-                  className="pl-9"
-                />
-              </div>
-              <Button
-                variant="outline"
-                onClick={exportar}
-                disabled={!pronto || exportando || todas.length === 0}
-              >
-                <Download className="mr-1.5 h-4 w-4" />
-                Excel
-              </Button>
-              {atual && (
-                <DropdownMenu>
-                  <DropdownMenuTrigger asChild>
-                    <Button variant="outline" size="icon" aria-label="Mais ações da contagem">
-                      <MoreHorizontal className="h-4 w-4" />
-                    </Button>
-                  </DropdownMenuTrigger>
-                  <DropdownMenuContent align="end">
-                    {atual.status === 'aprovado' && (
-                      <DropdownMenuItem onSelect={() => setRevertendo(true)}>
-                        <Undo2 className="mr-2 h-4 w-4" />
-                        Desfazer aprovação
-                      </DropdownMenuItem>
-                    )}
-                    {/* Juntar contagens em partes e excluir contagem são raros e
-                        destrutivos: continuam na tela completa, que já tem as travas. */}
-                    <DropdownMenuItem asChild>
-                      <Link to={`/conferencia?inventario=${atual.id}`}>
-                        Juntar ou excluir contagens
-                      </Link>
-                    </DropdownMenuItem>
-                  </DropdownMenuContent>
-                </DropdownMenu>
-              )}
-            </div>
-          </div>
-
-          {/* Marca › Tipo › Subtipo › Grupo, encadeados: escolher OBEN faz o Tipo oferecer
-              só o que existe dentro de OBEN. As mesmas colunas da planilha. */}
-          <div className="flex flex-wrap items-center gap-2">
-            <FiltroCategorias
-              linhas={todas}
-              selecao={selecao}
-              onSelecao={setSelecao}
-              comSeparador={false}
-              quantidadeDa={(l: LinhaExibida) => l.quantidade_b}
-            />
-          </div>
-
-          {!pronto ? (
-            <div className="space-y-2">
-              {carregandoMovimento && (
-                <p className="text-xs text-muted-foreground">Buscando remessas, vendas e retornos no ERP…</p>
-              )}
-              <TableSkeleton columns={comMovimento ? 9 : 5} rows={8} />
-            </div>
-          ) : paginacao.totalItems === 0 ? (
-            <div className="flex flex-col items-center gap-3 py-10 text-center">
-              <Check className="h-11 w-11 text-muted-foreground/50" />
-              <p className="text-sm text-muted-foreground">
-                {busca
-                  ? 'Nada encontrado com essa busca.'
-                  : recorteAtivo === 'diferencas'
-                    ? 'Nenhuma diferença. Tudo bateu.'
-                    : 'Nenhuma peça nesta comparação.'}
-              </p>
-              {busca ? (
-                <Button variant="outline" onClick={() => setBusca('')}>
-                  Limpar busca
-                </Button>
-              ) : recorteAtivo === 'diferencas' && todas.length > 0 ? (
-                <Button variant="outline" onClick={() => setRecorte('tudo')}>
-                  Ver tudo
-                </Button>
-              ) : null}
-            </div>
-          ) : isMobile ? (
-            <ul className="space-y-2">
-              {paginacao.paginatedData.map((original) => (
-                <CartaoLinha
-                  key={original.codigo_auxiliar}
-                  linha={comEdicao(original)}
-                  editada={edicoes[original.codigo_auxiliar] !== undefined}
-                  editavel={editavel}
-                  onEditar={(v) => editar(original, v)}
+        {temMarcas && (
+          <TabsContent value="marcas" className="mt-3">
+            <Card>
+              <CardContent className="p-5">
+                <ResumoPorMarca
+                  linhas={porMarca.linhas}
+                  total={porMarca.total}
                   comMovimento={movimentoNaTela}
                   rotuloAnterior={rotuloAnterior}
                   rotuloAtual={rotuloAtual}
+                  marca={marca}
+                  onMarca={(m) => {
+                    // Trocar de marca solta tipo/subtipo/grupo que talvez nem existam na nova.
+                    setSelecao((sel) => ({ ...sel, marca: sel.marca === m ? null : m }));
+                    setAbaDetalhe('pecas');
+                  }}
                 />
-              ))}
-            </ul>
-          ) : (
-            <div className="overflow-hidden rounded-xl border border-border/80">
-              <table className="w-full text-sm">
-                <thead className="bg-muted/40 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-                  <tr>
-                    <th className="px-4 py-3 text-left">Produto</th>
-                    <th className="px-4 py-3 text-right">{rotuloAnterior}</th>
-                    {movimentoNaTela && (
-                      <>
-                        <th className="px-4 py-3 text-right">+ Remessa</th>
-                        <th className="px-4 py-3 text-right">− Venda</th>
-                        <th className="px-4 py-3 text-right">− Retorno</th>
-                        <th className="px-4 py-3 text-right">= Deveria</th>
-                      </>
-                    )}
-                    <th className="px-4 py-3 text-right">{rotuloAtual}</th>
-                    <th className="px-4 py-3 text-right">Diferença</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {paginacao.paginatedData.map((original) => {
-                    const l = comEdicao(original);
-                    const editada = edicoes[l.codigo_auxiliar] !== undefined;
-                    return (
-                      <tr
-                        key={l.codigo_auxiliar}
-                        className={`border-t border-border/60 ${
-                          editada ? 'bg-info-subtle' : 'hover:bg-muted/30'
-                        }`}
-                      >
-                        <td className="px-4 py-3">
-                          <p className="font-mono text-xs text-muted-foreground">
-                            {l.codigo_auxiliar}
-                          </p>
-                          <p className="line-clamp-1">{l.nome_produto}</p>
-                          {l.notas && (
-                            <p className="text-xs tabular-nums text-muted-foreground">{l.notas}</p>
-                          )}
-                        </td>
-                        <td className="px-4 py-3 text-right tabular-nums">{fmt(l.quantidade_a)}</td>
+              </CardContent>
+            </Card>
+          </TabsContent>
+        )}
+
+        {temNotas && (
+          <TabsContent value="notas" className="mt-3">
+            <Card>
+              <CardContent className="p-5">
+                <NotasDaMala
+                  itens={notasDoPeriodo}
+                  notaAberta={busca}
+                  onNota={(numero) => {
+                    setBusca((atual) => (atual === numero ? '' : numero));
+                    // A nota pode ser só de peças que bateram: em "Diferenças" a lista viria vazia.
+                    setRecorte('tudo');
+                    setAbaDetalhe('pecas');
+                  }}
+                />
+              </CardContent>
+            </Card>
+          </TabsContent>
+        )}
+
+        <TabsContent value="pecas" className="mt-3">
+          <Card>
+            <CardContent className="space-y-4 p-5">
+              <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+                <div className="flex flex-wrap items-center gap-2">
+                  <Segmentado<Recorte>
+                    nome="Linhas exibidas"
+                    valor={recorteAtivo}
+                    onValor={setRecorte}
+                    opcoes={[
+                      { valor: 'diferencas', rotulo: `Só diferenças · ${fmt(comDiferenca)}` },
+                      ...(movimentoNaTela && remessasAbertas.length > 0
+                        ? [
+                            {
+                              valor: 'remessa' as const,
+                              rotulo: `Remessa a conferir · ${fmt(remessasAbertas.length)}`,
+                            },
+                          ]
+                        : []),
+                      ...(movimentoNaTela && retornosAbertos.length > 0
+                        ? [
+                            {
+                              valor: 'retorno' as const,
+                              rotulo: `Retorno ainda na mala · ${fmt(retornosAbertos.length)}`,
+                            },
+                          ]
+                        : []),
+                      { valor: 'tudo', rotulo: `Tudo · ${fmt(daMarca.length)}` },
+                    ]}
+                  />
+                  {atual && <StatusInventarioBadge status={atual.status} />}
+                  {ordem.campo !== 'padrao' && (
+                    <Button variant="ghost" size="sm" onClick={() => onOrdenar('padrao')}>
+                      <RotateCcw className="mr-1.5 h-3.5 w-3.5" aria-hidden="true" />
+                      Ordem original
+                    </Button>
+                  )}
+                  {temSelecao(selecao) && (
+                    <Button variant="ghost" size="sm" onClick={() => setSelecao(SELECAO_VAZIA)}>
+                      <X className="mr-1.5 h-3.5 w-3.5" aria-hidden="true" />
+                      Limpar filtros
+                    </Button>
+                  )}
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <div className="relative min-w-0 flex-1 lg:w-72 lg:flex-none">
+                    <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+                    <Input
+                      value={busca}
+                      onChange={(e) => setBusca(e.target.value)}
+                      placeholder="Buscar código, produto ou nota"
+                      aria-label="Buscar código, produto ou nota"
+                      className="pl-9"
+                    />
+                  </div>
+                  <Button
+                    variant="outline"
+                    onClick={exportar}
+                    disabled={!pronto || exportando || todas.length === 0}
+                  >
+                    <Download className="mr-1.5 h-4 w-4" />
+                    Excel
+                  </Button>
+                  {atual && (
+                    <DropdownMenu>
+                      <DropdownMenuTrigger asChild>
+                        <Button variant="outline" size="icon" aria-label="Mais ações da contagem">
+                          <MoreHorizontal className="h-4 w-4" />
+                        </Button>
+                      </DropdownMenuTrigger>
+                      <DropdownMenuContent align="end">
+                        {atual.status === 'aprovado' && (
+                          <DropdownMenuItem onSelect={() => setRevertendo(true)}>
+                            <Undo2 className="mr-2 h-4 w-4" />
+                            Desfazer aprovação
+                          </DropdownMenuItem>
+                        )}
+                        {/* Juntar contagens em partes e excluir contagem são raros e
+                        destrutivos: continuam na tela completa, que já tem as travas. */}
+                        <DropdownMenuItem asChild>
+                          <Link to={`/conferencia?inventario=${atual.id}`}>
+                            Juntar ou excluir contagens
+                          </Link>
+                        </DropdownMenuItem>
+                      </DropdownMenuContent>
+                    </DropdownMenu>
+                  )}
+                </div>
+              </div>
+
+              {/* Marca › Tipo › Subtipo › Grupo, encadeados: escolher OBEN faz o Tipo oferecer
+              só o que existe dentro de OBEN. As mesmas colunas da planilha. */}
+              <div className="flex flex-wrap items-center gap-2">
+                <FiltroCategorias
+                  linhas={todas}
+                  selecao={selecao}
+                  onSelecao={setSelecao}
+                  comSeparador={false}
+                  quantidadeDa={(l: LinhaExibida) => l.quantidade_b}
+                />
+              </div>
+
+              {!pronto ? (
+                <div className="space-y-2">
+                  {carregandoMovimento && (
+                    <p className="text-xs text-muted-foreground">
+                      Buscando remessas, vendas e retornos no ERP…
+                    </p>
+                  )}
+                  <TableSkeleton columns={comMovimento ? 9 : 5} rows={8} />
+                </div>
+              ) : paginacao.totalItems === 0 ? (
+                <div className="flex flex-col items-center gap-3 py-10 text-center">
+                  <Check className="h-11 w-11 text-muted-foreground/50" />
+                  <p className="text-sm text-muted-foreground">
+                    {busca
+                      ? 'Nada encontrado com essa busca.'
+                      : recorteAtivo === 'diferencas'
+                        ? 'Nenhuma diferença. Tudo bateu.'
+                        : 'Nenhuma peça nesta comparação.'}
+                  </p>
+                  {busca ? (
+                    <Button variant="outline" onClick={() => setBusca('')}>
+                      Limpar busca
+                    </Button>
+                  ) : recorteAtivo === 'diferencas' && todas.length > 0 ? (
+                    <Button variant="outline" onClick={() => setRecorte('tudo')}>
+                      Ver tudo
+                    </Button>
+                  ) : null}
+                </div>
+              ) : isMobile ? (
+                <ul className="space-y-2">
+                  {paginacao.paginatedData.map((original) => (
+                    <CartaoLinha
+                      key={original.codigo_auxiliar}
+                      linha={comEdicao(original)}
+                      editada={edicoes[original.codigo_auxiliar] !== undefined}
+                      editavel={editavel}
+                      onEditar={(v) => editar(original, v)}
+                      comMovimento={movimentoNaTela}
+                      rotuloAnterior={rotuloAnterior}
+                      rotuloAtual={rotuloAtual}
+                    />
+                  ))}
+                </ul>
+              ) : (
+                <div className="overflow-hidden rounded-xl border border-border/80">
+                  <table className="w-full text-sm">
+                    <thead className="bg-muted/40 text-xs uppercase tracking-wider">
+                      <tr>
+                        <CabecalhoOrdenavel
+                          rotulo="Produto"
+                          campo="produto"
+                          ordenacao={ordem}
+                          onOrdenar={onOrdenar}
+                        />
+                        <CabecalhoOrdenavel
+                          rotulo={rotuloAnterior}
+                          campo="anterior"
+                          ordenacao={ordem}
+                          onOrdenar={onOrdenar}
+                          alinhamento="right"
+                        />
                         {movimentoNaTela && (
                           <>
-                            <td className="px-4 py-3 text-right tabular-nums text-muted-foreground">
-                              {l.remessa ? `+${fmt(l.remessa)}` : '·'}
-                            </td>
-                            <td className="px-4 py-3 text-right tabular-nums text-muted-foreground">
-                              {l.venda ? `−${fmt(l.venda)}` : '·'}
-                            </td>
-                            <td className="px-4 py-3 text-right tabular-nums text-muted-foreground">
-                              {l.retorno ? `−${fmt(l.retorno)}` : '·'}
-                            </td>
-                            <td className="px-4 py-3 text-right font-semibold tabular-nums">
-                              {fmt(l.esperado)}
-                            </td>
+                            <CabecalhoOrdenavel
+                              rotulo="+ Remessa"
+                              campo="remessa"
+                              ordenacao={ordem}
+                              onOrdenar={onOrdenar}
+                              alinhamento="right"
+                            />
+                            <CabecalhoOrdenavel
+                              rotulo="− Venda"
+                              campo="venda"
+                              ordenacao={ordem}
+                              onOrdenar={onOrdenar}
+                              alinhamento="right"
+                            />
+                            <CabecalhoOrdenavel
+                              rotulo="− Retorno"
+                              campo="retorno"
+                              ordenacao={ordem}
+                              onOrdenar={onOrdenar}
+                              alinhamento="right"
+                            />
+                            <CabecalhoOrdenavel
+                              rotulo="= Deveria"
+                              campo="deveria"
+                              ordenacao={ordem}
+                              onOrdenar={onOrdenar}
+                              alinhamento="right"
+                            />
                           </>
                         )}
-                        <td className="px-4 py-2 text-right">
-                          {editavel ? (
-                            <CampoContou
-                              linha={l}
-                              onEditar={(v) => editar(original, v)}
-                              usarEsperado={movimentoNaTela}
-                            />
-                          ) : (
-                            <span className="font-semibold tabular-nums">{fmt(l.quantidade_b)}</span>
-                          )}
-                        </td>
-                        <td className="px-4 py-3 text-right">
-                          <Diferenca valor={l.diferenca} />
-                        </td>
+                        <CabecalhoOrdenavel
+                          rotulo={rotuloAtual}
+                          campo="contou"
+                          ordenacao={ordem}
+                          onOrdenar={onOrdenar}
+                          alinhamento="right"
+                        />
+                        <CabecalhoOrdenavel
+                          rotulo="Diferença"
+                          campo="diferenca"
+                          ordenacao={ordem}
+                          onOrdenar={onOrdenar}
+                          alinhamento="right"
+                        />
                       </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-          )}
+                    </thead>
+                    <tbody>
+                      {paginacao.paginatedData.map((original) => {
+                        const l = comEdicao(original);
+                        const editada = edicoes[l.codigo_auxiliar] !== undefined;
+                        return (
+                          <tr
+                            key={l.codigo_auxiliar}
+                            className={`border-t border-border/60 ${
+                              editada ? 'bg-info-subtle' : 'hover:bg-muted/30'
+                            }`}
+                          >
+                            <td className="px-4 py-3">
+                              <p className="font-mono text-xs text-muted-foreground">
+                                {l.codigo_auxiliar}
+                              </p>
+                              <p className="line-clamp-1">{l.nome_produto}</p>
+                              {l.notas && (
+                                <p className="text-xs tabular-nums text-muted-foreground">
+                                  {l.notas}
+                                </p>
+                              )}
+                            </td>
+                            <td className="px-4 py-3 text-right tabular-nums">
+                              {fmt(l.quantidade_a)}
+                            </td>
+                            {movimentoNaTela && (
+                              <>
+                                <td className="px-4 py-3 text-right tabular-nums text-muted-foreground">
+                                  {l.remessa ? `+${fmt(l.remessa)}` : '·'}
+                                </td>
+                                <td className="px-4 py-3 text-right tabular-nums text-muted-foreground">
+                                  {l.venda ? `−${fmt(l.venda)}` : '·'}
+                                </td>
+                                <td className="px-4 py-3 text-right tabular-nums text-muted-foreground">
+                                  {l.retorno ? `−${fmt(l.retorno)}` : '·'}
+                                </td>
+                                <td className="px-4 py-3 text-right font-semibold tabular-nums">
+                                  {fmt(l.esperado)}
+                                </td>
+                              </>
+                            )}
+                            <td className="px-4 py-2 text-right">
+                              {editavel ? (
+                                <CampoContou
+                                  linha={l}
+                                  onEditar={(v) => editar(original, v)}
+                                  usarEsperado={movimentoNaTela}
+                                />
+                              ) : (
+                                <span className="font-semibold tabular-nums">
+                                  {fmt(l.quantidade_b)}
+                                </span>
+                              )}
+                            </td>
+                            <td className="px-4 py-3 text-right">
+                              <Diferenca valor={l.diferenca} />
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              )}
 
-          {pronto && paginacao.totalItems > 0 && (
-            <Pagination
-              currentPage={paginacao.currentPage}
-              totalPages={paginacao.totalPages}
-              itemsPerPage={paginacao.itemsPerPage}
-              totalItems={paginacao.totalItems}
-              startIndex={paginacao.startIndex}
-              endIndex={paginacao.endIndex}
-              onPageChange={paginacao.onPageChange}
-              onItemsPerPageChange={paginacao.onItemsPerPageChange}
-              unidade="peças"
-            />
-          )}
-        </CardContent>
-      </Card>
+              {pronto && paginacao.totalItems > 0 && (
+                <Pagination
+                  currentPage={paginacao.currentPage}
+                  totalPages={paginacao.totalPages}
+                  itemsPerPage={paginacao.itemsPerPage}
+                  totalItems={paginacao.totalItems}
+                  startIndex={paginacao.startIndex}
+                  endIndex={paginacao.endIndex}
+                  onPageChange={paginacao.onPageChange}
+                  onItemsPerPageChange={paginacao.onItemsPerPageChange}
+                  unidade="peças"
+                />
+              )}
+            </CardContent>
+          </Card>
+        </TabsContent>
+      </Tabs>
 
       <Dialog open={devolvendo} onOpenChange={(v) => !ocupado && setDevolvendo(v)}>
         <DialogContent>
@@ -1320,8 +1550,8 @@ interface LinhaMarca {
 }
 
 /**
- * Uma linha por marca. Clicar filtra a tabela de peças embaixo — do "faltam 12 da
- * Oben" direto para quais são.
+ * Uma linha por marca. Clicar abre a aba Peças só com ela: do "faltam 12 da Oben" direto
+ * para quais são.
  */
 function ResumoPorMarca({
   linhas,
@@ -1369,9 +1599,15 @@ function ResumoPorMarca({
         <td className={celula}>{fmt(l.tinha)}</td>
         {comMovimento && (
           <>
-            <td className={`${celula} text-muted-foreground`}>{l.remessa ? `+${fmt(l.remessa)}` : '·'}</td>
-            <td className={`${celula} text-muted-foreground`}>{l.venda ? `−${fmt(l.venda)}` : '·'}</td>
-            <td className={`${celula} text-muted-foreground`}>{l.retorno ? `−${fmt(l.retorno)}` : '·'}</td>
+            <td className={`${celula} text-muted-foreground`}>
+              {l.remessa ? `+${fmt(l.remessa)}` : '·'}
+            </td>
+            <td className={`${celula} text-muted-foreground`}>
+              {l.venda ? `−${fmt(l.venda)}` : '·'}
+            </td>
+            <td className={`${celula} text-muted-foreground`}>
+              {l.retorno ? `−${fmt(l.retorno)}` : '·'}
+            </td>
             <td className={`${celula} font-semibold`}>{fmt(l.deveria)}</td>
           </>
         )}
@@ -1384,45 +1620,44 @@ function ResumoPorMarca({
   };
 
   return (
-    <Card>
-      <CardContent className="space-y-3 p-5">
-        <h3 className="font-semibold">Por marca</h3>
-        <div className="overflow-x-auto rounded-xl border border-border/80">
-          <table className="w-full text-sm">
-            <thead className="bg-muted/40 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-              <tr>
-                <th className="px-5 py-2.5 text-left">Marca</th>
-                <th className="px-3 py-2.5 text-right">Tinha {rotuloAnterior}</th>
-                {comMovimento && (
-                  <>
-                    <th className="px-3 py-2.5 text-right">+ Remessa</th>
-                    <th className="px-3 py-2.5 text-right">− Venda</th>
-                    <th className="px-3 py-2.5 text-right">− Retorno</th>
-                    <th className="px-3 py-2.5 text-right">= Deveria</th>
-                  </>
-                )}
-                <th className="px-3 py-2.5 text-right">Contou {rotuloAtual}</th>
-                <th className="px-3 py-2.5 text-right">Diferença</th>
-              </tr>
-            </thead>
-            <tbody>
-              {linhas.map((l) => linha(l))}
-              {linhas.length > 1 && linha(total, true)}
-            </tbody>
-          </table>
-        </div>
-        <p className="text-xs text-muted-foreground">
-          Em unidades. Clique numa marca para ver só as peças dela na lista abaixo.
-        </p>
-      </CardContent>
-    </Card>
+    <div className="space-y-3">
+      <div className="overflow-x-auto rounded-xl border border-border/80">
+        <table className="w-full text-sm">
+          <thead className="bg-muted/40 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+            <tr>
+              <th className="px-5 py-2.5 text-left">Marca</th>
+              <th className="px-3 py-2.5 text-right">Tinha {rotuloAnterior}</th>
+              {comMovimento && (
+                <>
+                  <th className="px-3 py-2.5 text-right">+ Remessa</th>
+                  <th className="px-3 py-2.5 text-right">− Venda</th>
+                  <th className="px-3 py-2.5 text-right">− Retorno</th>
+                  <th className="px-3 py-2.5 text-right">= Deveria</th>
+                </>
+              )}
+              <th className="px-3 py-2.5 text-right">Contou {rotuloAtual}</th>
+              <th className="px-3 py-2.5 text-right">Diferença</th>
+            </tr>
+          </thead>
+          <tbody>
+            {linhas.map((l) => linha(l))}
+            {linhas.length > 1 && linha(total, true)}
+          </tbody>
+        </table>
+      </div>
+      <p className="text-xs text-muted-foreground">
+        Em unidades. Clique numa marca para ver só as peças dela.
+      </p>
+    </div>
   );
 }
 
 function Campo({ rotulo, children }: { rotulo: string; children: React.ReactNode }) {
   return (
     <div className="space-y-1.5">
-      <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">{rotulo}</p>
+      <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+        {rotulo}
+      </p>
       {children}
     </div>
   );
@@ -1542,25 +1777,26 @@ function Numero({
 }) {
   const cor =
     tom === 'falta' ? 'text-destructive-strong' : tom === 'sobra' ? 'text-warning-strong' : '';
+  // Sem moldura própria: os quatro moram juntos no cartão da resposta.
   return (
-    <Card>
-      <CardContent className="p-5">
-        <p className="truncate text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-          {rotulo}
-        </p>
-        {valor === null ? (
-          <div className="mt-2 space-y-2">
-            <div className="h-7 w-20 animate-pulse rounded-lg bg-muted" />
-            <div className="h-3 w-32 animate-pulse rounded bg-muted" />
-          </div>
-        ) : (
-          <>
-            <p className={`mt-1 text-2xl font-bold tabular-nums ${cor}`}>{valor}</p>
-            {apoio && <p className="mt-1 text-xs text-muted-foreground">{apoio}</p>}
-          </>
-        )}
-      </CardContent>
-    </Card>
+    <div className="min-w-0">
+      <p className="truncate text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+        {rotulo}
+      </p>
+      {valor === null ? (
+        <div className="mt-2 space-y-2">
+          <div className="h-7 w-20 animate-pulse rounded-lg bg-muted" />
+          <div className="h-3 w-32 animate-pulse rounded bg-muted" />
+        </div>
+      ) : (
+        <>
+          <p className={`mt-1 text-3xl font-extrabold tabular-nums tracking-tight ${cor}`}>
+            {valor}
+          </p>
+          {apoio && <p className="mt-1 text-xs text-muted-foreground">{apoio}</p>}
+        </>
+      )}
+    </div>
   );
 }
 

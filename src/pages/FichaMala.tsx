@@ -14,7 +14,6 @@ import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { differenceInCalendarDays, format } from 'date-fns';
 import { ArrowLeft, Check, MessageCircle, PackageSearch } from 'lucide-react';
 import { AppLayout } from '@/components/layout/AppLayout';
-import { StatusInventarioBadge } from '@/components/StatusInventarioBadge';
 import { PageHeader } from '@/components/PageHeader';
 import { PageLoader } from '@/components/PageLoader';
 import { Card, CardContent } from '@/components/ui/card';
@@ -51,7 +50,9 @@ export default function FichaMala() {
   const aguardando =
     contagens.find((c) => c.status === 'pendente' || c.status === 'revisao') ?? null;
   const aprovada = contagens.find((c) => c.status === 'aprovado') ?? null;
-  const dias = ultima ? differenceInCalendarDays(new Date(), new Date(ultima.data_inventario)) : null;
+  const dias = ultima
+    ? differenceInCalendarDays(new Date(), new Date(ultima.data_inventario))
+    : null;
 
   // ── Os três passos ──────────────────────────────────────────────────────────
   const contarFeito = !!aguardando || (dias !== null && dias <= DIAS_VENCIDA);
@@ -79,10 +80,7 @@ export default function FichaMala() {
     setSearchParams(p, { replace: true });
   };
 
-  /** A contagem à mostra na conferência — a mesma regra de abertura do ConferirContagem. */
   const pedida = searchParams.get('inventario');
-  const contagemAberta =
-    contagens.find((c) => c.id === pedida)?.id ?? aguardando?.id ?? ultima?.id ?? null;
 
   if (carregandoOpcoes) return <PageLoader />;
 
@@ -107,7 +105,7 @@ export default function FichaMala() {
           </Button>
         </div>
 
-        <PageHeader title={nome} description="Conferir a contagem e repor a mala, passo a passo." />
+        <PageHeader title={nome} description="Conferir a contagem e repor a mala." />
 
         {/* Os passos do mês. O 2 e o 3 são também as abas. */}
         <nav aria-label="Passos da mala" className="grid gap-2.5 md:grid-cols-3">
@@ -118,8 +116,8 @@ export default function FichaMala() {
             estado={passos.contar}
             atencao={contagemVelha || dias === null}
           >
-            {!aguardando && (
-              whatsapp ? (
+            {!aguardando &&
+              (whatsapp ? (
                 <Button
                   variant={passos.contar === 'agora' ? 'default' : 'outline'}
                   size="sm"
@@ -132,8 +130,7 @@ export default function FichaMala() {
                 </Button>
               ) : (
                 <span className="text-xs text-muted-foreground">Sem telefone cadastrado</span>
-              )
-            )}
+              ))}
           </Passo>
           <Passo
             numero={2}
@@ -154,44 +151,14 @@ export default function FichaMala() {
           <Passo
             numero={3}
             titulo="Repor"
-            texto={aprovada ? 'Monte o pedido pela venda do mês' : 'Precisa de uma contagem aprovada'}
+            texto={
+              aprovada ? 'Monte o pedido pela venda do mês' : 'Precisa de uma contagem aprovada'
+            }
             estado={passos.repor}
             selecionado={aba === 'repor'}
             onClick={() => irPara('repor')}
           />
         </nav>
-
-        {/* Todas as contagens do vendedor, à vista: antes só existiam dentro do seletor,
-            e o gerente não achava as outras. Clicar abre a conferência daquela contagem. */}
-        {contagens.length > 0 && (
-          <section aria-labelledby="contagens" className="space-y-2">
-            <h2 id="contagens" className="text-sm font-semibold text-muted-foreground">
-              Contagens de {nome.split(' ')[0]} · {contagens.length}
-            </h2>
-            <ul className="flex gap-2 overflow-x-auto pb-1">
-              {contagens.map((c) => {
-                const aberta = aba === 'conferir' && c.id === contagemAberta;
-                return (
-                  <li key={c.id} className="shrink-0">
-                    <button
-                      type="button"
-                      onClick={() => irPara('conferir', c.id)}
-                      aria-pressed={aberta}
-                      className={`flex flex-col items-start gap-1 rounded-xl border px-3 py-2 text-left transition-colors hover:border-primary/50 ${
-                        aberta ? 'border-2 border-primary bg-primary/5' : 'border-border/80 bg-card'
-                      }`}
-                    >
-                      <span className="font-semibold tabular-nums">
-                        {format(new Date(c.data_inventario), 'dd/MM/yyyy')}
-                      </span>
-                      <StatusInventarioBadge status={c.status} />
-                    </button>
-                  </li>
-                );
-              })}
-            </ul>
-          </section>
-        )}
 
         {contagens.length === 0 ? (
           <Card>
@@ -218,8 +185,8 @@ export default function FichaMala() {
               <Alert variant="warning">
                 <AlertDescription className="flex flex-wrap items-center justify-between gap-3">
                   <span>
-                    Há uma contagem nova de {dia(aguardando.data_inventario)} esperando aprovação.
-                    O pedido abaixo usa a última aprovada, de {dia(aprovada.data_inventario)}.
+                    Há uma contagem nova de {dia(aguardando.data_inventario)} esperando aprovação. O
+                    pedido abaixo usa a última aprovada, de {dia(aprovada.data_inventario)}.
                   </span>
                   <Button variant="outline" size="sm" onClick={() => irPara('conferir')}>
                     Conferir a nova
@@ -290,7 +257,9 @@ function Passo({
               Agora
             </span>
           )}
-          <span className="sr-only">{estado === 'feito' ? ' (feito)' : agora ? '' : ' (depois)'}</span>
+          <span className="sr-only">
+            {estado === 'feito' ? ' (feito)' : agora ? '' : ' (depois)'}
+          </span>
         </span>
         <span
           className={`mt-0.5 block text-xs ${atencao ? 'text-warning-strong' : 'text-muted-foreground'}`}

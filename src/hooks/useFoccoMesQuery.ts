@@ -31,6 +31,8 @@ export interface MesFocco {
   faturado: number;
   /** Dinheiro que entrou no mês (baixas de título em dinheiro, PIX, boleto…). */
   recebido: number;
+  /** O recebido por representante do título (código → R$). */
+  recebido_vendedores: Record<string, number>;
   formas: Partial<Record<FormaFaturamento, { valor: number; notas: number }>>;
   canceladas: { valor: number; notas: number };
   assistencia: { valor: number; pecas: number };

@@ -54,7 +54,8 @@ import {
  *
  * Os números saem da lista de notas e títulos do período (`/focco/periodo`), somada aqui:
  * filtrar por representante ou forma não volta ao Ciclone. O gráfico é o mês a mês
- * (`/focco/mes`), que só tem o total da equipe.
+ * (`/focco/mes`), que traz venda e recebido por representante: com um escolhido, a seção
+ * INTEIRA (blocos, formas, gráfico e tabela) fala só dele — pedido do Erick, 14/12/2026.
  */
 
 const NOMES = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez'];
@@ -101,7 +102,10 @@ export function FaturamentoFocco() {
     setDetalhe({ tipo: 'notas', titulo, descricao: `${textoPeriodo}${quem}`, notas });
 
   return (
-    <section aria-labelledby="faturamento-focco" className="space-y-5 rounded-2xl border bg-card p-5">
+    <section
+      aria-labelledby="faturamento-focco"
+      className="space-y-5 rounded-2xl border bg-card p-5"
+    >
       <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2">
         <div className="flex items-center gap-1">
           <h2 id="faturamento-focco" className="text-lg font-semibold">
@@ -223,7 +227,9 @@ export function FaturamentoFocco() {
                     />
                     {fora && <span className="text-xs text-warning-strong">fora da venda</span>}
                     {forma === 'bloco50' && (
-                      <span className="text-xs text-muted-foreground">peças e custo contam na nota</span>
+                      <span className="text-xs text-muted-foreground">
+                        peças e custo contam na nota
+                      </span>
                     )}
                   </button>
                 );
@@ -235,8 +241,8 @@ export function FaturamentoFocco() {
                 className="h-auto px-0 text-muted-foreground"
                 onClick={() => abrirNotas('Notas canceladas', dados.canceladas)}
               >
-                {fmt(dados.canceladas.length)} canceladas ({reais(somar(dados.canceladas).valor)}), fora
-                de tudo
+                {fmt(dados.canceladas.length)} canceladas ({reais(somar(dados.canceladas).valor)}),
+                fora de tudo
               </Button>
             )}
           </div>
@@ -247,14 +253,19 @@ export function FaturamentoFocco() {
               meses={meses.data.meses}
               periodo={periodo}
               onMes={(m) => setPeriodo(periodoDoMes(m))}
-              soEquipe={representante !== null}
+              representante={representante}
+              nome={representante === null ? null : nomeDoRepresentante(representante)}
             />
           )}
 
           {/* 4 · Por representante */}
           <Representantes
-            linhas={dados.representantes}
-            selecionado={representante}
+            linhas={
+              representante === null
+                ? dados.representantes
+                : dados.representantes.filter((r) => r.codigo === representante)
+            }
+            onLimpar={representante === null ? null : () => setRepresentante(null)}
             onAbrir={(r) =>
               setDetalhe({
                 tipo: 'notas',
@@ -276,15 +287,16 @@ function Explicacao() {
   return (
     <div className="space-y-1.5 rounded-xl bg-muted p-4 text-sm text-muted-foreground">
       <p>
-        <b className="text-foreground">Venda</b>: notas de venda do Ciclone que geram financeiro, sem
-        as canceladas. É a conta da planilha “Resumo Gerencial”: Core é a coleção CORE EYES, OB+PW é o
-        resto. Custo e peças são dessas mesmas notas; o custo é o que a nota guardou no dia da venda.
+        <b className="text-foreground">Venda</b>: notas de venda do Ciclone que geram financeiro,
+        sem as canceladas. É a conta da planilha “Resumo Gerencial”: Core é a coleção CORE EYES,
+        OB+PW é o resto. Custo e peças são dessas mesmas notas; o custo é o que a nota guardou no
+        dia da venda.
       </p>
       <p>
         <b className="text-foreground">Bloco junto da nota</b> é a outra parte de uma nota fiscal
         (operação “bloco 50%”): mesmo cliente e mesmas peças. O valor soma; peças e custo contam uma
-        vez, na nota. <b className="text-foreground">Sem financeiro</b> (operação 51027) fica fora da
-        venda, como na planilha.
+        vez, na nota. <b className="text-foreground">Sem financeiro</b> (operação 51027) fica fora
+        da venda, como na planilha.
       </p>
       <p>
         <b className="text-foreground">Recebido</b>: títulos pagos no período, em dinheiro, PIX,
@@ -395,7 +407,9 @@ function Bloco({
       <span className="text-sm font-semibold text-muted-foreground">{rotulo}</span>
       <span className={`text-3xl font-extrabold tabular-nums tracking-tight ${tom}`}>
         {valor}
-        {unidade && <span className="ml-1.5 text-sm font-normal text-muted-foreground">{unidade}</span>}
+        {unidade && (
+          <span className="ml-1.5 text-sm font-normal text-muted-foreground">{unidade}</span>
+        )}
       </span>
       <span className="truncate text-xs text-muted-foreground">{apoio}</span>
     </button>
@@ -431,14 +445,26 @@ function Grafico({
   meses,
   periodo,
   onMes,
-  soEquipe,
+  representante,
+  nome,
 }: {
   meses: Mes[];
   periodo: Periodo;
   onMes: (mes: string) => void;
-  soEquipe: boolean;
+  /** Com um representante, as barras são só dele. */
+  representante: number | null;
+  nome: string | null;
 }) {
-  const maior = Math.max(1, ...meses.flatMap((m) => [m.faturado, m.recebido]));
+  const barras = meses.map((m) =>
+    representante === null
+      ? { mes: m.mes, venda: m.faturado, recebido: m.recebido }
+      : {
+          mes: m.mes,
+          venda: m.vendedores.find((v) => v.codigo === representante)?.total ?? 0,
+          recebido: m.recebido_vendedores?.[String(representante)] ?? 0,
+        }
+  );
+  const maior = Math.max(1, ...barras.flatMap((m) => [m.venda, m.recebido]));
   const mesDoPeriodo = (m: string) => {
     const p = periodoDoMes(m);
     return p.de === periodo.de && p.ate === periodo.ate;
@@ -447,7 +473,7 @@ function Grafico({
   return (
     <div className="space-y-2 rounded-2xl border p-4">
       <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1">
-        <h3 className="text-sm font-semibold">Mês a mês{soEquipe && ' · equipe toda'}</h3>
+        <h3 className="text-sm font-semibold">Mês a mês{nome && ` · ${nome}`}</h3>
         <div className="flex items-center gap-4 text-xs text-muted-foreground">
           <span className="flex items-center gap-1.5">
             <span className="h-2.5 w-2.5 rounded-sm bg-primary" aria-hidden="true" />
@@ -461,7 +487,7 @@ function Grafico({
         </div>
       </div>
       <div className="flex">
-        {meses.map((m) => {
+        {barras.map((m) => {
           const ativo = mesDoPeriodo(m.mes);
           return (
             <button
@@ -469,7 +495,7 @@ function Grafico({
               type="button"
               onClick={() => onMes(m.mes)}
               aria-pressed={ativo}
-              aria-label={`${curto(m.mes)}: venda ${reais(m.faturado)}, recebido ${reais(m.recebido)}`}
+              aria-label={`${curto(m.mes)}: venda ${reais(m.venda)}, recebido ${reais(m.recebido)}`}
               className={`flex min-w-0 flex-1 flex-col items-center gap-1.5 rounded-lg pt-2 ${
                 ativo ? 'bg-muted/60' : 'hover:bg-muted/30'
               }`}
@@ -477,7 +503,7 @@ function Grafico({
               <span className="flex h-28 w-full items-end justify-center gap-0.5 border-b">
                 <span
                   className="w-1/4 max-w-4 rounded-t bg-primary"
-                  style={{ height: `${(m.faturado / maior) * 100}%` }}
+                  style={{ height: `${(m.venda / maior) * 100}%` }}
                 />
                 <span
                   className="w-1/4 max-w-4 rounded-t bg-success"
@@ -515,11 +541,12 @@ const ORDENS_CELULAR: { valor: CampoRep; rotulo: string }[] = [
 /** As colunas da planilha do Fábio (OB+PW, Core, peças Core) mais custo e recebido. */
 function Representantes({
   linhas,
-  selecionado,
+  onLimpar,
   onAbrir,
 }: {
   linhas: LinhaRepresentante[];
-  selecionado: number | null;
+  /** Com o filtro ativo, a tabela tem só a linha dele e oferece voltar à equipe. */
+  onLimpar: (() => void) | null;
   onAbrir: (l: LinhaRepresentante) => void;
 }) {
   const celular = useIsMobile();
@@ -530,12 +557,15 @@ function Representantes({
     return [...linhas].sort((a, b) => {
       const x = f(a);
       const y = f(b);
-      return (typeof x === 'number' && typeof y === 'number'
-        ? x - y
-        : String(x).localeCompare(String(y), 'pt-BR')) * sinal;
+      return (
+        (typeof x === 'number' && typeof y === 'number'
+          ? x - y
+          : String(x).localeCompare(String(y), 'pt-BR')) * sinal
+      );
     });
   }, [linhas, ordem]);
-  const onOrdenar = (c: CampoRep) => setOrdem((o) => alternarOrdem(o, c, c === 'nome' ? 'asc' : 'desc'));
+  const onOrdenar = (c: CampoRep) =>
+    setOrdem((o) => alternarOrdem(o, c, c === 'nome' ? 'asc' : 'desc'));
 
   if (linhas.length === 0) return null;
   const total = linhas.reduce(
@@ -548,13 +578,22 @@ function Representantes({
     }),
     { pecas: 0, valor: 0, custo: 0, core: 0, recebido: 0 }
   );
-  const destaque = (l: LinhaRepresentante) => (l.codigo === selecionado ? 'bg-primary/5' : '');
+  const titulo = (
+    <div className="flex flex-wrap items-center justify-between gap-2">
+      <h3 className="text-sm font-semibold">Por representante</h3>
+      {onLimpar && (
+        <Button variant="ghost" size="sm" onClick={onLimpar}>
+          Ver a equipe toda
+        </Button>
+      )}
+    </div>
+  );
 
   if (celular) {
     return (
       <div className="space-y-2">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <h3 className="text-sm font-semibold">Por representante</h3>
+          {titulo}
           <Segmentado<CampoRep>
             nome="Ordenar por"
             tamanho="sm"
@@ -569,10 +608,12 @@ function Representantes({
               <button
                 type="button"
                 onClick={() => onAbrir(l)}
-                className={`w-full rounded-xl border p-3 text-left ${destaque(l)}`}
+                className={`w-full rounded-xl border p-3 text-left`}
               >
                 <span className="flex items-baseline justify-between gap-3">
-                  <span className="min-w-0 truncate text-sm font-semibold">{nomeCurto(l.nome)}</span>
+                  <span className="min-w-0 truncate text-sm font-semibold">
+                    {nomeCurto(l.nome)}
+                  </span>
                   <span className="font-bold tabular-nums">{reais(l.valor)}</span>
                 </span>
                 <span className="block text-xs text-muted-foreground tabular-nums">
@@ -588,12 +629,17 @@ function Representantes({
 
   return (
     <div className="space-y-2">
-      <h3 className="text-sm font-semibold">Por representante</h3>
+      {titulo}
       <div className="overflow-hidden rounded-xl border border-border/80">
         <Table>
           <TableHeader className="bg-muted/40 text-xs uppercase tracking-wider">
             <TableRow>
-              <CabecalhoOrdenavel rotulo="Representante" campo="nome" ordenacao={ordem} onOrdenar={onOrdenar} />
+              <CabecalhoOrdenavel
+                rotulo="Representante"
+                campo="nome"
+                ordenacao={ordem}
+                onOrdenar={onOrdenar}
+              />
               <CabecalhoOrdenavel
                 rotulo="Peças"
                 campo="pecas"
@@ -636,7 +682,7 @@ function Representantes({
               <TableRow
                 key={l.codigo}
                 onClick={() => onAbrir(l)}
-                className={`cursor-pointer hover:bg-muted/30 ${destaque(l)}`}
+                className={`cursor-pointer hover:bg-muted/30`}
               >
                 <TableCell>
                   <button
@@ -650,16 +696,22 @@ function Representantes({
                     {nomeCurto(l.nome)}
                   </button>
                 </TableCell>
-                <TableCell className="text-right tabular-nums">{l.pecas ? fmt(l.pecas) : '—'}</TableCell>
+                <TableCell className="text-right tabular-nums">
+                  {l.pecas ? fmt(l.pecas) : '—'}
+                </TableCell>
                 <TableCell className="text-right font-semibold tabular-nums">
                   {l.valor ? reais(l.valor) : '—'}
                 </TableCell>
-                <TableCell className="text-right tabular-nums">{l.custo ? reais(l.custo) : '—'}</TableCell>
+                <TableCell className="text-right tabular-nums">
+                  {l.custo ? reais(l.custo) : '—'}
+                </TableCell>
                 <TableCell className="text-right tabular-nums">
                   {l.core ? (
                     <>
                       {reais(l.core)}
-                      <span className="block text-xs text-muted-foreground">{fmt(l.pecasCore)} peças</span>
+                      <span className="block text-xs text-muted-foreground">
+                        {fmt(l.pecasCore)} peças
+                      </span>
                     </>
                   ) : (
                     '—'
@@ -670,14 +722,16 @@ function Representantes({
                 </TableCell>
               </TableRow>
             ))}
-            <TableRow className="bg-muted/40 font-semibold hover:bg-muted/40">
-              <TableCell>Equipe</TableCell>
-              <TableCell className="text-right tabular-nums">{fmt(total.pecas)}</TableCell>
-              <TableCell className="text-right tabular-nums">{reais(total.valor)}</TableCell>
-              <TableCell className="text-right tabular-nums">{reais(total.custo)}</TableCell>
-              <TableCell className="text-right tabular-nums">{reais(total.core)}</TableCell>
-              <TableCell className="text-right tabular-nums">{reais(total.recebido)}</TableCell>
-            </TableRow>
+            {linhas.length > 1 && (
+              <TableRow className="bg-muted/40 font-semibold hover:bg-muted/40">
+                <TableCell>Equipe</TableCell>
+                <TableCell className="text-right tabular-nums">{fmt(total.pecas)}</TableCell>
+                <TableCell className="text-right tabular-nums">{reais(total.valor)}</TableCell>
+                <TableCell className="text-right tabular-nums">{reais(total.custo)}</TableCell>
+                <TableCell className="text-right tabular-nums">{reais(total.core)}</TableCell>
+                <TableCell className="text-right tabular-nums">{reais(total.recebido)}</TableCell>
+              </TableRow>
+            )}
           </TableBody>
         </Table>
       </div>

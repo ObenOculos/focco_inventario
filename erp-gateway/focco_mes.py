@@ -207,14 +207,21 @@ WHERE b.pgemp_codigo = ANY(%(empresas)s)
 ORDER BY b.fncrb_databaixa
 """
 
-# Recebido por mes para o grafico: so a soma, a mesma regra de forma da lista acima.
+# Recebido por mes e representante do titulo, para o grafico: a mesma regra de forma da
+# lista acima.
 _SQL_RECEBIDO_MES = """
-SELECT date_trunc('month', b.fncrb_databaixa)::date, f.fnfpt_codigo, SUM(tb.fntbd_valorbaixa)
+SELECT date_trunc('month', b.fncrb_databaixa)::date, f.fnfpt_codigo, t.pgven_codigo,
+       SUM(tb.fntbd_valorbaixa)
 FROM fn_crbaixa b
 JOIN fn_crtitulobaixado tb
       ON  tb.pgemp_codigo = b.pgemp_codigo
       AND tb.pgfll_codigo = b.pgfll_codigo
       AND tb.fncrb_numerobaixa = b.fncrb_numerobaixa
+JOIN fn_crtitulo t
+      ON  t.pgemp_codigo = tb.pgemp_codigo
+      AND t.pgfll_codigo = tb.pgfll_codigo
+      AND t.pgcln_codigo = tb.pgcln_codigo
+      AND t.fncrt_sequenciatitulo = tb.fncrt_sequenciatitulo
 LEFT JOIN LATERAL (
     SELECT bf.fnfpt_codigo
     FROM fn_crbaixaformapagamento bf
@@ -226,7 +233,7 @@ LEFT JOIN LATERAL (
 WHERE b.pgemp_codigo = ANY(%(empresas)s)
   AND b.fncrb_databaixa BETWEEN %(de)s AND %(ate)s
   AND COALESCE(b.fncrb_situacao, '') <> 'C'
-GROUP BY 1, 2
+GROUP BY 1, 2, 3
 """
 
 # Saldo de hoje, depósito + malas, das duas lojas: o ponto de partida para refazer o saldo de
@@ -336,9 +343,13 @@ def mes_a_mes(de: date, ate: date, empresas: list[int] | None = None) -> dict:
     faturamento = _faturamento(empresas, de, ate)
     estoque, liquido = _estoque(empresas, de)
     recebido: dict[str, float] = defaultdict(float)
-    for mes, forma, valor in _consultar(_SQL_RECEBIDO_MES, {"empresas": empresas, "de": de, "ate": ate}):
+    # Por representante do título: o gráfico segue o filtro de representante da tela.
+    recebido_ven: dict[str, dict[int, float]] = defaultdict(lambda: defaultdict(float))
+    for mes, forma, ven, valor in _consultar(_SQL_RECEBIDO_MES, {"empresas": empresas, "de": de, "ate": ate}):
         if forma in FORMAS_DINHEIRO:
             recebido[mes.isoformat()] += float(valor or 0)
+            if ven is not None:
+                recebido_ven[mes.isoformat()][ven] += float(valor or 0)
     saldo_hoje = float(_consultar(_SQL_SALDO_HOJE, {
         "empresas": empresas, "tipos": list(TIPOS_OCULOS)})[0][0] or 0)
 
@@ -355,6 +366,7 @@ def mes_a_mes(de: date, ate: date, empresas: list[int] | None = None) -> dict:
                 "mes": chave,
                 "faturado": f["faturado"] if f else 0.0,
                 "recebido": recebido.get(chave, 0.0),
+                "recebido_vendedores": {str(k): v for k, v in recebido_ven.get(chave, {}).items()},
                 "formas": {k: v for k, v in f["formas"].items()} if f else {},
                 "canceladas": f["canceladas"] if f else {"valor": 0.0, "notas": 0},
                 "assistencia": f["assistencia"] if f else {"valor": 0.0, "pecas": 0.0},
