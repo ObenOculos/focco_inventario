@@ -1,5 +1,4 @@
 import { useMemo, useState } from 'react';
-import { Link } from 'react-router-dom';
 import { AlertTriangle, ChevronRight, Info } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -11,6 +10,8 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import { Skeleton } from '@/components/ui/skeleton';
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { DetalhePecaFocco } from './DetalhePecaFocco';
 import { useFoccoPecasQuery } from '@/hooks/useFoccoPecasQuery';
 import { fmt } from '@/lib/formatoEstoque';
 import { cores, resumirPeca, type LinhaPeca } from '@/lib/pecasFocco';
@@ -42,6 +43,8 @@ export function PecasFocco() {
   const [busca, setBusca] = useState('');
   const [todas, setTodas] = useState(false);
   const [explicar, setExplicar] = useState(false);
+  /** A referência aberta no modal: o detalhe não tira o Fábio da Visão geral. */
+  const [aberta, setAberta] = useState<string | null>(null);
 
   const linhas = useMemo(() => q.data?.pecas.map(resumirPeca), [q.data]);
   const marcas = useMemo(
@@ -96,8 +99,8 @@ export function PecasFocco() {
       </div>
       {explicar && (
         <p className="rounded-xl bg-muted p-4 text-sm text-muted-foreground">
-          A falta compara o saldo da <b className="text-foreground">Loja 02</b> com a venda dos
-          últimos 30 dias, cor por cor. A Loja 01 fica de fora porque não está vendendo: o saldo
+          A falta compara o saldo da <b className="text-foreground">Focco 02</b> com a venda dos
+          últimos 30 dias, cor por cor. A Focco 01 fica de fora porque não está vendendo: o saldo
           dela aparece ao abrir a referência.
         </p>
       )}
@@ -118,7 +121,7 @@ export function PecasFocco() {
             <Pendencia
               numero={total('zeradas')}
               titulo="Cores que vendem, sem estoque"
-              apoio="na Loja 02"
+              apoio="na Focco 02"
               tom={TOM.zeradas}
               ativo={filtro === 'zeradas'}
               onClick={() => alternar('zeradas')}
@@ -180,7 +183,7 @@ export function PecasFocco() {
                 aria-hidden="true"
               >
                 <span>Referência</span>
-                <span className="text-right">Loja 02</span>
+                <span className="text-right">Focco 02</span>
                 <span className="text-right">Malas</span>
                 <span className="text-right">Vendeu 30d</span>
                 <span>Depósito</span>
@@ -189,7 +192,7 @@ export function PecasFocco() {
               <ul className="space-y-1.5">
                 {visiveis.map((l) => (
                   <li key={l.codigo}>
-                    <Linha linha={l} filtro={filtro} />
+                    <Linha linha={l} filtro={filtro} onAbrir={() => setAberta(l.codigo)} />
                   </li>
                 ))}
               </ul>
@@ -202,6 +205,14 @@ export function PecasFocco() {
           )}
         </>
       )}
+      <Dialog open={aberta !== null} onOpenChange={(v) => !v && setAberta(null)}>
+        <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-5xl">
+          <DialogHeader>
+            <DialogTitle className="tabular-nums">{aberta}</DialogTitle>
+          </DialogHeader>
+          {aberta && <DetalhePecaFocco codigo={aberta} />}
+        </DialogContent>
+      </Dialog>
     </section>
   );
 }
@@ -226,7 +237,15 @@ function Etiqueta({ linha: l, filtro }: { linha: LinhaPeca; filtro: Filtro | nul
   );
 }
 
-function Linha({ linha: l, filtro }: { linha: LinhaPeca; filtro: Filtro | null }) {
+function Linha({
+  linha: l,
+  filtro,
+  onAbrir,
+}: {
+  linha: LinhaPeca;
+  filtro: Filtro | null;
+  onAbrir: () => void;
+}) {
   const titulo = (
     <span className="min-w-0">
       <span className="block truncate font-semibold">{l.codigo}</span>
@@ -237,9 +256,10 @@ function Linha({ linha: l, filtro }: { linha: LinhaPeca; filtro: Filtro | null }
   );
   const negativo = l.loja2 < 0 ? 'text-destructive-strong' : '';
   return (
-    <Link
-      to={`/central/focco/${encodeURIComponent(l.codigo)}`}
-      className="block rounded-xl border border-border/80 px-3 py-2.5 transition-colors hover:border-primary/40 hover:bg-accent/60"
+    <button
+      type="button"
+      onClick={onAbrir}
+      className="block w-full rounded-xl text-left border border-border/80 px-3 py-2.5 transition-colors hover:border-primary/40 hover:bg-accent/60"
     >
       <span className={`hidden items-center gap-x-3 sm:grid ${COLUNAS}`}>
         {titulo}
@@ -262,7 +282,7 @@ function Linha({ linha: l, filtro }: { linha: LinhaPeca; filtro: Filtro | null }
         <span className="flex flex-wrap gap-x-4 text-sm tabular-nums">
           {(
             [
-              ['Loja 02', l.loja2],
+              ['Focco 02', l.loja2],
               ['Malas', l.nasMalas],
               ['Vendeu 30d', l.vendeu30],
             ] as const
@@ -276,6 +296,6 @@ function Linha({ linha: l, filtro }: { linha: LinhaPeca; filtro: Filtro | null }
           ))}
         </span>
       </span>
-    </Link>
+    </button>
   );
 }

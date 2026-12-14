@@ -196,7 +196,7 @@ def _motivo(funcao: str, deposito: float, mala: float, operacao: str) -> str:
 def extrato(produto: str, de: date, loja: int = LOJA_QUE_VENDE) -> dict | None:
     """Saldo de hoje e movimentos de uma referência desde `de`, do mais novo ao mais antigo.
 
-    Uma loja por vez: somadas, o saldo parado da Loja 01 cobre o negativo da 02 (a PW6182
+    Uma loja por vez: somadas, o saldo parado da Focco 01 cobre o negativo da Focco 02 (a PW6182
     tinha 135 numa e -11 na outra, e apareceria com 124).
 
     O saldo de cada linha é refeito de trás para frente a partir do saldo de hoje, como no

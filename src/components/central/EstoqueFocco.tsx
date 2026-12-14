@@ -1,7 +1,6 @@
 import { useMemo } from 'react';
-import { Link } from 'react-router-dom';
 import { format, startOfMonth } from 'date-fns';
-import { AlertTriangle, ArrowDownLeft, ArrowUpRight, ChevronRight } from 'lucide-react';
+import { AlertTriangle, ArrowDownLeft, ArrowUpRight, ChevronDown } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import {
@@ -71,7 +70,10 @@ export function EstoqueFocco({ interno, externo, falhou, onTentarDeNovo }: Props
               <span className="ml-2 text-base font-normal text-muted-foreground">óculos</span>
             </p>
             <p className="text-sm text-muted-foreground">
-              A custo <span className="font-semibold text-foreground tabular-nums">{fmtReais(focco.custo)}</span>
+              A custo{' '}
+              <span className="font-semibold text-foreground tabular-nums">
+                {fmtReais(focco.custo)}
+              </span>
             </p>
           </div>
 
@@ -109,11 +111,18 @@ export function EstoqueFocco({ interno, externo, falhou, onTentarDeNovo }: Props
                 <Skeleton className="h-5 w-40" />
               )}
             </div>
-            <Button variant="ghost" asChild>
-              <Link to="/panorama">
-                Ver detalhamento
-                <ChevronRight className="ml-1 h-4 w-4" aria-hidden="true" />
-              </Link>
+            {/* O detalhe já está nesta página ("Entradas e saídas"): rolar até ele em vez de
+                abrir o Panorama — o Fábio não quer sair da tela para ver o detalhe. */}
+            <Button
+              variant="ghost"
+              onClick={() =>
+                document
+                  .getElementById('estoque-mes-focco')
+                  ?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+              }
+            >
+              Ver detalhamento
+              <ChevronDown className="ml-1 h-4 w-4" aria-hidden="true" />
             </Button>
           </div>
         </>

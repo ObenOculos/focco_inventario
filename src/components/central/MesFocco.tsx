@@ -16,18 +16,32 @@ import {
   type MotivoEstoque,
 } from '@/hooks/useFoccoMesQuery';
 import { fmt } from '@/lib/formatoEstoque';
+import { Segmentado } from '@/components/comparativo/Segmentado';
 
 /**
- * Entradas e saídas de óculos da Focco num mês (o faturamento mora em `FaturamentoFocco`).
+ * Entradas e saídas de óculos da Focco num intervalo de meses (o faturamento mora em
+ * `FaturamentoFocco`).
  *
  * Pedido do Fábio (12/12/2026): "faturou tantas peças, porém saíram quantas", com tudo que
  * entra e sai, inclusive o que não tem nota. O kardex é mensal (o saldo de cada fim de mês é
- * refeito a partir do de hoje), por isso o filtro aqui é de mês e o do faturamento é de datas.
+ * refeito a partir do de hoje), por isso o intervalo aqui é de MESES e o do faturamento é de
+ * datas. O intervalo soma os meses: começa no saldo inicial do primeiro e termina no final
+ * do último (pedido do Erick, 14/12/2026).
  */
 
 const NOMES_LONGOS = [
-  'janeiro', 'fevereiro', 'março', 'abril', 'maio', 'junho',
-  'julho', 'agosto', 'setembro', 'outubro', 'novembro', 'dezembro',
+  'janeiro',
+  'fevereiro',
+  'março',
+  'abril',
+  'maio',
+  'junho',
+  'julho',
+  'agosto',
+  'setembro',
+  'outubro',
+  'novembro',
+  'dezembro',
 ];
 // Maiúscula só na primeira letra: a classe `capitalize` escreveria "Novembro De 2026".
 const longo = (mes: string) => {
@@ -35,17 +49,85 @@ const longo = (mes: string) => {
   return `${nome.charAt(0).toUpperCase()}${nome.slice(1)} de ${mes.slice(0, 4)}`;
 };
 
+type Atalho = 'mes-passado' | 'este-mes' | 'tres-meses' | 'ano';
+const ATALHOS: { valor: Atalho; rotulo: string }[] = [
+  { valor: 'mes-passado', rotulo: 'Mês passado' },
+  { valor: 'este-mes', rotulo: 'Este mês' },
+  { valor: 'tres-meses', rotulo: '3 meses' },
+  { valor: 'ano', rotulo: 'No ano' },
+];
+
+/** Índices [de, até] de `meses` (em ordem, o último é o mês corrente). */
+type Intervalo = [number, number];
+
+function doAtalho(a: Atalho, meses: Mes[]): Intervalo {
+  const ultimo = meses.length - 1;
+  switch (a) {
+    case 'este-mes':
+      return [ultimo, ultimo];
+    case 'tres-meses':
+      return [Math.max(0, ultimo - 2), ultimo];
+    case 'ano': {
+      const ano = meses[ultimo].mes.slice(0, 4);
+      return [
+        Math.max(
+          0,
+          meses.findIndex((m) => m.mes.startsWith(ano))
+        ),
+        ultimo,
+      ];
+    }
+    default:
+      return [Math.max(0, ultimo - 1), Math.max(0, ultimo - 1)];
+  }
+}
+
+function juntarMotivos(listas: MotivoEstoque[][]): MotivoEstoque[] {
+  const por = new Map<string, MotivoEstoque>();
+  for (const m of listas.flat()) {
+    const atual = por.get(m.motivo);
+    por.set(
+      m.motivo,
+      atual
+        ? { ...atual, pecas: atual.pecas + m.pecas, sem_nota: atual.sem_nota || m.sem_nota }
+        : { ...m }
+    );
+  }
+  return [...por.values()].sort((a, b) => b.pecas - a.pecas);
+}
+
+/** Os meses do intervalo como se fossem um só: o que entra/sai soma, os saldos são das pontas. */
+function somarMeses(lista: Mes[]): Mes {
+  const soma = (f: (m: Mes) => number) => lista.reduce((t, m) => t + f(m), 0);
+  return {
+    ...lista[lista.length - 1],
+    mes: lista[0].mes,
+    saldo_inicial: lista[0].saldo_inicial,
+    saldo_final: lista[lista.length - 1].saldo_final,
+    entradas: juntarMotivos(lista.map((m) => m.entradas)),
+    saidas: juntarMotivos(lista.map((m) => m.saidas)),
+    pecas_faturadas: soma((m) => m.pecas_faturadas),
+    pecas_sem_baixa: soma((m) => m.pecas_sem_baixa),
+    pecas_saiu_venda: soma((m) => m.pecas_saiu_venda),
+    remessa: soma((m) => m.remessa),
+    retorno: soma((m) => m.retorno),
+    notas_canceladas_estoque: soma((m) => m.notas_canceladas_estoque),
+  };
+}
+
 export function MesFocco() {
   const consulta = useFoccoMesQuery();
   const meses = consulta.data?.meses;
   // O mês em curso está pela metade: abre no último mês fechado, que é o que se compara.
-  const [escolhido, setEscolhido] = useState<string | null>(null);
-  const mes = useMemo(() => {
+  const [escolhido, setEscolhido] = useState<Intervalo | null>(null);
+  const intervalo = useMemo<Intervalo | null>(() => {
     if (!meses?.length) return null;
-    return (
-      meses.find((m) => m.mes === escolhido) ?? meses[Math.max(0, meses.length - 2)]
-    );
+    return escolhido ?? doAtalho('mes-passado', meses);
   }, [meses, escolhido]);
+  const mes = useMemo(
+    () => (meses && intervalo ? somarMeses(meses.slice(intervalo[0], intervalo[1] + 1)) : null),
+    [meses, intervalo]
+  );
 
   if (consulta.isError) {
     return (
@@ -61,7 +143,7 @@ export function MesFocco() {
     );
   }
 
-  if (!meses || !mes) {
+  if (!meses || !mes || !intervalo) {
     return (
       <section className="space-y-3 rounded-2xl border bg-card p-5">
         <Skeleton className="h-6 w-40" />
@@ -70,7 +152,7 @@ export function MesFocco() {
     );
   }
 
-  return <EstoqueDoMes meses={meses} mes={mes} onMes={setEscolhido} />;
+  return <EstoqueDoMes meses={meses} mes={mes} intervalo={intervalo} onIntervalo={setEscolhido} />;
 }
 
 /** "Faturou tantas peças, porém saíram quantas": a diferença tem de ter nome. */
@@ -112,41 +194,46 @@ function PecasFaturadas({ mes }: { mes: Mes }) {
 function EstoqueDoMes({
   meses,
   mes,
-  onMes,
+  intervalo,
+  onIntervalo,
 }: {
   meses: Mes[];
+  /** O intervalo já somado num "mês" só. */
   mes: Mes;
-  onMes: (m: string) => void;
+  intervalo: Intervalo;
+  onIntervalo: (i: Intervalo) => void;
 }) {
+  const [de, ate] = intervalo;
+  const atalho = ATALHOS.find((a) => {
+    const [x, y] = doAtalho(a.valor, meses);
+    return x === de && y === ate;
+  })?.valor;
+  const ultimo = meses.length - 1;
+  // Mais recente primeiro, como no resto do app.
+  const opcoes = meses
+    .map((m, i) => ({ m, i }))
+    .reverse()
+    .map(({ m, i }) => (
+      <SelectItem key={m.mes} value={String(i)}>
+        {longo(m.mes)}
+        {i === ultimo ? ' (até hoje)' : ''}
+      </SelectItem>
+    ));
   const [explicar, setExplicar] = useState(false);
   const entrou = mes.entradas.reduce((s, m) => s + m.pecas, 0);
   const saiu = mes.saidas.reduce((s, m) => s + m.pecas, 0);
   const semNota = [...mes.entradas, ...mes.saidas].filter((m) => m.sem_nota);
 
   return (
-    <section aria-labelledby="estoque-mes-focco" className="space-y-5 rounded-2xl border bg-card p-5">
+    <section
+      aria-labelledby="estoque-mes-focco"
+      className="space-y-5 rounded-2xl border bg-card p-5"
+    >
       <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-1">
         <h2 id="estoque-mes-focco" className="text-lg font-semibold">
           Entradas e saídas
         </h2>
-        <div className="flex items-center gap-1">
-          <Select value={mes.mes} onValueChange={onMes}>
-            <SelectTrigger aria-label="Mês" className="w-full font-normal sm:w-56">
-              <span className="truncate">
-                <span className="text-muted-foreground">Mês: </span>
-                <SelectValue />
-              </span>
-            </SelectTrigger>
-            <SelectContent>
-              {[...meses].reverse().map((m, i) => (
-                <SelectItem key={m.mes} value={m.mes}>
-                  {longo(m.mes)}
-                  {i === 0 ? ' (até hoje)' : ''}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-          <Button
+        <Button
           variant="ghost"
           size="iconSm"
           aria-label="Como as entradas e saídas são contadas"
@@ -154,15 +241,49 @@ function EstoqueDoMes({
           onClick={() => setExplicar((v) => !v)}
         >
           <Info className="h-4 w-4" aria-hidden="true" />
-          </Button>
+        </Button>
+      </div>
+
+      <div className="flex flex-wrap items-center gap-2">
+        <Segmentado<Atalho>
+          nome="Intervalo"
+          opcoes={ATALHOS}
+          valor={atalho ?? null}
+          onValor={(a) => onIntervalo(doAtalho(a, meses))}
+        />
+        <div className="flex flex-wrap items-center gap-1.5">
+          <Select
+            value={String(de)}
+            onValueChange={(v) => onIntervalo([Number(v), Math.max(Number(v), ate)])}
+          >
+            <SelectTrigger aria-label="De" className="w-full font-normal sm:w-52">
+              <span className="truncate">
+                <span className="text-muted-foreground">De: </span>
+                <SelectValue />
+              </span>
+            </SelectTrigger>
+            <SelectContent>{opcoes}</SelectContent>
+          </Select>
+          <Select
+            value={String(ate)}
+            onValueChange={(v) => onIntervalo([Math.min(de, Number(v)), Number(v)])}
+          >
+            <SelectTrigger aria-label="Até" className="w-full font-normal sm:w-52">
+              <span className="truncate">
+                <span className="text-muted-foreground">Até: </span>
+                <SelectValue />
+              </span>
+            </SelectTrigger>
+            <SelectContent>{opcoes}</SelectContent>
+          </Select>
         </div>
       </div>
 
       {explicar && (
         <div className="space-y-1.5 rounded-xl bg-muted p-4 text-sm text-muted-foreground">
           <p>
-            Óculos das duas lojas e das malas, pelo kardex do Ciclone: todo movimento entra, com nota
-            ou sem. O saldo de cada fim de mês é refeito a partir do saldo de hoje.
+            Óculos das duas lojas e das malas, pelo kardex do Ciclone: todo movimento entra, com
+            nota ou sem. O saldo de cada fim de mês é refeito a partir do saldo de hoje.
           </p>
           <p>
             Remessa e retorno da mala só mudam a peça de lugar e ficam fora de entrou e saiu.
@@ -208,8 +329,9 @@ function EstoqueDoMes({
 
       {(mes.remessa > 0 || mes.retorno > 0) && (
         <p className="border-t pt-4 text-sm text-muted-foreground">
-          Mudou de lugar: <b className="tabular-nums text-foreground">{fmt(mes.remessa)}</b> foram para
-          as malas · <b className="tabular-nums text-foreground">{fmt(mes.retorno)}</b> voltaram delas
+          Mudou de lugar: <b className="tabular-nums text-foreground">{fmt(mes.remessa)}</b> foram
+          para as malas · <b className="tabular-nums text-foreground">{fmt(mes.retorno)}</b>{' '}
+          voltaram delas
         </p>
       )}
     </section>
@@ -230,11 +352,14 @@ function Motivos({ titulo, motivos }: { titulo: string; motivos: MotivoEstoque[]
     <div className="space-y-1.5">
       <h3 className="text-sm font-semibold">{titulo}</h3>
       {motivos.length === 0 ? (
-        <p className="text-sm text-muted-foreground">Nada neste mês.</p>
+        <p className="text-sm text-muted-foreground">Nada no período.</p>
       ) : (
         <ul className="divide-y rounded-xl border">
           {motivos.map((m) => (
-            <li key={m.motivo} className="flex items-center justify-between gap-3 px-3 py-2.5 text-sm">
+            <li
+              key={m.motivo}
+              className="flex items-center justify-between gap-3 px-3 py-2.5 text-sm"
+            >
               <span className="flex items-center gap-2">
                 {m.motivo}
                 {m.sem_nota && <Badge variant="warning">sem nota</Badge>}

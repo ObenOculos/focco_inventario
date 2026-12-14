@@ -1,7 +1,7 @@
 import type { CorFocco, PecaFocco } from '@/hooks/useFoccoPecasQuery';
 
 /**
- * Situação de cada cor no depósito. Só a Loja 02 conta, porque é a que vende e repõe as
+ * Situação de cada cor no depósito. Só a Focco 02 conta, porque é a que vende e repõe as
  * malas: a 01 não vende desde maio/2026 e o saldo parado dela esconderia o que falta.
  *
  * O mínimo é a venda de 30 dias, a mesma régua da mala, até o Fábio responder se quer outra.
@@ -17,11 +17,11 @@ export interface LinhaPeca extends PecaFocco {
   loja1: number;
   loja2: number;
   nasMalas: number;
-  /** Cores que venderam em 30 dias e não têm saldo na Loja 02. */
+  /** Cores que venderam em 30 dias e não têm saldo na Focco 02. */
   zeradas: number;
   /** Cores com menos saldo do que a venda de 30 dias. */
   acabando: number;
-  /** Cores com saldo negativo na Loja 02, vendendo ou não. */
+  /** Cores com saldo negativo na Focco 02, vendendo ou não. */
   negativas: number;
 }
 
