@@ -388,6 +388,18 @@ def _estoque(empresas: list[int], de: date):
     """
     linhas = _consultar(_SQL_KARDEX, {"empresas": empresas, "de": de, "tipos": list(TIPOS_OCULOS)})
     canceladas = {(emp, _texto(doc)) for _, emp, doc, funcao, *_ in linhas if funcao == "X"}
+    # Documento com cancelamento não some inteiro: conta o que SOBROU dele. Nota cancelada de
+    # verdade sobra zero; mas há compra lançada duas vezes e cancelada uma (30075/362: entrou
+    # 8.028, o X tirou 4.014), e tirar o documento inteiro escondia 9.156 unidades de compra
+    # real em 2026 e o extrato não fechava. `fator` = sobrou ÷ lançado, aplicado às linhas.
+    lancado: dict[tuple, float] = defaultdict(float)
+    desfeito: dict[tuple, float] = defaultdict(float)
+    for _m, emp, doc, funcao, deposito, mala, *_ in linhas:
+        k = (emp, _texto(doc))
+        if k in canceladas:
+            (desfeito if funcao == "X" else lancado)[k] += float(deposito) + float(mala)
+    fator = {k: ((v + desfeito[k]) / v if abs(v + desfeito[k]) > 0.5 else 0.0) if v else 0.0
+             for k, v in lancado.items()}
 
     # O motivo é do documento inteiro (todas as marcas somadas), como antes da marca existir.
     por_doc: dict[tuple, list[float]] = defaultdict(lambda: [0.0, 0.0])
@@ -434,7 +446,13 @@ def _estoque(empresas: list[int], de: date):
         if (emp, _texto(doc)) in canceladas:
             if funcao == "X":
                 m["canceladas"] += 1
-            continue
+                continue
+            f = fator.get((emp, _texto(doc)), 0.0)
+            if not f:
+                continue
+            deposito, mala = deposito * f, mala * f
+            dep_valor, mala_valor = dep_valor * f, mala_valor * f
+            dep_venda, mala_venda = dep_venda * f, mala_venda * f
         k = (mes, emp, _texto(doc), funcao)
         dep_doc, mala_doc = por_doc[k]
         motivo = _motivo(funcao, dep_doc, mala_doc, operacao_doc.get(k, ""))
