@@ -111,19 +111,6 @@ export function EstoqueFocco({ interno, externo, falhou, onTentarDeNovo }: Props
                 <Skeleton className="h-5 w-40" />
               )}
             </div>
-            {/* O detalhe já está nesta página ("Entradas e saídas"): rolar até ele em vez de
-                abrir o Panorama — o Fábio não quer sair da tela para ver o detalhe. */}
-            <Button
-              variant="ghost"
-              onClick={() =>
-                document
-                  .getElementById('estoque-mes-focco')
-                  ?.scrollIntoView({ behavior: 'smooth', block: 'start' })
-              }
-            >
-              Ver detalhamento
-              <ChevronDown className="ml-1 h-4 w-4" aria-hidden="true" />
-            </Button>
           </div>
         </>
       ) : falhou ? (
