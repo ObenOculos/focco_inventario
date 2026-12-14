@@ -7,6 +7,8 @@ import { AppLayout } from '@/components/layout/AppLayout';
 import { PageHeader } from '@/components/PageHeader';
 import { EstoqueFocco } from '@/components/central/EstoqueFocco';
 import { MesFocco } from '@/components/central/MesFocco';
+import { SaldoHojePorMarca } from '@/components/central/SaldoHojePorMarca';
+import { RemessasPorRepresentante } from '@/components/central/RemessasPorRepresentante';
 import { FaturamentoFocco } from '@/components/central/FaturamentoFocco';
 import { ResumoGeral } from '@/components/central/ResumoGeral';
 import { EstoqueOticas } from '@/components/central/EstoqueOticas';
@@ -422,6 +424,7 @@ function FoccoEstoque({ onTentarDeNovo }: { onTentarDeNovo: () => void }) {
         falhou={interno.isError || externo.isError}
         onTentarDeNovo={onTentarDeNovo}
       />
+      <SaldoHojePorMarca />
       <MesFocco />
     </>
   );
@@ -643,6 +646,8 @@ function FoccoMalas() {
       </section>
 
       {/* 3 · Todas as contagens, da mais nova para a mais antiga */}
+      <RemessasPorRepresentante />
+
       <UltimasContagens />
     </>
   );

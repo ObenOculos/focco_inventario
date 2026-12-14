@@ -17,8 +17,15 @@ import {
 } from '@/hooks/useFoccoMesQuery';
 import { fmt } from '@/lib/formatoEstoque';
 import { Segmentado } from '@/components/comparativo/Segmentado';
-import { MovimentoPorMarca } from './MovimentoPorMarca';
 import type { MarcaMesFocco } from '@/hooks/useFoccoMesQuery';
+import { emReais, somaDe, totalDe, type Unidade } from '@/lib/movimentoFocco';
+import { ExtratoEstoque } from './ExtratoEstoque';
+
+/** O que vira coluna no extrato: as marcas ou os meses. As linhas não mudam. */
+type Colunas = 'marca' | 'mes';
+
+const MESES_CURTOS = 'jan fev mar abr mai jun jul ago set out nov dez'.split(' ');
+const curto = (mes: string) => `${MESES_CURTOS[Number(mes.slice(5, 7)) - 1]}/${mes.slice(2, 4)}`;
 
 /**
  * Entradas e saídas de óculos da Focco num intervalo de meses (o faturamento mora em
@@ -91,7 +98,12 @@ function juntarMotivos(listas: MotivoEstoque[][]): MotivoEstoque[] {
     por.set(
       m.motivo,
       atual
-        ? { ...atual, pecas: atual.pecas + m.pecas, sem_nota: atual.sem_nota || m.sem_nota }
+        ? {
+            ...atual,
+            pecas: atual.pecas + m.pecas,
+            valor: (atual.valor ?? 0) + (m.valor ?? 0),
+            sem_nota: atual.sem_nota || m.sem_nota,
+          }
         : { ...m }
     );
   }
@@ -111,6 +123,8 @@ function somarMarcas(lista: Mes[]): MarcaMesFocco[] {
       marca,
       inicio: primeiro?.inicio ?? {},
       fim: ultimo?.fim ?? {},
+      inicio_valor: primeiro?.inicio_valor ?? {},
+      fim_valor: ultimo?.fim_valor ?? {},
       entradas: juntarMotivos(presentes.map((x) => x.entradas)),
       saidas: juntarMotivos(presentes.map((x) => x.saidas)),
     };
@@ -242,9 +256,20 @@ function EstoqueDoMes({
       </SelectItem>
     ));
   const [explicar, setExplicar] = useState(false);
+  const [colunas, setColunas] = useState<Colunas>('marca');
+  const [unidade, setUnidade] = useState<Unidade>('pecas');
+  const temMarcas = !!mes.marcas?.length;
   const entrou = mes.entradas.reduce((s, m) => s + m.pecas, 0);
   const saiu = mes.saidas.reduce((s, m) => s + m.pecas, 0);
-  const semNota = [...mes.entradas, ...mes.saidas].filter((m) => m.sem_nota);
+
+  const naUnidade = (l: MarcaMesFocco[]) => (unidade === 'reais' ? l.map(emReais) : l);
+  const marcas = naUnidade(mes.marcas ?? []);
+  const total = totalDe(marcas, colunas === 'mes' ? 'Período' : 'Total');
+  const lista =
+    colunas === 'marca'
+      ? // A maior primeiro: é a que pesa na conta.
+        [...marcas].sort((a, b) => somaDe(b.fim) - somaDe(a.fim))
+      : meses.slice(de, ate + 1).map((m) => totalDe(naUnidade(m.marcas ?? []), curto(m.mes)));
 
   return (
     <section
@@ -253,7 +278,7 @@ function EstoqueDoMes({
     >
       <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-1">
         <h2 id="estoque-mes-focco" className="text-lg font-semibold">
-          Entradas e saídas por marca
+          Entradas e saídas do estoque
         </h2>
         <Button
           variant="ghost"
@@ -320,8 +345,32 @@ function EstoqueDoMes({
         </div>
       )}
 
-      {mes.marcas?.length ? (
-        <MovimentoPorMarca marcas={mes.marcas} />
+      {temMarcas && (
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t pt-4">
+          <Segmentado<Colunas>
+            nome="Colunas"
+            opcoes={[
+              { valor: 'marca', rotulo: 'Por marca' },
+              { valor: 'mes', rotulo: 'Por mês' },
+            ]}
+            valor={colunas}
+            onValor={setColunas}
+          />
+          <Segmentado<Unidade>
+            nome="Unidade"
+            tamanho="sm"
+            opcoes={[
+              { valor: 'pecas', rotulo: 'Peças' },
+              { valor: 'reais', rotulo: 'R$ (custo)' },
+            ]}
+            valor={unidade}
+            onValor={setUnidade}
+          />
+        </div>
+      )}
+
+      {temMarcas ? (
+        <ExtratoEstoque colunas={lista} total={total} unidade={unidade} />
       ) : (
         // Gateway ainda sem a marca: a conta da empresa toda, como antes.
         <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
@@ -330,21 +379,6 @@ function EstoqueDoMes({
           <Numero rotulo="Saiu" valor={`−${fmt(saiu)}`} tom="text-info-strong" />
           <Numero rotulo="Terminou com" valor={fmt(mes.saldo_final)} />
         </div>
-      )}
-
-      {semNota.length > 0 && (
-        <p className="flex items-start gap-2 rounded-xl bg-warning-subtle p-3 text-sm text-warning-strong">
-          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
-          <span>
-            Sem nota fiscal:{' '}
-            {semNota.map((m, i) => (
-              <span key={m.motivo}>
-                {i > 0 && ' · '}
-                {m.motivo.toLowerCase()} <b className="tabular-nums">{fmt(m.pecas)}</b>
-              </span>
-            ))}
-          </span>
-        </p>
       )}
 
       <PecasFaturadas mes={mes} />
@@ -358,9 +392,9 @@ function EstoqueDoMes({
 
       {(mes.remessa > 0 || mes.retorno > 0) && (
         <p className="border-t pt-4 text-sm text-muted-foreground">
-          Mudou de lugar: <b className="tabular-nums text-foreground">{fmt(mes.remessa)}</b> foram
-          para as malas · <b className="tabular-nums text-foreground">{fmt(mes.retorno)}</b>{' '}
-          voltaram delas
+          Fora da conta, porque só mudam a peça de lugar:{' '}
+          <b className="tabular-nums text-foreground">{fmt(mes.remessa)}</b> foram para as malas ·{' '}
+          <b className="tabular-nums text-foreground">{fmt(mes.retorno)}</b> voltaram delas
         </p>
       )}
     </section>

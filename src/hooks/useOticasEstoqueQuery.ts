@@ -58,6 +58,26 @@ export interface EstoqueOticas {
   periodo_venda: { de: string; ate: string } | null;
   produtos: ProdutoOtica[];
   a_conferir: SaldoAConferir[];
+  /**
+   * Venda por mês e loja, das bases BD_VENDA do DRE (`oticas_vendas.py`). `null` quando a
+   * pasta da rede não respondeu; ausente em gateway antigo.
+   */
+  vendas?: VendasOticas | null;
+}
+
+export interface VendaLojaMes {
+  valor: number;
+  /** Quantas vendas (atendimentos), não quantas peças. */
+  vendas: number;
+  /** R$ por grupo de forma de pagamento: "Boleto / crediário", "Cartão"… */
+  formas: Record<string, number>;
+}
+
+export interface VendasOticas {
+  atualizado: string | null;
+  /** Arquivos que não deu para ler (os de 2025, por enquanto). */
+  falhou: string[];
+  meses: { mes: string; lojas: Record<string, VendaLojaMes> }[];
 }
 
 export function useOticasEstoqueQuery() {

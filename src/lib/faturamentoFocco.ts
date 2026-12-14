@@ -1,5 +1,5 @@
 import { endOfMonth, format, startOfMonth, startOfYear, subMonths } from 'date-fns';
-import type { FormaFaturamento, NotaFocco, RecebidoFocco } from '@/hooks/useFoccoMesQuery';
+import type { FormaNota, NotaFocco, RecebidoFocco } from '@/hooks/useFoccoMesQuery';
 
 /**
  * As contas do faturamento da Focco, sem React: o que a tela soma e filtra a partir da
@@ -53,25 +53,33 @@ export function periodoDoMes(mes: string, hoje = new Date()): Periodo {
 }
 
 export function atalhoDe(p: Periodo, hoje = new Date()): Atalho | null {
-  return ATALHOS.find((a) => {
-    const q = periodoDoAtalho(a.valor, hoje);
-    return q.de === p.de && q.ate === p.ate;
-  })?.valor ?? null;
+  return (
+    ATALHOS.find((a) => {
+      const q = periodoDoAtalho(a.valor, hoje);
+      return q.de === p.de && q.ate === p.ate;
+    })?.valor ?? null
+  );
 }
 
 // Ordem e nome de cada forma, do jeito que a Focco fala. O bloco 50% é a outra parte de uma
 // nota fiscal: mesmo cliente, mesmas peças, e só a nota baixa o estoque.
-export const FORMAS: { forma: FormaFaturamento; rotulo: string }[] = [
+export const FORMAS: { forma: FormaNota; rotulo: string }[] = [
   { forma: 'nota', rotulo: 'Nota fiscal' },
   { forma: 'bloco50', rotulo: 'Bloco junto da nota' },
   { forma: 'bloco', rotulo: 'Só bloco' },
-  { forma: 'sem_financeiro', rotulo: 'Sem financeiro' },
 ];
 
-export const rotuloForma = (f: FormaFaturamento) => FORMAS.find((x) => x.forma === f)?.rotulo ?? f;
+/** Vendas que ficam FORA do total (a planilha do Fábio não as soma), mas aparecem na tela. */
+export const FORMAS_FORA: { forma: FormaNota; rotulo: string; motivo: string }[] = [
+  { forma: 'sem_financeiro', rotulo: 'Sem financeiro', motivo: 'não gera conta a receber' },
+  { forma: 'assistencia', rotulo: 'Assistência', motivo: 'conserto e troca' },
+];
 
-/** Entra no faturado: não cancelada e gera financeiro. */
-export const faturada = (n: NotaFocco) => !n[7] && n[8];
+export const rotuloForma = (f: FormaNota) =>
+  [...FORMAS, ...FORMAS_FORA].find((x) => x.forma === f)?.rotulo ?? f;
+
+/** Entra no faturado: não cancelada, gera financeiro e não é assistência. */
+export const faturada = (n: NotaFocco) => !n[7] && n[8] && n[6] !== 'assistencia';
 
 export interface Soma {
   notas: number;
@@ -114,7 +122,10 @@ export interface LinhaRepresentante extends Soma {
  * Faturado e recebido por representante. O recebido é pelo representante do TÍTULO, e um
  * representante pode receber num período em que não faturou: ele entra na lista do mesmo jeito.
  */
-export function porRepresentante(notas: NotaFocco[], recebidos: RecebidoFocco[]): LinhaRepresentante[] {
+export function porRepresentante(
+  notas: NotaFocco[],
+  recebidos: RecebidoFocco[]
+): LinhaRepresentante[] {
   const por = new Map<number, LinhaRepresentante>();
   const linha = (codigo: number, nome: string) => {
     let l = por.get(codigo);

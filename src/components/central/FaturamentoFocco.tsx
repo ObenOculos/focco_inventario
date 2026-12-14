@@ -12,7 +12,14 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
-import { Table, TableBody, TableCell, TableHeader, TableRow } from '@/components/ui/table';
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from '@/components/ui/table';
 import { CabecalhoOrdenavel } from '@/components/CabecalhoOrdenavel';
 import { Segmentado } from '@/components/comparativo/Segmentado';
 import { DetalheFaturamento, type Detalhe } from '@/components/central/DetalheFaturamento';
@@ -28,6 +35,7 @@ import { fmt } from '@/lib/formatoEstoque';
 import {
   ATALHOS,
   FORMAS,
+  FORMAS_FORA,
   atalhoDe,
   dataBr,
   faturada,
@@ -202,50 +210,9 @@ export function FaturamentoFocco() {
             />
           </div>
 
-          {/* 2 · Como foi faturado */}
-          <div className="space-y-2">
-            <h3 className="text-sm font-semibold">Como foi faturado</h3>
-            <div className="grid grid-cols-2 gap-2.5 lg:grid-cols-4">
-              {FORMAS.map(({ forma, rotulo }) => {
-                const notas = dados.notas.filter((n) => !n[7] && n[6] === forma);
-                if (notas.length === 0) return null;
-                const s = somar(notas);
-                const fora = forma === 'sem_financeiro';
-                return (
-                  <button
-                    key={forma}
-                    type="button"
-                    onClick={() => abrirNotas(rotulo, notas)}
-                    className="flex flex-col gap-1.5 rounded-2xl border bg-card p-3.5 text-left transition-shadow hover:shadow-md"
-                  >
-                    <span className="text-sm font-semibold text-muted-foreground">{rotulo}</span>
-                    <span className="text-2xl font-extrabold tabular-nums">{reais(s.valor)}</span>
-                    <TresNumeros
-                      pecas={forma === 'bloco50' ? null : s.pecas}
-                      custo={forma === 'bloco50' ? null : s.custo}
-                      documentos={s.notas}
-                    />
-                    {fora && <span className="text-xs text-warning-strong">fora da venda</span>}
-                    {forma === 'bloco50' && (
-                      <span className="text-xs text-muted-foreground">
-                        peças e custo contam na nota
-                      </span>
-                    )}
-                  </button>
-                );
-              })}
-            </div>
-            {dados.canceladas.length > 0 && (
-              <Button
-                variant="link"
-                className="h-auto px-0 text-muted-foreground"
-                onClick={() => abrirNotas('Notas canceladas', dados.canceladas)}
-              >
-                {fmt(dados.canceladas.length)} canceladas ({reais(somar(dados.canceladas).valor)}),
-                fora de tudo
-              </Button>
-            )}
-          </div>
+          {/* 2 · Como foi faturado: tabela (o Fábio lê melhor assim). Em cima o que entra na
+              venda, com o total; embaixo o que fica de fora e por quê. */}
+          <ComoFoiFaturado notas={dados.notas} onAbrir={abrirNotas} />
 
           {/* 3 · Gráfico: o ano mês a mês, embaixo dos blocos */}
           {meses.data && (
@@ -521,11 +488,13 @@ function Grafico({
   );
 }
 
-type CampoRep = 'nome' | 'pecas' | 'valor' | 'custo' | 'core' | 'recebido';
+type CampoRep = 'nome' | 'pecas' | 'obpw' | 'valor' | 'custo' | 'core' | 'recebido';
 
 const VALOR_REP: Record<CampoRep, (l: LinhaRepresentante) => string | number> = {
   nome: (l) => l.nome,
   pecas: (l) => l.pecas,
+  // OB+PW = o que não é Core: a primeira coluna do Resumo Gerencial do Fábio.
+  obpw: (l) => l.valor - l.core,
   valor: (l) => l.valor,
   custo: (l) => l.custo,
   core: (l) => l.core,
@@ -538,7 +507,7 @@ const ORDENS_CELULAR: { valor: CampoRep; rotulo: string }[] = [
   { valor: 'recebido', rotulo: 'Recebido' },
 ];
 
-/** As colunas da planilha do Fábio (OB+PW, Core, peças Core) mais custo e recebido. */
+/** As colunas do Resumo Gerencial do Fábio (OB+PW, Core, peças Core, total) mais custo e recebido. */
 function Representantes({
   linhas,
   onLimpar,
@@ -648,6 +617,20 @@ function Representantes({
                 alinhamento="right"
               />
               <CabecalhoOrdenavel
+                rotulo="OB+PW"
+                campo="obpw"
+                ordenacao={ordem}
+                onOrdenar={onOrdenar}
+                alinhamento="right"
+              />
+              <CabecalhoOrdenavel
+                rotulo="Core"
+                campo="core"
+                ordenacao={ordem}
+                onOrdenar={onOrdenar}
+                alinhamento="right"
+              />
+              <CabecalhoOrdenavel
                 rotulo="Venda"
                 campo="valor"
                 ordenacao={ordem}
@@ -657,13 +640,6 @@ function Representantes({
               <CabecalhoOrdenavel
                 rotulo="Custo"
                 campo="custo"
-                ordenacao={ordem}
-                onOrdenar={onOrdenar}
-                alinhamento="right"
-              />
-              <CabecalhoOrdenavel
-                rotulo="Core"
-                campo="core"
                 ordenacao={ordem}
                 onOrdenar={onOrdenar}
                 alinhamento="right"
@@ -699,11 +675,8 @@ function Representantes({
                 <TableCell className="text-right tabular-nums">
                   {l.pecas ? fmt(l.pecas) : '—'}
                 </TableCell>
-                <TableCell className="text-right font-semibold tabular-nums">
-                  {l.valor ? reais(l.valor) : '—'}
-                </TableCell>
                 <TableCell className="text-right tabular-nums">
-                  {l.custo ? reais(l.custo) : '—'}
+                  {l.valor - l.core ? reais(l.valor - l.core) : '—'}
                 </TableCell>
                 <TableCell className="text-right tabular-nums">
                   {l.core ? (
@@ -717,6 +690,12 @@ function Representantes({
                     '—'
                   )}
                 </TableCell>
+                <TableCell className="text-right font-semibold tabular-nums">
+                  {l.valor ? reais(l.valor) : '—'}
+                </TableCell>
+                <TableCell className="text-right tabular-nums">
+                  {l.custo ? reais(l.custo) : '—'}
+                </TableCell>
                 <TableCell className="text-right tabular-nums text-success-strong">
                   {l.recebido ? reais(l.recebido) : '—'}
                 </TableCell>
@@ -726,9 +705,12 @@ function Representantes({
               <TableRow className="bg-muted/40 font-semibold hover:bg-muted/40">
                 <TableCell>Equipe</TableCell>
                 <TableCell className="text-right tabular-nums">{fmt(total.pecas)}</TableCell>
+                <TableCell className="text-right tabular-nums">
+                  {reais(total.valor - total.core)}
+                </TableCell>
+                <TableCell className="text-right tabular-nums">{reais(total.core)}</TableCell>
                 <TableCell className="text-right tabular-nums">{reais(total.valor)}</TableCell>
                 <TableCell className="text-right tabular-nums">{reais(total.custo)}</TableCell>
-                <TableCell className="text-right tabular-nums">{reais(total.core)}</TableCell>
                 <TableCell className="text-right tabular-nums">{reais(total.recebido)}</TableCell>
               </TableRow>
             )}
@@ -738,6 +720,130 @@ function Representantes({
       <p className="text-xs text-muted-foreground">
         Clique num representante para ver as notas dele. Recebido é pelo representante do título.
       </p>
+    </div>
+  );
+}
+
+/** Uma linha por forma. A linha abre as notas dela no modal de detalhe. */
+function ComoFoiFaturado({
+  notas,
+  onAbrir,
+}: {
+  notas: NotaFocco[];
+  onAbrir: (titulo: string, notas: NotaFocco[]) => void;
+}) {
+  const ativas = notas.filter((n) => !n[7]);
+  const dentro = FORMAS.map(({ forma, rotulo }) => ({
+    forma,
+    rotulo,
+    notas: ativas.filter((n) => n[6] === forma && n[8]),
+  })).filter((l) => l.notas.length > 0);
+  const fora = [
+    ...FORMAS_FORA.map(({ forma, rotulo, motivo }) => ({
+      forma,
+      rotulo,
+      motivo,
+      notas: ativas.filter((n) => n[6] === forma),
+    })),
+    {
+      forma: 'cancelada',
+      rotulo: 'Canceladas',
+      motivo: 'não aconteceram',
+      notas: notas.filter((n) => n[7]),
+    },
+  ].filter((l) => l.notas.length > 0);
+  const total = somar(dentro.flatMap((l) => l.notas));
+
+  const linha = (
+    chave: string,
+    rotulo: ReactNode,
+    lista: NotaFocco[],
+    opcoes: { semPecas?: boolean; fora?: boolean; titulo: string }
+  ) => {
+    const s = somar(lista);
+    return (
+      <TableRow
+        key={chave}
+        className={`cursor-pointer hover:bg-muted/30 ${opcoes.fora ? 'text-muted-foreground' : ''}`}
+        onClick={() => onAbrir(opcoes.titulo, lista)}
+      >
+        <TableCell>{rotulo}</TableCell>
+        <TableCell className="text-right font-semibold tabular-nums">{reais(s.valor)}</TableCell>
+        <TableCell className="text-right tabular-nums">
+          {opcoes.semPecas ? '—' : fmt(s.pecas)}
+        </TableCell>
+        <TableCell className="text-right tabular-nums">
+          {opcoes.semPecas ? '—' : reais(s.custo)}
+        </TableCell>
+        <TableCell className="text-right tabular-nums">{fmt(s.notas)}</TableCell>
+      </TableRow>
+    );
+  };
+
+  return (
+    <div className="space-y-2">
+      <h3 className="text-sm font-semibold">Como foi faturado</h3>
+      <div className="overflow-x-auto rounded-xl border border-border/80">
+        <Table>
+          <TableHeader className="bg-muted/40 text-xs uppercase tracking-wider">
+            <TableRow>
+              <TableHead className="font-semibold">Forma</TableHead>
+              <TableHead className="text-right font-semibold">Venda</TableHead>
+              <TableHead className="text-right font-semibold">Peças</TableHead>
+              <TableHead className="text-right font-semibold">Custo</TableHead>
+              <TableHead className="text-right font-semibold">Documentos</TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {dentro.map((l) =>
+              linha(
+                l.forma,
+                l.forma === 'bloco50' ? (
+                  <>
+                    {l.rotulo}
+                    <span className="block text-xs text-muted-foreground">
+                      peças e custo contam na nota
+                    </span>
+                  </>
+                ) : (
+                  l.rotulo
+                ),
+                l.notas,
+                { semPecas: l.forma === 'bloco50', titulo: l.rotulo }
+              )
+            )}
+            <TableRow className="bg-muted/40 font-semibold hover:bg-muted/40">
+              <TableCell>Entra na venda</TableCell>
+              <TableCell className="text-right tabular-nums">{reais(total.valor)}</TableCell>
+              <TableCell className="text-right tabular-nums">{fmt(total.pecas)}</TableCell>
+              <TableCell className="text-right tabular-nums">{reais(total.custo)}</TableCell>
+              <TableCell className="text-right tabular-nums">{fmt(total.notas)}</TableCell>
+            </TableRow>
+            {fora.length > 0 && (
+              <TableRow className="hover:bg-transparent">
+                <TableCell
+                  colSpan={5}
+                  className="pb-1 pt-4 text-xs font-semibold uppercase tracking-wider text-warning-strong"
+                >
+                  Fora da venda
+                </TableCell>
+              </TableRow>
+            )}
+            {fora.map((l) =>
+              linha(
+                l.forma,
+                <>
+                  {l.rotulo}
+                  <span className="block text-xs">{l.motivo}</span>
+                </>,
+                l.notas,
+                { fora: true, titulo: l.forma === 'cancelada' ? 'Notas canceladas' : l.rotulo }
+              )
+            )}
+          </TableBody>
+        </Table>
+      </div>
+      <p className="text-xs text-muted-foreground">Clique numa linha para ver as notas.</p>
     </div>
   );
 }

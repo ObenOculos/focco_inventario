@@ -86,9 +86,11 @@ function ordenar<T, C extends string>(
   return [...linhas].sort((a, b) => {
     const x = f(a);
     const y = f(b);
-    return (typeof x === 'number' && typeof y === 'number'
-      ? x - y
-      : String(x).localeCompare(String(y), 'pt-BR')) * sinal;
+    return (
+      (typeof x === 'number' && typeof y === 'number'
+        ? x - y
+        : String(x).localeCompare(String(y), 'pt-BR')) * sinal
+    );
   });
 }
 
@@ -128,9 +130,24 @@ function ListaNotas({ notas }: { notas: NotaFocco[] }) {
       <Table>
         <TableHeader className="bg-muted/40 text-xs uppercase tracking-wider">
           <TableRow>
-            <CabecalhoOrdenavel rotulo="Data" campo="data" ordenacao={ordem} onOrdenar={onOrdenar} />
-            <CabecalhoOrdenavel rotulo="Nº" campo="numero" ordenacao={ordem} onOrdenar={onOrdenar} />
-            <CabecalhoOrdenavel rotulo="Cliente" campo="cliente" ordenacao={ordem} onOrdenar={onOrdenar} />
+            <CabecalhoOrdenavel
+              rotulo="Data"
+              campo="data"
+              ordenacao={ordem}
+              onOrdenar={onOrdenar}
+            />
+            <CabecalhoOrdenavel
+              rotulo="Nº"
+              campo="numero"
+              ordenacao={ordem}
+              onOrdenar={onOrdenar}
+            />
+            <CabecalhoOrdenavel
+              rotulo="Cliente"
+              campo="cliente"
+              ordenacao={ordem}
+              onOrdenar={onOrdenar}
+            />
             <CabecalhoOrdenavel
               rotulo="Representante"
               campo="vendedor"
@@ -177,7 +194,9 @@ function ListaNotas({ notas }: { notas: NotaFocco[] }) {
               <TableCell>{nomeCurto(n[5])}</TableCell>
               <TableCell className="text-right tabular-nums">{n[11] ? fmt(n[11]) : '—'}</TableCell>
               <TableCell className="text-right font-semibold tabular-nums">{reais(n[9])}</TableCell>
-              <TableCell className="text-right tabular-nums">{n[13] ? reais(n[13]) : '—'}</TableCell>
+              <TableCell className="text-right tabular-nums">
+                {n[13] ? reais(n[13]) : '—'}
+              </TableCell>
             </TableRow>
           ))}
         </TableBody>
@@ -237,15 +256,30 @@ function ListaRecebidos({ recebidos }: { recebidos: RecebidoFocco[] }) {
       <Table>
         <TableHeader className="bg-muted/40 text-xs uppercase tracking-wider">
           <TableRow>
-            <CabecalhoOrdenavel rotulo="Data" campo="data" ordenacao={ordem} onOrdenar={onOrdenar} />
-            <CabecalhoOrdenavel rotulo="Cliente" campo="cliente" ordenacao={ordem} onOrdenar={onOrdenar} />
+            <CabecalhoOrdenavel
+              rotulo="Data"
+              campo="data"
+              ordenacao={ordem}
+              onOrdenar={onOrdenar}
+            />
+            <CabecalhoOrdenavel
+              rotulo="Cliente"
+              campo="cliente"
+              ordenacao={ordem}
+              onOrdenar={onOrdenar}
+            />
             <CabecalhoOrdenavel
               rotulo="Representante"
               campo="vendedor"
               ordenacao={ordem}
               onOrdenar={onOrdenar}
             />
-            <CabecalhoOrdenavel rotulo="Forma" campo="forma" ordenacao={ordem} onOrdenar={onOrdenar} />
+            <CabecalhoOrdenavel
+              rotulo="Forma"
+              campo="forma"
+              ordenacao={ordem}
+              onOrdenar={onOrdenar}
+            />
             <CabecalhoOrdenavel
               rotulo="Valor"
               campo="valor"
@@ -261,7 +295,9 @@ function ListaRecebidos({ recebidos }: { recebidos: RecebidoFocco[] }) {
               <TableCell className="tabular-nums">{dataBr(r[0])}</TableCell>
               <TableCell className="max-w-72 truncate" title={r[2]}>
                 {r[2] || '—'}
-                <span className="block text-xs text-muted-foreground tabular-nums">Título {r[1]}</span>
+                <span className="block text-xs text-muted-foreground tabular-nums">
+                  Título {r[1]}
+                </span>
               </TableCell>
               <TableCell>{r[4] ? nomeCurto(r[4]) : '—'}</TableCell>
               <TableCell>

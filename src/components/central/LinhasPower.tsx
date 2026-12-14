@@ -119,9 +119,9 @@ export function LinhasPower({ venda }: { venda: EstoquePower['venda'] }) {
           <div className="space-y-1.5 rounded-xl bg-muted p-4 text-sm text-muted-foreground">
             <p>
               Repor = o que falta em cada grau para ter{' '}
-              <b className="text-foreground">{venda.dias_de_estoque} dias</b> de venda, pela média dos
-              últimos 30 dias, sempre em par. Na multifocal, o par é um
-              direito e um esquerdo. A lente leva cerca de {venda.dias_para_chegar} dias para chegar.
+              <b className="text-foreground">{venda.dias_de_estoque} dias</b> de venda, pela média
+              dos últimos 30 dias, sempre em par. Na multifocal, o par é um direito e um esquerdo. A
+              lente leva cerca de {venda.dias_para_chegar} dias para chegar.
             </p>
             <p>
               Saldo negativo conta como zero. Onde faltou lançar entrada, pode haver lente na

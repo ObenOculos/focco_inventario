@@ -79,7 +79,8 @@ export function EstoquePower() {
 
 function Saldo({ dados: p }: { dados: Dados }) {
   const [explicar, setExplicar] = useState(false);
-  const pctComCusto = p.unidades > 0 ? Math.round(((p.unidades - p.unidades_sem_custo) / p.unidades) * 100) : 0;
+  const pctComCusto =
+    p.unidades > 0 ? Math.round(((p.unidades - p.unidades_sem_custo) / p.unidades) * 100) : 0;
   const idade = p.gerado_em
     ? Math.floor((Date.now() - new Date(p.gerado_em).getTime()) / 86_400_000)
     : null;
@@ -106,7 +107,8 @@ function Saldo({ dados: p }: { dados: Dados }) {
           <span className="ml-2 text-base font-normal text-muted-foreground">lentes</span>
         </p>
         <p className="flex items-center gap-1 text-sm text-muted-foreground">
-          A custo <span className="font-semibold text-foreground tabular-nums">{fmtReais(p.custo)}</span>
+          A custo{' '}
+          <span className="font-semibold text-foreground tabular-nums">{fmtReais(p.custo)}</span>
           <Button
             variant="ghost"
             size="iconSm"
@@ -124,10 +126,12 @@ function Saldo({ dados: p }: { dados: Dados }) {
           <p>
             Custo pela média do que foi pago em cada produto nas entradas do Microbit. Cobre{' '}
             <b className="text-foreground tabular-nums">{pctComCusto}%</b> das lentes;{' '}
-            <b className="text-foreground tabular-nums">{fmt(p.unidades_sem_custo)}</b> não têm entrada
-            registrada e ficam fora do valor.
+            <b className="text-foreground tabular-nums">{fmt(p.unidades_sem_custo)}</b> não têm
+            entrada registrada e ficam fora do valor.
           </p>
-          <p>Graus negativos não entram no total: o Microbit registrou mais saída do que entrada.</p>
+          <p>
+            Graus negativos não entram no total: o Microbit registrou mais saída do que entrada.
+          </p>
         </div>
       )}
 

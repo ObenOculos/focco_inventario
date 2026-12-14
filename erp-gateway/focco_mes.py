@@ -102,7 +102,17 @@ GROUP BY 1, 2, 5, 6, 7, 8, n.pgopr_codigo
 # por marca; o motivo é decidido pelo documento INTEIRO, em `_estoque`, para que separar
 # por marca não mude a classificação.
 _SQL_KARDEX = """
-WITH k AS (
+WITH custo AS (
+    -- Último custo de DEPÓSITO de cada produto. A linha da mala traz outro número (na
+    -- PW6194, R$ 4,05 contra R$ 15,26 do depósito e da nota); valorizar por ele subestima.
+    SELECT DISTINCT ON (c.pgemp_codigo, c.eqpdg_codigo)
+           c.pgemp_codigo AS emp, c.eqpdg_codigo AS prod, c.eqpdm_valorcusto AS custo
+    FROM eq_produtoespecificomovimento c
+    WHERE c.pgemp_codigo = ANY(%(empresas)s)
+      AND c.eqpdm_tipoestoquemovimento = 'I' AND c.eqpdm_valorcusto > 0
+    ORDER BY c.pgemp_codigo, c.eqpdg_codigo, c.eqpdm_data DESC
+),
+k AS (
     SELECT date_trunc('month', k.eqpdm_data)::date AS mes, k.pgemp_codigo AS emp,
            k.pgfll_codigo AS fll, k.eqpdm_documento AS doc, k.eqpdm_funcao AS funcao,
            COALESCE(col.eqcol_descricao, 'SEM MARCA') AS marca,
@@ -111,11 +121,23 @@ WITH k AS (
                    * k.eqpdm_quantidademovimentada ELSE 0 END) AS deposito,
            SUM(CASE WHEN k.eqpdm_tipoestoquemovimento = 'E' THEN
                    CASE WHEN k.eqpdm_entradasaida = 'E' THEN 1 ELSE -1 END
-                   * k.eqpdm_quantidademovimentada ELSE 0 END) AS mala
+                   * k.eqpdm_quantidademovimentada ELSE 0 END) AS mala,
+           -- Em R$, a custo: a linha do depósito pelo custo dela, a da mala pelo do depósito.
+           SUM(CASE WHEN k.eqpdm_tipoestoquemovimento = 'I' THEN
+                   CASE WHEN k.eqpdm_entradasaida = 'E' THEN 1 ELSE -1 END
+                   * k.eqpdm_quantidademovimentada
+                   * CASE WHEN k.eqpdm_valorcusto > 0 THEN k.eqpdm_valorcusto
+                          ELSE COALESCE(cu.custo, 0) END
+                   ELSE 0 END) AS deposito_valor,
+           SUM(CASE WHEN k.eqpdm_tipoestoquemovimento = 'E' THEN
+                   CASE WHEN k.eqpdm_entradasaida = 'E' THEN 1 ELSE -1 END
+                   * k.eqpdm_quantidademovimentada * COALESCE(cu.custo, 0)
+                   ELSE 0 END) AS mala_valor
     FROM eq_produtoespecificomovimento k
     JOIN eq_produtogenerico gen
       ON gen.pgemp_codigo = k.pgemp_codigo AND gen.eqpdg_codigo = k.eqpdg_codigo
     LEFT JOIN eq_colecao col ON col.eqcol_codigo = gen.eqcol_codigo
+    LEFT JOIN custo cu ON cu.emp = k.pgemp_codigo AND cu.prod = k.eqpdg_codigo
     WHERE k.pgemp_codigo = ANY(%(empresas)s)
       AND k.eqpdm_data >= %(de)s
       AND gen.eqtpr_codigo = ANY(%(tipos)s)
@@ -129,7 +151,8 @@ SELECT k.mes, k.emp, k.doc, k.funcao, k.deposito, k.mala, k.marca,
             WHERE n.pgemp_codigo = k.emp AND n.pgfll_codigo = k.fll
               AND CAST(n.pgcln_codigo AS TEXT) = SPLIT_PART(k.doc, ' / ', 1)
               AND CAST(n.vdnfs_numeronotafiscal AS TEXT) = SPLIT_PART(k.doc, ' / ', 2)
-            LIMIT 1) END
+            LIMIT 1) END,
+       k.deposito_valor, k.mala_valor
 FROM k
 """
 
@@ -244,12 +267,28 @@ GROUP BY 1, 2, 3
 # cada fim de mês de trás para frente.
 # Saldo de hoje por marca e empresa: depósito e o que está com terceiros (as malas).
 _SQL_SALDO_HOJE = """
+WITH custo AS (
+    -- Último custo de DEPÓSITO de cada produto. A linha da mala traz outro número (na
+    -- PW6194, R$ 4,05 contra R$ 15,26 do depósito e da nota); valorizar por ele subestima.
+    SELECT DISTINCT ON (c.pgemp_codigo, c.eqpdg_codigo)
+           c.pgemp_codigo AS emp, c.eqpdg_codigo AS prod, c.eqpdm_valorcusto AS custo
+    FROM eq_produtoespecificomovimento c
+    WHERE c.pgemp_codigo = ANY(%(empresas)s)
+      AND c.eqpdm_tipoestoquemovimento = 'I' AND c.eqpdm_valorcusto > 0
+    ORDER BY c.pgemp_codigo, c.eqpdg_codigo, c.eqpdm_data DESC
+)
 SELECT COALESCE(col.eqcol_descricao, 'SEM MARCA'), est.pgemp_codigo,
-       SUM(COALESCE(est.eqpee_estoque, 0)), SUM(COALESCE(est.eqpee_estoqueemterceiro, 0))
+       SUM(COALESCE(est.eqpee_estoque, 0)), SUM(COALESCE(est.eqpee_estoqueemterceiro, 0)),
+       SUM(COALESCE(est.eqpee_estoque, 0) * COALESCE(cu.custo, 0)),
+       SUM(COALESCE(est.eqpee_estoqueemterceiro, 0) * COALESCE(cu.custo, 0)),
+       -- Negativo à parte (PDF do Fábio, "Estoque por destino"): somado, some no positivo.
+       SUM(LEAST(COALESCE(est.eqpee_estoque, 0), 0)
+           + LEAST(COALESCE(est.eqpee_estoqueemterceiro, 0), 0))
 FROM eq_produtoespecificoestoque est
 JOIN eq_produtogenerico gen
   ON gen.pgemp_codigo = est.pgemp_codigo AND gen.eqpdg_codigo = est.eqpdg_codigo
 LEFT JOIN eq_colecao col ON col.eqcol_codigo = gen.eqcol_codigo
+LEFT JOIN custo cu ON cu.emp = est.pgemp_codigo AND cu.prod = est.eqpdg_codigo
 WHERE est.pgemp_codigo = ANY(%(empresas)s)
   AND gen.eqtpr_codigo = ANY(%(tipos)s)
 GROUP BY 1, 2
@@ -299,8 +338,11 @@ def _faturamento(empresas: list[int], de: date, ate: date) -> dict[str, dict]:
         m["faturado"] += valor
         v = m["vendedores"].setdefault(ven, {
             "codigo": ven, "nome": _texto(nome) or f"Vendedor {ven}",
-            "total": 0.0, "core": 0.0, "pecas_core": 0.0})
+            "total": 0.0, "core": 0.0, "pecas_core": 0.0, "pecas": 0.0})
         v["total"] += valor
+        # Óculos que o representante vendeu: a coluna "vendidas" da tabela das malas.
+        if oculos and forma != "bloco50":
+            v["pecas"] += qtd
         if core:
             v["core"] += valor
             if forma != "bloco50":
@@ -320,27 +362,38 @@ def _estoque(empresas: list[int], de: date):
 
     # O motivo é do documento inteiro (todas as marcas somadas), como antes da marca existir.
     por_doc: dict[tuple, list[float]] = defaultdict(lambda: [0.0, 0.0])
-    for mes, emp, doc, funcao, deposito, mala, _marca, _op in linhas:
+    for mes, emp, doc, funcao, deposito, mala, _marca, _op, *_v in linhas:
         t = por_doc[(mes, emp, _texto(doc), funcao)]
         t[0] += float(deposito)
         t[1] += float(mala)
     operacao_doc = {(mes, emp, _texto(doc), funcao): _texto(op)
-                    for mes, emp, doc, funcao, _d, _m, _marca, op in linhas if op}
+                    for mes, emp, doc, funcao, _d, _m, _marca, op, *_v in linhas if op}
 
     liquido: dict[str, float] = defaultdict(float)
     meses: dict[str, dict] = {}
     # marcas[mes][marca] = {"lugar": {lugar: líquido cru}, "entradas": {...}, "saidas": {...}}
     marcas: dict[str, dict] = defaultdict(lambda: defaultdict(lambda: {
-        "lugar": defaultdict(float), "entradas": defaultdict(float), "saidas": defaultdict(float)}))
-    for mes, emp, doc, funcao, deposito, mala, marca, _op in linhas:
+        "lugar": defaultdict(float), "lugar_valor": defaultdict(float),
+        "entradas": defaultdict(float), "saidas": defaultdict(float),
+        "entradas_valor": defaultdict(float), "saidas_valor": defaultdict(float)}))
+    for mes, emp, doc, funcao, deposito, mala, marca, _op, dep_valor, mala_valor in linhas:
         chave = mes.isoformat()
         deposito, mala = float(deposito), float(mala)
+        dep_valor, mala_valor = float(dep_valor or 0), float(mala_valor or 0)
         liquido[chave] += deposito + mala
         mm = marcas[chave][_texto(marca)]
         mm["lugar"][_lugar_deposito(emp)] += deposito
         mm["lugar"][LUGAR_MALAS] += mala
+        mm["lugar_valor"][_lugar_deposito(emp)] += dep_valor
+        mm["lugar_valor"][LUGAR_MALAS] += mala_valor
         m = meses.setdefault(chave, {"entradas": defaultdict(float), "saidas": defaultdict(float),
-                                     "lugar": defaultdict(float), "canceladas": 0})
+                                     "entradas_valor": defaultdict(float),
+                                     "saidas_valor": defaultdict(float),
+                                     "lugar": defaultdict(float), "canceladas": 0,
+                                     # Remessa e retorno por quem recebeu: o documento começa
+                                     # pelo código do cadastro ("16 / 16252" = cadastro 16).
+                                     "malas": defaultdict(lambda: {"remessa": 0.0, "retorno": 0.0,
+                                                                   "ajuste": 0.0})})
         if (emp, _texto(doc)) in canceladas:
             if funcao == "X":
                 m["canceladas"] += 1
@@ -352,19 +405,36 @@ def _estoque(empresas: list[int], de: date):
             # Para o grupo é a mesma peça em outro lugar. Conta o que saiu do depósito
             # (remessa) ou entrou nele (retorno), que é o lado que a nota confirma.
             m["lugar"][motivo] += abs(deposito)
+            cliente = _texto(doc).split(" / ")[0].strip()
+            if cliente.isdigit():
+                lado = "remessa" if motivo == "Remessa para a mala" else "retorno"
+                m["malas"][int(cliente)][lado] += abs(deposito)
             continue
+        if motivo == "Ajuste da mala":
+            # Só a mala mexeu (os "retornos" de agosto que AUMENTARAM malas, pergunta 8 ao
+            # Fábio). Não é devolução: fica numa coluna própria, com sinal.
+            cliente = _texto(doc).split(" / ")[0].strip()
+            if cliente.isdigit():
+                m["malas"][int(cliente)]["ajuste"] += mala
         efeito = deposito + mala
+        valor = dep_valor + mala_valor
         if efeito > 0:
             m["entradas"][motivo] += efeito
             mm["entradas"][motivo] += efeito
+            m["entradas_valor"][motivo] += valor
+            mm["entradas_valor"][motivo] += valor
         elif efeito < 0:
             m["saidas"][motivo] += -efeito
             mm["saidas"][motivo] += -efeito
+            m["saidas_valor"][motivo] += -valor
+            mm["saidas_valor"][motivo] += -valor
     return meses, liquido, marcas
 
 
-def _lista(motivos: dict[str, float]) -> list[dict]:
-    return sorted(({"motivo": k, "pecas": v, "sem_nota": k in SEM_NOTA}
+def _lista(motivos: dict[str, float], valores: dict[str, float] | None = None) -> list[dict]:
+    valores = valores or {}
+    return sorted(({"motivo": k, "pecas": v, "sem_nota": k in SEM_NOTA,
+                    "valor": round(valores.get(k, 0.0), 2)}
                    for k, v in motivos.items() if v), key=lambda x: -x["pecas"])
 
 
@@ -387,11 +457,21 @@ def mes_a_mes(de: date, ate: date, empresas: list[int] | None = None) -> dict:
                 recebido_ven[mes.isoformat()][ven] += float(valor or 0)
     # Saldo de hoje por marca e lugar; os fins de mês saem dele, descontando o movimento.
     lugar_fim: dict[str, dict[str, float]] = defaultdict(lambda: defaultdict(float))
-    for marca, emp, dep, terceiro in _consultar(_SQL_SALDO_HOJE, {
+    valor_fim: dict[str, dict[str, float]] = defaultdict(lambda: defaultdict(float))
+    negativo_hoje: dict[str, float] = defaultdict(float)
+    for marca, emp, dep, terceiro, dep_valor, terceiro_valor, negativo in _consultar(_SQL_SALDO_HOJE, {
             "empresas": empresas, "tipos": list(TIPOS_OCULOS)}):
+        negativo_hoje[_texto(marca)] += float(negativo or 0)
         lugar_fim[_texto(marca)][_lugar_deposito(emp)] += float(dep or 0)
         lugar_fim[_texto(marca)][LUGAR_MALAS] += float(terceiro or 0)
+        valor_fim[_texto(marca)][_lugar_deposito(emp)] += float(dep_valor or 0)
+        valor_fim[_texto(marca)][LUGAR_MALAS] += float(terceiro_valor or 0)
     saldo_hoje = sum(sum(v.values()) for v in lugar_fim.values())
+    # Hoje por marca: o líquido, e quanto dele é saldo negativo (produto a produto).
+    hoje_marcas = [
+        {"marca": m, "liquido": round(sum(v.values()), 2), "negativo": round(negativo_hoje[m], 2)}
+        for m, v in sorted(lugar_fim.items(), key=lambda x: -sum(x[1].values()))
+    ]
 
     saida = []
     saldo_final = saldo_hoje
@@ -402,20 +482,30 @@ def mes_a_mes(de: date, ate: date, empresas: list[int] | None = None) -> dict:
         por_marca = []
         for marca in sorted(set(lugar_fim) | set(marcas_mes.get(chave, {}))):
             mov = marcas_mes.get(chave, {}).get(marca)
+
+            def voltar(fim: dict[str, float], movido: dict[str, float]) -> dict[str, float]:
+                ini = {k: v - movido.get(k, 0.0) for k, v in fim.items()}
+                for k, v in movido.items():
+                    ini.setdefault(k, -v)
+                return ini
+
             fim = dict(lugar_fim[marca])
-            ini = {k: v - (mov["lugar"].get(k, 0.0) if mov else 0.0) for k, v in fim.items()}
-            for k, v in (mov["lugar"].items() if mov else []):
-                ini.setdefault(k, -v)
+            ini = voltar(fim, mov["lugar"] if mov else {})
+            fim_v = dict(valor_fim[marca])
+            ini_v = voltar(fim_v, mov["lugar_valor"] if mov else {})
             if not any(fim.values()) and not any(ini.values()) and not mov:
                 continue
             por_marca.append({
                 "marca": marca,
                 "inicio": {k: round(v, 2) for k, v in ini.items()},
                 "fim": {k: round(v, 2) for k, v in fim.items()},
-                "entradas": _lista(mov["entradas"]) if mov else [],
-                "saidas": _lista(mov["saidas"]) if mov else [],
+                "inicio_valor": {k: round(v, 2) for k, v in ini_v.items()},
+                "fim_valor": {k: round(v, 2) for k, v in fim_v.items()},
+                "entradas": _lista(mov["entradas"], mov["entradas_valor"]) if mov else [],
+                "saidas": _lista(mov["saidas"], mov["saidas_valor"]) if mov else [],
             })
             lugar_fim[marca] = defaultdict(float, ini)
+            valor_fim[marca] = defaultdict(float, ini_v)
         if chave <= ate.isoformat():
             f = faturamento.get(chave)
             e = estoque.get(chave, {"entradas": {}, "saidas": {}, "lugar": {}, "canceladas": 0})
@@ -434,16 +524,25 @@ def mes_a_mes(de: date, ate: date, empresas: list[int] | None = None) -> dict:
                 "pecas_saiu_venda": vendeu,
                 "saldo_inicial": saldo_inicial,
                 "saldo_final": saldo_final,
-                "entradas": _lista(e["entradas"]),
-                "saidas": _lista(e["saidas"]),
+                "entradas": _lista(e["entradas"], e.get("entradas_valor")),
+                "saidas": _lista(e["saidas"], e.get("saidas_valor")),
                 "remessa": e["lugar"].get("Remessa para a mala", 0.0),
                 "retorno": e["lugar"].get("Retorno da mala", 0.0),
                 "notas_canceladas_estoque": e["canceladas"],
                 "marcas": por_marca,
+                "malas": [{"codigo": k, "remessa": v["remessa"], "retorno": v["retorno"],
+                           "ajuste": v["ajuste"]}
+                          for k, v in e.get("malas", {}).items()],
             })
         saldo_final = saldo_inicial
     saida.sort(key=lambda m: m["mes"])
-    return {"de": de.isoformat(), "ate": ate.isoformat(), "saldo_hoje": saldo_hoje, "meses": saida}
+    codigos = sorted({x["codigo"] for m in saida for x in m["malas"]})
+    nomes = {c: _texto(n) for c, n in _consultar(
+        "SELECT pgview_codigo, MAX(pgview_nome) FROM pg_view_relacionaclnforfun "
+        "WHERE pgview_codigo = ANY(%(c)s) GROUP BY 1", {"c": codigos})} if codigos else {}
+    return {"de": de.isoformat(), "ate": ate.isoformat(), "saldo_hoje": saldo_hoje,
+            "hoje_marcas": hoje_marcas, "nomes_malas": {str(k): v for k, v in nomes.items()},
+            "meses": saida}
 
 
 def periodo(de: date, ate: date, empresas: list[int] | None = None) -> dict:
@@ -458,9 +557,9 @@ def periodo(de: date, ate: date, empresas: list[int] | None = None) -> dict:
     for (emp, seq, numero, dia, cliente, ven, vendedor, operacao, cancelada, financeiro,
          valor, valor_core, pecas, pecas_core, custo) in _consultar(_SQL_NOTAS, {
             "empresas": empresas, "de": de, "ate": ate, "tipos": list(TIPOS_OCULOS)}):
+        # A assistência vem marcada e a tela a deixa FORA da venda (a planilha do Fábio não a
+        # soma), mas mostra quanto foi: no PDF de 12/12 ele a lista na composição da venda.
         forma = _forma(operacao)
-        if forma == "assistencia":
-            continue
         # O bloco 50% leva as peças da nota que ele completa: peça e custo contam lá.
         repete = forma == "bloco50"
         notas.append([

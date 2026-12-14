@@ -90,6 +90,7 @@ import regras  # noqa: E402
 import focco  # noqa: E402
 import focco_mes  # noqa: E402
 import oticas  # noqa: E402
+import oticas_vendas  # noqa: E402
 import panorama  # noqa: E402
 import power  # noqa: E402
 
@@ -948,6 +949,13 @@ def oticas_estoque():
         raise HTTPException(500, f"Não consegui ler as planilhas das Óticas: {exc}")
     if dados is None:
         raise HTTPException(404, "Nenhuma exportação de produtos do SSótica encontrada.")
+    # A venda vem de outra pasta (a do DRE) e vai junto: a Edge Function tem lista fixa de
+    # rotas, e esta já passa. Falhar aqui não pode derrubar o estoque.
+    try:
+        dados = {**dados, "vendas": oticas_vendas.vendas()}
+    except Exception:
+        log.exception("Falha lendo a venda das Óticas")
+        dados = {**dados, "vendas": None}
     return dados
 
 

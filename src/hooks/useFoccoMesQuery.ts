@@ -14,6 +14,8 @@ import {
  * `sem_financeiro` não entra no faturado, como na planilha do Fábio.
  */
 export type FormaFaturamento = 'nota' | 'bloco50' | 'bloco' | 'sem_financeiro';
+/** Na lista de notas do período a assistência também vem, marcada, para ficar fora da venda. */
+export type FormaNota = FormaFaturamento | 'assistencia';
 
 export interface VendedorFaturado {
   codigo: number;
@@ -21,6 +23,17 @@ export interface VendedorFaturado {
   total: number;
   core: number;
   pecas_core: number;
+  /** Óculos vendidos (o bloco 50% não repete as peças da nota). */
+  pecas?: number;
+}
+
+/** O que foi para a mala de um cadastro no mês, e voltou dela, pelo kardex. */
+export interface MalaMesFocco {
+  codigo: number;
+  remessa: number;
+  retorno: number;
+  /** Movimento que só mexeu na mala, com sinal (os "retornos" de agosto que a aumentaram). */
+  ajuste: number;
 }
 
 export interface MotivoEstoque {
@@ -28,6 +41,8 @@ export interface MotivoEstoque {
   pecas: number;
   /** Acerto de inventário: nenhuma nota fiscal por trás do movimento. */
   sem_nota: boolean;
+  /** Em R$, a custo de depósito. Ausente em resposta de gateway antigo. */
+  valor?: number;
 }
 
 /** Onde a peça está: depósito de cada empresa e as malas das duas juntas. */
@@ -38,6 +53,9 @@ export interface MarcaMesFocco {
   marca: string;
   inicio: Partial<Record<LugarFocco, number>>;
   fim: Partial<Record<LugarFocco, number>>;
+  /** Os mesmos saldos em R$, a custo de depósito. */
+  inicio_valor?: Partial<Record<LugarFocco, number>>;
+  fim_valor?: Partial<Record<LugarFocco, number>>;
   entradas: MotivoEstoque[];
   saidas: MotivoEstoque[];
 }
@@ -69,12 +87,17 @@ export interface MesFocco {
   notas_canceladas_estoque: number;
   /** A mesma conta por marca. Ausente em resposta de gateway antigo. */
   marcas?: MarcaMesFocco[];
+  malas?: MalaMesFocco[];
 }
 
 export interface FoccoMes {
   de: string;
   ate: string;
   saldo_hoje: number;
+  /** Hoje, por marca: o líquido e quanto dele é saldo negativo (produto a produto). */
+  hoje_marcas?: { marca: string; liquido: number; negativo: number }[];
+  /** Nome de cada cadastro que aparece em `malas` (código → nome). */
+  nomes_malas?: Record<string, string>;
   meses: MesFocco[];
 }
 
@@ -99,7 +122,7 @@ export type NotaFocco = [
   cliente: string,
   vendedor: number,
   nomeVendedor: string,
-  forma: FormaFaturamento,
+  forma: FormaNota,
   cancelada: boolean,
   financeiro: boolean,
   valor: number,

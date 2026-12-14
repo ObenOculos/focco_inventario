@@ -270,7 +270,11 @@ function FaixaDoGrupo({
       </div>
 
       {total > 0 && (
-        <div className="flex h-3 gap-0.5 overflow-hidden rounded-full bg-muted" role="img" aria-label={descricao}>
+        <div
+          className="flex h-3 gap-0.5 overflow-hidden rounded-full bg-muted"
+          role="img"
+          aria-label={descricao}
+        >
           {partes.map((p, i) =>
             p.resumo ? (
               <span

@@ -1,3 +1,4 @@
+import { VendaOticas } from './VendaOticas';
 import { useMemo, useState } from 'react';
 import { AlertTriangle, ArrowRight, FileSpreadsheet, Info } from 'lucide-react';
 import { Segmentado } from '@/components/comparativo/Segmentado';
@@ -108,11 +109,15 @@ function Painel({ dados }: { dados: Dados }) {
 
   const alternar = (nova: Quadro) => setQuadro((atual) => (atual === nova ? null : nova));
   const doQuadro = quadro === 'remanejar' ? remanejar : quadro === 'comprar' ? comprar : [];
-  const baseDaFalta = dados.periodo_venda ? 'abaixo da venda do período' : 'zerado que já vendeu bem';
+  const baseDaFalta = dados.periodo_venda
+    ? 'abaixo da venda do período'
+    : 'zerado que já vendeu bem';
 
   return (
     <>
       <Saldo dados={dados} loja={loja} onLoja={setLoja} />
+
+      {dados.vendas && dados.vendas.meses.length > 0 && <VendaOticas vendas={dados.vendas} />}
 
       <section aria-labelledby="precisa-oticas" className="space-y-3">
         <h2 id="precisa-oticas" className="text-lg font-semibold">
@@ -198,7 +203,8 @@ function Saldo({
           <span className="ml-2 text-base font-normal text-muted-foreground">unidades</span>
         </p>
         <p className="flex items-center gap-1 text-sm text-muted-foreground">
-          A custo <span className="font-semibold text-foreground tabular-nums">{fmtReais(d.custo)}</span>
+          A custo{' '}
+          <span className="font-semibold text-foreground tabular-nums">{fmtReais(d.custo)}</span>
           <Button
             variant="ghost"
             size="iconSm"
@@ -214,14 +220,14 @@ function Saldo({
       {explicar && (
         <div className="space-y-1.5 rounded-xl bg-muted p-4 text-sm text-muted-foreground">
           <p>
-            <b className="text-foreground tabular-nums">{fmt(foraDoTotal)}</b> unidades ficam fora do
-            total: são saldos altos demais e quase sem venda, com cara de erro de digitação. Estão em
-            “Cadastros a conferir”, junto dos negativos.
+            <b className="text-foreground tabular-nums">{fmt(foraDoTotal)}</b> unidades ficam fora
+            do total: são saldos altos demais e quase sem venda, com cara de erro de digitação.
+            Estão em “Cadastros a conferir”, junto dos negativos.
           </p>
           <p>
-            Custo do cadastro do SSótica. <b className="text-foreground tabular-nums">{fmt(d.sem_custo)}</b>{' '}
-            unidades sem custo, ou com custo absurdo, ficam fora do valor. Lente não aparece: é sob
-            encomenda.
+            Custo do cadastro do SSótica.{' '}
+            <b className="text-foreground tabular-nums">{fmt(d.sem_custo)}</b> unidades sem custo,
+            ou com custo absurdo, ficam fora do valor. Lente não aparece: é sob encomenda.
           </p>
         </div>
       )}
@@ -258,7 +264,9 @@ function Saldo({
                 loja === l.codigo ? 'border-primary bg-primary/5 ring-1 ring-primary' : 'bg-card'
               }`}
             >
-              <span className="block truncate text-sm font-semibold text-muted-foreground">{l.nome}</span>
+              <span className="block truncate text-sm font-semibold text-muted-foreground">
+                {l.nome}
+              </span>
               <span className="block text-2xl font-extrabold tabular-nums">{fmt(l.unidades)}</span>
               <span className="block text-xs text-muted-foreground">{fmtReais(l.custo)}</span>
             </button>
@@ -421,7 +429,9 @@ function Produtos({ dados, loja }: { dados: Dados; loja: string | null }) {
             <li key={p.codigo} className="space-y-2 rounded-xl border border-border/80 p-3">
               <p className="flex items-start justify-between gap-3 font-semibold">
                 <span>{p.nome}</span>
-                <span className="tabular-nums">{fmt(loja ? naLoja(p, loja).saldo : p.unidades)}</span>
+                <span className="tabular-nums">
+                  {fmt(loja ? naLoja(p, loja).saldo : p.unidades)}
+                </span>
               </p>
               {!loja && (
                 <p className="flex flex-wrap gap-1.5 text-xs tabular-nums">
@@ -453,7 +463,9 @@ function Produtos({ dados, loja }: { dados: Dados; loja: string | null }) {
                   </th>
                 ))}
                 {loja && (
-                  <th className="px-3 py-3 text-right">{comVenda ? 'Vendeu no período' : 'Já vendeu'}</th>
+                  <th className="px-3 py-3 text-right">
+                    {comVenda ? 'Vendeu no período' : 'Já vendeu'}
+                  </th>
                 )}
               </tr>
             </thead>
@@ -462,7 +474,9 @@ function Produtos({ dados, loja }: { dados: Dados; loja: string | null }) {
                 <tr key={p.codigo} className="border-t border-border/60 hover:bg-muted/30">
                   <td className="px-4 py-2.5">{p.nome}</td>
                   {!loja && (
-                    <td className="px-3 py-2.5 text-right font-semibold tabular-nums">{fmt(p.unidades)}</td>
+                    <td className="px-3 py-2.5 text-right font-semibold tabular-nums">
+                      {fmt(p.unidades)}
+                    </td>
                   )}
                   {lojas.map((l) => {
                     const c = celula(p, l.codigo);
@@ -489,7 +503,8 @@ function Produtos({ dados, loja }: { dados: Dados; loja: string | null }) {
         </Button>
       )}
       <p className="text-xs text-muted-foreground">
-        Em vermelho: {comVenda ? 'saldo menor que a venda do período.' : 'zerado, e a loja já vendeu bem.'}
+        Em vermelho:{' '}
+        {comVenda ? 'saldo menor que a venda do período.' : 'zerado, e a loja já vendeu bem.'}
       </p>
     </section>
   );

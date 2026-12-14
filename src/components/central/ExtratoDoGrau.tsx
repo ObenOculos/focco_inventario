@@ -8,7 +8,11 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import { Skeleton } from '@/components/ui/skeleton';
-import { usePowerExtratoQuery, type GrauPower, type LinhaLente } from '@/hooks/usePowerEstoqueQuery';
+import {
+  usePowerExtratoQuery,
+  type GrauPower,
+  type LinhaLente,
+} from '@/hooks/usePowerEstoqueQuery';
 import { fmt } from '@/lib/formatoEstoque';
 import { nomeDoGrau, paresDoGrau } from '@/lib/lentesPower';
 
