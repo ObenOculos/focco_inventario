@@ -14,6 +14,11 @@ import { LUGARES, somaDe } from '@/lib/movimentoFocco';
  * quantidade, por isso aqui o rótulo é "unidades".
  */
 
+// Contraste sutil entre entrada e saída (Erick, 14/12/2026): fundo leve na linha inteira,
+// verde para o que entrou e vermelho para o que saiu. O azul de antes se confundia com o verde.
+const LINHA_ENTRADA = 'border-t border-background bg-success-subtle';
+const LINHA_SAIDA = 'border-t border-background bg-destructive-subtle';
+
 const doMotivo = (l: MotivoEstoque[], motivo: string) =>
   l.find((m) => m.motivo === motivo)?.pecas ?? 0;
 
@@ -59,7 +64,9 @@ export function ExtratoEstoque({
 
   const motivo = (m: { motivo: string; semNota: boolean }, sinal: '+' | '−') => (
     <>
-      <span className={sinal === '+' ? 'text-success-strong' : 'text-info-strong'}>{sinal}</span>{' '}
+      <span className={sinal === '+' ? 'text-success-strong' : 'text-destructive-strong'}>
+        {sinal}
+      </span>{' '}
       {m.motivo}
       {m.semNota && (
         <Badge variant="warning" className="ml-2">
@@ -92,7 +99,7 @@ export function ExtratoEstoque({
               motivo(m, '+'),
               doMotivo(unidades.entradas, m.motivo),
               doMotivo(emReais.entradas, m.motivo),
-              { sinal: '+', tom: 'text-success-strong' }
+              { sinal: '+', tom: 'text-success-strong', classe: LINHA_ENTRADA }
             )
           )}
           {saidas.map((m) =>
@@ -101,7 +108,7 @@ export function ExtratoEstoque({
               motivo(m, '−'),
               doMotivo(unidades.saidas, m.motivo),
               doMotivo(emReais.saidas, m.motivo),
-              { sinal: '−', tom: 'text-info-strong' }
+              { sinal: '−', tom: 'text-destructive-strong', classe: LINHA_SAIDA }
             )
           )}
           {entradas.length + saidas.length === 0 &&
