@@ -2,6 +2,13 @@ import { useState } from 'react';
 import { Info } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Segmentado } from '@/components/comparativo/Segmentado';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
 import { useFoccoMesQuery, type IdadeFocco } from '@/hooks/useFoccoMesQuery';
 import { fmt } from '@/lib/formatoEstoque';
 import { reais } from '@/lib/faturamentoFocco';
@@ -22,12 +29,30 @@ const PRECOS: { valor: Preco; rotulo: string }[] = [
   { valor: 'venda', rotulo: 'R$ a preço de venda' },
 ];
 
-/** Os três anos que o Fábio pediu, o resto do kardex junto, e o que não tem compra. */
+const SEM_COMPRA = 'sem_compra';
+
+/** Uma linha por ano; "sem compra" é a faixa mais antiga (antes de 2021 ou por acerto). */
 function faixa(ano: string, atual: number): { chave: string; rotulo: string; ordem: number } {
-  if (ano === 'sem_compra') return { chave: ano, rotulo: 'Sem compra registrada', ordem: 99 };
-  const n = Number(ano);
-  if (n <= atual - 3) return { chave: 'antes', rotulo: `${atual - 3} ou antes`, ordem: 4 };
-  return { chave: ano, rotulo: ano, ordem: atual - n };
+  if (ano === SEM_COMPRA) return { chave: ano, rotulo: 'Sem compra registrada', ordem: 99 };
+  return { chave: ano, rotulo: ano, ordem: atual - Number(ano) };
+}
+
+/** O intervalo é por posição na lista do mais antigo ao mais novo: [de, até]. */
+type Intervalo = [number, number];
+
+type Atalho = 'este-ano' | 'tres-anos' | 'tudo';
+const ATALHOS: { valor: Atalho; rotulo: string }[] = [
+  { valor: 'este-ano', rotulo: 'Este ano' },
+  { valor: 'tres-anos', rotulo: 'Últimos 3 anos' },
+  { valor: 'tudo', rotulo: 'Tudo' },
+];
+
+function doAtalho(a: Atalho, anos: string[]): Intervalo {
+  const ultimo = anos.length - 1;
+  if (a === 'este-ano') return [ultimo, ultimo];
+  // "Sem compra" é a posição 0 e não conta como ano.
+  if (a === 'tres-anos') return [Math.max(1, ultimo - 2), ultimo];
+  return [0, ultimo];
 }
 
 interface Linha {
@@ -71,28 +96,41 @@ export function IdadeEstoque() {
   const consulta = useFoccoMesQuery();
   const [preco, setPreco] = useState<Preco>('custo');
   const [explicar, setExplicar] = useState(false);
-  // O Fábio gosta de escolher o recorte (14/12/2026): ano e marca filtram a tabela inteira.
-  const [ano, setAno] = useState<string>(TODOS);
+  // O Fábio escolhe o recorte (14/12/2026): intervalo De/Até de ano e a marca.
+  const [escolhido, setEscolhido] = useState<Intervalo | null>(null);
   const [marca, setMarca] = useState<string>(TODOS);
   const idade = consulta.data?.idade;
   if (!idade?.length) return null;
 
   const atual = new Date().getFullYear();
+  // Do mais antigo ao mais novo, com "sem compra" na frente.
+  const anos = [...new Set(idade.map((x) => x.ano))].sort((a, b) =>
+    a === SEM_COMPRA ? -1 : b === SEM_COMPRA ? 1 : a.localeCompare(b)
+  );
+  const [de, ate] = escolhido ?? doAtalho('tudo', anos);
+  const noIntervalo = new Set(anos.slice(de, ate + 1));
+  const atalho = ATALHOS.find((a) => {
+    const [x, y] = doAtalho(a.valor, anos);
+    return x === de && y === ate;
+  })?.valor;
+  const rotuloAno = (a: string) => (a === SEM_COMPRA ? 'Sem compra (antes de 2021)' : a);
+  // Mais recente primeiro na lista, como no resto do app.
+  const opcoes = anos
+    .map((a, i) => ({ a, i }))
+    .reverse()
+    .map(({ a, i }) => (
+      <SelectItem key={a} value={String(i)}>
+        {rotuloAno(a)}
+      </SelectItem>
+    ));
+
   const geral = montar(idade);
-  const opcoesAno = [
-    { valor: TODOS, rotulo: 'Todos' },
-    ...geral.linhas.map((l) => ({
-      valor: l.chave,
-      rotulo: l.chave === 'sem_compra' ? 'Sem compra' : l.rotulo,
-    })),
-  ];
   const opcoesMarca = [
     { valor: TODOS, rotulo: 'Todas' },
     ...geral.marcas.map((m) => ({ valor: m, rotulo: m })),
   ];
   const recorte = idade.filter(
-    (x) =>
-      (ano === TODOS || faixa(x.ano, atual).chave === ano) && (marca === TODOS || x.marca === marca)
+    (x) => noIntervalo.has(x.ano) && (marca === TODOS || x.marca === marca)
   );
   const { linhas, marcas, pesoMarca } = montar(recorte);
   const total = linhas.reduce(
@@ -103,7 +141,7 @@ export function IdadeEstoque() {
   const estoqueTodo = idade.reduce((t, x) => t + x.pecas, 0);
   const celula = 'px-3 py-2.5 text-right tabular-nums';
   const pct = (n: number) => (estoqueTodo ? `${Math.round((100 * n) / estoqueTodo)}%` : '—');
-  const filtrado = ano !== TODOS || marca !== TODOS;
+  const filtrado = atalho !== 'tudo' || marca !== TODOS;
 
   return (
     <section aria-labelledby="idade-estoque" className="space-y-3 rounded-2xl border bg-card p-5">
@@ -132,14 +170,47 @@ export function IdadeEstoque() {
       </div>
 
       <div className="flex flex-wrap items-center gap-2">
-        <Segmentado<string> nome="Ano de entrada" opcoes={opcoesAno} valor={ano} onValor={setAno} />
+        <Segmentado<Atalho>
+          nome="Intervalo"
+          opcoes={ATALHOS}
+          valor={atalho ?? null}
+          onValor={(a) => setEscolhido(doAtalho(a, anos))}
+        />
+        <div className="flex flex-wrap items-center gap-1.5">
+          <Select
+            value={String(de)}
+            onValueChange={(v) => setEscolhido([Number(v), Math.max(Number(v), ate)])}
+          >
+            <SelectTrigger aria-label="De" className="w-full font-normal sm:w-60">
+              <span className="truncate">
+                <span className="text-muted-foreground">De: </span>
+                <SelectValue />
+              </span>
+            </SelectTrigger>
+            <SelectContent>{opcoes}</SelectContent>
+          </Select>
+          <Select
+            value={String(ate)}
+            onValueChange={(v) => setEscolhido([Math.min(de, Number(v)), Number(v)])}
+          >
+            <SelectTrigger aria-label="Até" className="w-full font-normal sm:w-60">
+              <span className="truncate">
+                <span className="text-muted-foreground">Até: </span>
+                <SelectValue />
+              </span>
+            </SelectTrigger>
+            <SelectContent>{opcoes}</SelectContent>
+          </Select>
+        </div>
+      </div>
+      <div className="flex flex-wrap items-center gap-2">
         <Segmentado<string> nome="Marca" opcoes={opcoesMarca} valor={marca} onValor={setMarca} />
         {filtrado && (
           <Button
             variant="ghost"
             size="sm"
             onClick={() => {
-              setAno(TODOS);
+              setEscolhido(null);
               setMarca(TODOS);
             }}
           >
