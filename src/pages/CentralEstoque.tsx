@@ -1,7 +1,7 @@
 import { useMemo, useState, type ReactNode } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { format, subDays } from 'date-fns';
-import { ChevronRight, RefreshCw } from 'lucide-react';
+import { ChevronRight, ClipboardCheck, Package, RefreshCw } from 'lucide-react';
 import { useIsFetching, useQueries, useQueryClient } from '@tanstack/react-query';
 import { AppLayout } from '@/components/layout/AppLayout';
 import { PageHeader } from '@/components/PageHeader';
@@ -17,6 +17,7 @@ import { Pendencia } from '@/components/central/estoqueGrupoUi';
 import { Segmentado } from '@/components/comparativo/Segmentado';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { useVendedoresQuery } from '@/hooks/useVendedoresQuery';
 import { useInventariosOpcoesQuery } from '@/hooks/useCompararInventariosQuery';
 import { StatusInventarioBadge } from '@/components/StatusInventarioBadge';
@@ -171,6 +172,13 @@ const ORDEM_ETAPA: Record<EtapaCiclo | 'em-dia', number> = {
 
 type Empresa = 'geral' | 'focco' | 'power' | 'oticas';
 
+/**
+ * As duas metades da Focco (pedido do Erick, 14/12/2026): o que a empresa TEM e vende, e o
+ * trabalho do inventário (malas, contagens, perguntas). Juntas numa página só, o ciclo da
+ * mala ficava espremido entre o faturamento e as referências.
+ */
+type AbaFocco = 'estoque' | 'malas';
+
 // Geral primeiro e como padrão (pedido do Erick, 12/12/2026): é a porta de entrada, e as
 // três empresas viram o detalhe dela.
 const EMPRESAS = [
@@ -191,6 +199,7 @@ export default function CentralEstoque() {
   const [params, setParams] = useSearchParams();
   const pedida = params.get('empresa');
   const empresa: Empresa = EMPRESAS.find((e) => e.valor === pedida)?.valor ?? 'geral';
+  const abaFocco: AbaFocco = params.get('aba') === 'malas' ? 'malas' : 'estoque';
 
   const seletor = (
     <Segmentado<Empresa>
@@ -205,13 +214,20 @@ export default function CentralEstoque() {
     <AppLayout>
       <div className="space-y-6">
         {empresa === 'geral' ? (
-          <VisaoGeral seletor={seletor} onAbrir={(e) => setParams({ empresa: e })} />
+          <VisaoGeral
+            seletor={seletor}
+            onAbrir={(e, aba) => setParams(aba ? { empresa: e, aba } : { empresa: e })}
+          />
         ) : empresa === 'power' ? (
           <VisaoPower seletor={seletor} />
         ) : empresa === 'oticas' ? (
           <VisaoOticas seletor={seletor} />
         ) : (
-          <VisaoFocco seletor={seletor} />
+          <VisaoFocco
+            seletor={seletor}
+            aba={abaFocco}
+            onAba={(aba) => setParams(aba === 'estoque' ? { empresa: 'focco' } : { empresa: 'focco', aba })}
+          />
         )}
       </div>
     </AppLayout>
@@ -223,7 +239,7 @@ function VisaoGeral({
   onAbrir,
 }: {
   seletor: ReactNode;
-  onAbrir: (e: 'focco' | 'power' | 'oticas') => void;
+  onAbrir: (e: 'focco' | 'power' | 'oticas', aba?: AbaFocco) => void;
 }) {
   const queryClient = useQueryClient();
   const buscando = useIsFetching({ queryKey: ['erp'] }) > 0;
@@ -304,14 +320,95 @@ function VisaoOticas({ seletor }: { seletor: ReactNode }) {
   );
 }
 
-function VisaoFocco({ seletor }: { seletor: ReactNode }) {
+function VisaoFocco({
+  seletor,
+  aba,
+  onAba,
+}: {
+  seletor: ReactNode;
+  aba: AbaFocco;
+  onAba: (aba: AbaFocco) => void;
+}) {
   const queryClient = useQueryClient();
-  const navigate = useNavigate();
+  const buscando = useIsFetching() > 0;
 
+  const atualizar = () => {
+    void queryClient.invalidateQueries({ queryKey: ['erp', 'panorama'] });
+    void queryClient.invalidateQueries({ queryKey: ['erp', 'focco'] });
+    void queryClient.invalidateQueries({ queryKey: ['panorama', 'estoque-inventariado'] });
+    void queryClient.invalidateQueries({ queryKey: ['inventarios-aguardando'] });
+    void queryClient.invalidateQueries({ queryKey: ['vendedores'] });
+    void queryClient.invalidateQueries({ queryKey: ['erp', 'movimentos'] });
+    void queryClient.invalidateQueries({ queryKey: ['itens-inventario', 'contados'] });
+  };
+
+  return (
+    <>
+      <PageHeader
+        title="Visão geral"
+        description={
+          aba === 'estoque'
+            ? 'Óculos da Focco: onde estão, quanto vendeu no mês e cada referência.'
+            : 'O que precisa de você nas malas. Clique numa mala para conferir, aprovar e repor.'
+        }
+        isFetching={buscando}
+        action={
+          <Button variant="outline" onClick={atualizar} disabled={buscando}>
+            <RefreshCw className="mr-2 h-4 w-4" />
+            Atualizar
+          </Button>
+        }
+      />
+
+      <div className="flex">{seletor}</div>
+
+      {/* O Radix desmonta a aba fechada: a venda de cada mala (uma ida ao Ciclone por
+          representante) só roda quando "Malas e contagens" está aberta. */}
+      <Tabs value={aba} onValueChange={(v) => onAba(v as AbaFocco)}>
+        <TabsList className="flex-wrap">
+          <TabsTrigger value="estoque" className="gap-2">
+            <Package className="h-4 w-4" aria-hidden="true" />
+            Estoque e vendas
+          </TabsTrigger>
+          <TabsTrigger value="malas" className="gap-2">
+            <ClipboardCheck className="h-4 w-4" aria-hidden="true" />
+            Malas e contagens
+          </TabsTrigger>
+        </TabsList>
+        <TabsContent value="estoque" className="mt-6 space-y-6">
+          <FoccoEstoque onTentarDeNovo={atualizar} />
+        </TabsContent>
+        <TabsContent value="malas" className="mt-6 space-y-6">
+          <FoccoMalas />
+        </TabsContent>
+      </Tabs>
+    </>
+  );
+}
+
+/** Estoque por local, o mês (a planilha do Fábio) e as referências. */
+function FoccoEstoque({ onTentarDeNovo }: { onTentarDeNovo: () => void }) {
   // O Ciclone vai sem clique: esta é a tela de abrir e ver. O cache de 10 minutos das
   // consultas do Panorama evita repetir a viagem a cada volta para a página.
   const interno = useEstoqueInternoQuery({ nivel: 'modelo' });
   const externo = useEstoqueExternoQuery({ nivel: 'categoria' });
+  return (
+    <>
+      <EstoqueFocco
+        interno={interno.data}
+        externo={externo.data}
+        falhou={interno.isError || externo.isError}
+        onTentarDeNovo={onTentarDeNovo}
+      />
+      <MesFocco />
+      <PecasFocco />
+    </>
+  );
+}
+
+/** O ciclo da mala: o que precisa de você, as perguntas, as malas e as contagens. */
+function FoccoMalas() {
+  const navigate = useNavigate();
   const contados = useEstoqueInventariadoQuery(true);
   const fila = useInventariosAguardandoQuery(true);
   const vendedores = useVendedoresQuery();
@@ -375,54 +472,12 @@ function VisaoFocco({ seletor }: { seletor: ReactNode }) {
 
   const alternar = (f: Filtro) => setFiltro((atual) => (atual === f ? null : f));
 
-  const atualizar = () => {
-    void queryClient.invalidateQueries({ queryKey: ['erp', 'panorama'] });
-    void queryClient.invalidateQueries({ queryKey: ['erp', 'focco'] });
-    void queryClient.invalidateQueries({ queryKey: ['panorama', 'estoque-inventariado'] });
-    void queryClient.invalidateQueries({ queryKey: ['inventarios-aguardando'] });
-    void queryClient.invalidateQueries({ queryKey: ['vendedores'] });
-    void queryClient.invalidateQueries({ queryKey: ['erp', 'movimentos'] });
-    void queryClient.invalidateQueries({ queryKey: ['itens-inventario', 'contados'] });
-  };
-
-  const buscando =
-    interno.isFetching ||
-    externo.isFetching ||
-    contados.isFetching ||
-    fila.isFetching ||
-    vendedores.isFetching;
-
   const apoioVenda = (pronto: string) =>
     giro.falhou ? 'ERP fora do ar' : giro.pronto ? pronto : 'calculando a venda…';
 
   return (
     <>
-      <PageHeader
-        title="Visão geral"
-        description="Óculos da Focco e o que precisa de você. Clique numa mala para conferir, aprovar e repor."
-        isFetching={buscando}
-        action={
-          <Button variant="outline" onClick={atualizar} disabled={buscando}>
-            <RefreshCw className="mr-2 h-4 w-4" />
-            Atualizar
-          </Button>
-        }
-      />
-
-      <div className="flex">{seletor}</div>
-
-      {/* 1 · Estoque da Focco, por local */}
-      <EstoqueFocco
-        interno={interno.data}
-        externo={externo.data}
-        falhou={interno.isError || externo.isError}
-        onTentarDeNovo={atualizar}
-      />
-
-      {/* 1b · O mês: faturamento (a planilha do Fábio) e entradas e saídas do estoque */}
-      <MesFocco />
-
-      {/* 2 · Precisa de você */}
+      {/* 1 · Precisa de você */}
       <section aria-labelledby="precisa" className="space-y-3">
         <h2 id="precisa" className="text-lg font-semibold">
           Precisa de você
@@ -513,7 +568,7 @@ function VisaoFocco({ seletor }: { seletor: ReactNode }) {
         </p>
       )}
 
-      {/* 3 · Malas */}
+      {/* 2 · Malas */}
       <section aria-labelledby="malas" className="space-y-3 rounded-2xl border bg-card p-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h2 id="malas" className="text-lg font-semibold">
@@ -564,10 +619,7 @@ function VisaoFocco({ seletor }: { seletor: ReactNode }) {
         )}
       </section>
 
-      {/* 4 · Referências: saldo por cor, o que falta no depósito e o extrato */}
-      <PecasFocco />
-
-      {/* 5 · Todas as contagens, da mais nova para a mais antiga */}
+      {/* 3 · Todas as contagens, da mais nova para a mais antiga */}
       <UltimasContagens />
     </>
   );

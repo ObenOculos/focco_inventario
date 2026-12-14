@@ -27,7 +27,11 @@ export function Local({
   );
 }
 
-/** Quadro de "Precisa de você": número grande que, clicado, filtra a lista de baixo. */
+/**
+ * Quadro de "Precisa de você": número grande que, clicado, filtra a lista de baixo (aba
+ * da empresa) ou leva até a empresa (aba Geral). Sem `ativo`, é navegação: não tem estado
+ * de "pressionado" para anunciar.
+ */
 export function Pendencia({
   numero,
   titulo,
@@ -42,7 +46,7 @@ export function Pendencia({
   apoio: string;
   /** Classes de cor de quando há o que fazer; zerado, o quadro fica apagado. */
   tom: string;
-  ativo: boolean;
+  ativo?: boolean;
   onClick: () => void;
 }) {
   const apagado = numero === null || numero === 0;
