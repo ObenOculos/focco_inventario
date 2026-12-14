@@ -545,6 +545,55 @@ def idade(empresas: list[int]) -> list[dict]:
             for (ano, marca), v in sorted(faixas.items())]
 
 
+# Saldo de hoje por referência + cor: o positivo e o negativo de cada linha de grade à parte
+# (PDF do Fábio, "Estoque por destino": somado, o negativo some no positivo).
+_SQL_HOJE_PECAS = """
+SELECT COALESCE(MAX(col.eqcol_descricao), 'SEM MARCA'), est.eqpdg_codigo,
+       COALESCE(est.eqpee_cor, '') IN ('', 'COR') AS sem_cor,
+       SUM(GREATEST(COALESCE(est.eqpee_estoque, 0), 0)
+           + GREATEST(COALESCE(est.eqpee_estoqueemterceiro, 0), 0)),
+       SUM(LEAST(COALESCE(est.eqpee_estoque, 0), 0)
+           + LEAST(COALESCE(est.eqpee_estoqueemterceiro, 0), 0))
+FROM eq_produtoespecificoestoque est
+JOIN eq_produtogenerico gen
+  ON gen.pgemp_codigo = est.pgemp_codigo AND gen.eqpdg_codigo = est.eqpdg_codigo
+LEFT JOIN eq_colecao col ON col.eqcol_codigo = gen.eqcol_codigo
+WHERE est.pgemp_codigo = ANY(%(empresas)s)
+  AND gen.eqtpr_codigo = ANY(%(tipos)s)
+GROUP BY est.eqpdg_codigo, est.eqpee_cor, 3
+"""
+
+
+def hoje_por_marca(empresas: list[int]) -> list[dict]:
+    """O saldo de hoje por marca, com peças, unidades e R$ em colunas (Erick, 14/12/2026).
+
+    Peça = referência + cor com saldo líquido positivo. A linha de grade sem cor (código geral,
+    como o acerto Core de 01/12) não é peça: vem à parte (`sem_cor`), para o total bater com o
+    Ciclone e a diferença para o "estoque por ano" ficar à vista. R$ pelo custo e pelo preço de
+    tabela do cadastro, os mesmos do estoque por ano, aplicados ao líquido.
+    """
+    p = {"empresas": empresas, "tipos": list(TIPOS_OCULOS)}
+    precos = {_texto(cod): (float(c or 0), float(v or 0))
+              for cod, c, v in _consultar(_SQL_IDADE_PRECO, p)}
+    por: dict[tuple, dict] = {}
+    for marca, cod, sem_cor, pos, neg in _consultar(_SQL_HOJE_PECAS, p):
+        pos, neg = float(pos or 0), float(neg or 0)
+        custo, venda = precos.get(_texto(cod), (0.0, 0.0))
+        m = por.setdefault((_texto(marca), bool(sem_cor)), {
+            "marca": _texto(marca), "sem_cor": bool(sem_cor), "pecas": 0, "positivo": 0.0,
+            "negativo": 0.0, "liquido": 0.0, "custo": 0.0, "venda": 0.0})
+        if not sem_cor and pos + neg > 0:
+            m["pecas"] += 1
+        m["positivo"] += pos
+        m["negativo"] += neg
+        m["liquido"] += pos + neg
+        m["custo"] += (pos + neg) * custo
+        m["venda"] += (pos + neg) * venda
+    return sorted(({**v, "custo": round(v["custo"], 2), "venda": round(v["venda"], 2)}
+                   for v in por.values() if v["positivo"] or v["negativo"]),
+                  key=lambda x: (x["sem_cor"], -x["liquido"]))
+
+
 def mes_a_mes(de: date, ate: date, empresas: list[int] | None = None) -> dict:
     """Um registro por mês, de `de` (primeiro dia de um mês) até `ate`.
 
@@ -565,20 +614,15 @@ def mes_a_mes(de: date, ate: date, empresas: list[int] | None = None) -> dict:
     # Saldo de hoje por marca e lugar; os fins de mês saem dele, descontando o movimento.
     lugar_fim: dict[str, dict[str, float]] = defaultdict(lambda: defaultdict(float))
     valor_fim: dict[str, dict[str, float]] = defaultdict(lambda: defaultdict(float))
-    negativo_hoje: dict[str, float] = defaultdict(float)
-    for marca, emp, dep, terceiro, dep_valor, terceiro_valor, negativo in _consultar(_SQL_SALDO_HOJE, {
+    for marca, emp, dep, terceiro, dep_valor, terceiro_valor, _negativo in _consultar(_SQL_SALDO_HOJE, {
             "empresas": empresas, "tipos": list(TIPOS_OCULOS)}):
-        negativo_hoje[_texto(marca)] += float(negativo or 0)
         lugar_fim[_texto(marca)][_lugar_deposito(emp)] += float(dep or 0)
         lugar_fim[_texto(marca)][LUGAR_MALAS] += float(terceiro or 0)
         valor_fim[_texto(marca)][_lugar_deposito(emp)] += float(dep_valor or 0)
         valor_fim[_texto(marca)][LUGAR_MALAS] += float(terceiro_valor or 0)
     saldo_hoje = sum(sum(v.values()) for v in lugar_fim.values())
     # Hoje por marca: o líquido, e quanto dele é saldo negativo (produto a produto).
-    hoje_marcas = [
-        {"marca": m, "liquido": round(sum(v.values()), 2), "negativo": round(negativo_hoje[m], 2)}
-        for m, v in sorted(lugar_fim.items(), key=lambda x: -sum(x[1].values()))
-    ]
+    hoje_marcas = hoje_por_marca(empresas)
 
     saida = []
     saldo_final = saldo_hoje

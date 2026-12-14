@@ -1,23 +1,54 @@
-import { useFoccoMesQuery } from '@/hooks/useFoccoMesQuery';
+import { useFoccoMesQuery, type SaldoHojeMarca } from '@/hooks/useFoccoMesQuery';
 import { fmt } from '@/lib/formatoEstoque';
+import { reais } from '@/lib/faturamentoFocco';
 
 /**
- * O saldo de hoje por marca com o negativo à parte, como no PDF "Estoque por destino" do
- * Fábio (12/12/2026). Somado, o negativo some dentro do positivo e a marca parece em dia:
- * a OBEN tinha −3.357 escondidos num líquido de 48.891.
+ * O saldo de hoje por marca, cada número na sua coluna (Erick, 14/12/2026): peças (códigos
+ * auxiliares), unidades com saldo, negativo, líquido, custo e preço de venda.
+ *
+ * O negativo vem à parte, como no PDF "Estoque por destino" do Fábio: somado, ele some dentro
+ * do positivo e a marca parece em dia. A linha de grade sem cor (código geral) também vem à
+ * parte: não é peça, e é ela que separa este total do "Estoque por ano de entrada".
  *
  * Usa a mesma consulta de Entradas e saídas (mesmo cache): não é outra ida ao Ciclone.
  */
 export function SaldoHojePorMarca() {
   const consulta = useFoccoMesQuery();
   const linhas = consulta.data?.hoje_marcas;
-  if (!linhas?.length) return null;
+  // Gateway antigo mandava só líquido e negativo: sem as colunas novas, não desenha.
+  if (!linhas?.length || linhas[0].positivo === undefined) return null;
 
+  const comCor = linhas.filter((l) => !l.sem_cor);
+  const semCor = linhas.filter((l) => l.sem_cor);
   const total = linhas.reduce(
-    (t, l) => ({ liquido: t.liquido + l.liquido, negativo: t.negativo + l.negativo }),
-    { liquido: 0, negativo: 0 }
+    (t, l) => ({
+      pecas: t.pecas + l.pecas,
+      positivo: t.positivo + l.positivo,
+      negativo: t.negativo + l.negativo,
+      liquido: t.liquido + l.liquido,
+      custo: t.custo + l.custo,
+      venda: t.venda + l.venda,
+    }),
+    { pecas: 0, positivo: 0, negativo: 0, liquido: 0, custo: 0, venda: 0 }
   );
-  const celula = 'px-4 py-2.5 text-right tabular-nums';
+  const celula = 'px-3 py-2.5 text-right tabular-nums';
+
+  const colunas = (l: Omit<SaldoHojeMarca, 'marca' | 'sem_cor'>, semPeca = false) => (
+    <>
+      <td className={celula}>{semPeca ? '—' : fmt(l.pecas)}</td>
+      <td className={celula}>{l.positivo ? fmt(l.positivo) : '—'}</td>
+      <td
+        className={`${celula} ${l.negativo < 0 ? 'font-semibold text-destructive-strong' : 'text-muted-foreground'}`}
+      >
+        {l.negativo < 0 ? fmt(l.negativo) : '—'}
+      </td>
+      <td className={`${celula} font-semibold ${l.liquido < 0 ? 'text-destructive-strong' : ''}`}>
+        {fmt(l.liquido)}
+      </td>
+      <td className={`${celula} border-l`}>{reais(l.custo)}</td>
+      <td className={`${celula} px-4`}>{reais(l.venda)}</td>
+    </>
+  );
 
   return (
     <section
@@ -32,40 +63,50 @@ export function SaldoHojePorMarca() {
           <thead className="bg-muted/40 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
             <tr>
               <th className="px-4 py-3 text-left">Marca</th>
-              <th className="px-4 py-3 text-right">Com saldo</th>
-              <th className="px-4 py-3 text-right">Negativo</th>
-              <th className="px-4 py-3 text-right">Líquido</th>
+              <th className="px-3 py-3 text-right">Peças</th>
+              <th className="px-3 py-3 text-right">Unidades com saldo</th>
+              <th className="px-3 py-3 text-right">Negativo</th>
+              <th className="px-3 py-3 text-right">Líquido</th>
+              <th className="border-l px-3 py-3 text-right">Custo</th>
+              <th className="px-4 py-3 text-right">Preço de venda</th>
             </tr>
           </thead>
           <tbody>
-            {linhas.map((l) => (
+            {comCor.map((l) => (
               <tr key={l.marca} className="border-t border-border/60">
                 <td className="px-4 py-2.5 font-semibold">{l.marca}</td>
-                <td className={celula}>{fmt(l.liquido - l.negativo)}</td>
-                <td
-                  className={`${celula} ${l.negativo < 0 ? 'font-semibold text-destructive-strong' : 'text-muted-foreground'}`}
-                >
-                  {l.negativo < 0 ? fmt(l.negativo) : '—'}
-                </td>
-                <td
-                  className={`${celula} font-bold ${l.liquido < 0 ? 'text-destructive-strong' : ''}`}
-                >
-                  {fmt(l.liquido)}
-                </td>
+                {colunas(l)}
               </tr>
             ))}
-            <tr className="border-t border-border/60 bg-muted/40 font-semibold">
+            {semCor.length > 0 && (
+              <tr className="border-t bg-warning-subtle/40">
+                <td colSpan={7} className="px-4 py-2 text-xs font-semibold text-warning-strong">
+                  Sem cor cadastrada (código geral, não é peça)
+                </td>
+              </tr>
+            )}
+            {semCor.map((l) => (
+              <tr
+                key={`${l.marca}-sem-cor`}
+                className="border-t border-border/60 text-muted-foreground"
+              >
+                <td className="px-4 py-2.5 pl-8">{l.marca}</td>
+                {colunas(l, true)}
+              </tr>
+            ))}
+            <tr className="border-t-2 bg-muted/40 font-semibold">
               <td className="px-4 py-2.5">Total</td>
-              <td className={celula}>{fmt(total.liquido - total.negativo)}</td>
-              <td className={`${celula} text-destructive-strong`}>{fmt(total.negativo)}</td>
-              <td className={celula}>{fmt(total.liquido)}</td>
+              {colunas(total)}
             </tr>
           </tbody>
         </table>
       </div>
       <p className="text-xs text-muted-foreground">
-        Em unidades, nas duas empresas e nas malas. Negativo é produto com saldo abaixo de zero no
-        Ciclone: venda ou remessa lançada sem a peça ter entrado.
+        Duas empresas e malas. Peça é o código auxiliar (referência + cor); unidade é a quantidade.
+        Negativo é saldo abaixo de zero no Ciclone: venda ou remessa lançada sem a peça ter entrado.
+        Custo e preço de venda são os do cadastro, sobre o líquido.
+        {semCor.length > 0 &&
+          ' As linhas sem cor ficam fora do "Estoque por ano de entrada", que conta só peças.'}
       </p>
     </section>
   );

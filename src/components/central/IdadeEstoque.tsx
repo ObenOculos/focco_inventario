@@ -198,8 +198,9 @@ export function IdadeEstoque() {
             referência, as unidades que sobraram são as das compras mais recentes.
           </p>
           <p>
-            Peça é a referência com a cor; unidade é a quantidade. O Ciclone registra a compra sem a
-            cor, então cada peça conta uma vez só, no ano da compra mais recente da referência.
+            Peça é o código auxiliar (referência + cor); unidade é a quantidade. O Ciclone registra
+            a compra sem a cor, então cada peça conta uma vez só, no ano da compra mais recente da
+            referência.
           </p>
           <p>
             "Sem compra registrada" é estoque que entrou por acerto de inventário ou antes de 2021,

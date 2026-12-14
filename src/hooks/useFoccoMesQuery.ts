@@ -62,6 +62,21 @@ export interface IdadeFocco {
   venda: number;
 }
 
+/** O saldo de hoje de uma marca. `sem_cor` = linhas de grade sem cor (código geral). */
+export interface SaldoHojeMarca {
+  marca: string;
+  sem_cor: boolean;
+  /** Peças = códigos auxiliares (referência + cor) com saldo; 0 na linha sem cor. */
+  pecas: number;
+  /** Unidades: o positivo e o negativo de cada linha de grade à parte, e o líquido. */
+  positivo: number;
+  negativo: number;
+  liquido: number;
+  /** R$ do líquido, pelo custo e pelo preço de tabela do cadastro. */
+  custo: number;
+  venda: number;
+}
+
 export interface MarcaMesFocco {
   marca: string;
   inicio: Partial<Record<LugarFocco, number>>;
@@ -108,7 +123,7 @@ export interface FoccoMes {
   ate: string;
   saldo_hoje: number;
   /** Hoje, por marca: o líquido e quanto dele é saldo negativo (produto a produto). */
-  hoje_marcas?: { marca: string; liquido: number; negativo: number }[];
+  hoje_marcas?: SaldoHojeMarca[];
   /** O estoque de hoje pelo ano em que a peça entrou (ver `idade` no gateway). */
   idade?: IdadeFocco[];
   /** Nome de cada cadastro que aparece em `malas` (código → nome). */
