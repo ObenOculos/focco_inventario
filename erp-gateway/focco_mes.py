@@ -438,6 +438,85 @@ def _lista(motivos: dict[str, float], valores: dict[str, float] | None = None) -
                    for k, v in motivos.items() if v), key=lambda x: -x["pecas"])
 
 
+_SQL_IDADE_SALDO = """
+SELECT est.eqpdg_codigo, COALESCE(MAX(col.eqcol_descricao), 'SEM MARCA'),
+       SUM(COALESCE(est.eqpee_estoque, 0) + COALESCE(est.eqpee_estoqueemterceiro, 0))
+FROM eq_produtoespecificoestoque est
+JOIN eq_produtogenerico gen
+  ON gen.pgemp_codigo = est.pgemp_codigo AND gen.eqpdg_codigo = est.eqpdg_codigo
+LEFT JOIN eq_colecao col ON col.eqcol_codigo = gen.eqcol_codigo
+WHERE est.pgemp_codigo = ANY(%(empresas)s)
+  AND gen.eqtpr_codigo = ANY(%(tipos)s)
+  AND COALESCE(est.eqpee_cor, '') NOT IN ('', 'COR')
+GROUP BY 1
+"""
+
+# Custo e preço de tabela do cadastro (o mesmo do Panorama). Moram por filial: fica o maior.
+_SQL_IDADE_PRECO = """
+SELECT pe.eqpdg_codigo,
+       MAX(COALESCE(pe.eqpde_valorcustoindireto, 0) + COALESCE(pe.eqpde_valorcustodireto, 0)),
+       MAX(COALESCE(pe.eqpde_valorvendaatacado, pe.eqpde_valorvendavarejo, 0))
+FROM eq_produtoespecifico pe
+WHERE pe.pgemp_codigo = ANY(%(empresas)s)
+GROUP BY 1
+"""
+
+# Cada compra (entrada de nota de fornecedor no depósito), sem as canceladas.
+_SQL_IDADE_COMPRAS = """
+SELECT k.eqpdg_codigo, k.eqpdm_data, SUM(k.eqpdm_quantidademovimentada)
+FROM eq_produtoespecificomovimento k
+JOIN eq_produtogenerico gen
+  ON gen.pgemp_codigo = k.pgemp_codigo AND gen.eqpdg_codigo = k.eqpdg_codigo
+WHERE k.pgemp_codigo = ANY(%(empresas)s)
+  AND gen.eqtpr_codigo = ANY(%(tipos)s)
+  AND k.eqpdm_funcao = 'C' AND k.eqpdm_entradasaida = 'E'
+  AND k.eqpdm_tipoestoquemovimento = 'I'
+  AND NOT EXISTS (
+        SELECT 1 FROM eq_produtoespecificomovimento x
+        WHERE x.pgemp_codigo = k.pgemp_codigo AND x.pgfll_codigo = k.pgfll_codigo
+          AND x.eqpdg_codigo = k.eqpdg_codigo AND x.eqpdm_documento = k.eqpdm_documento
+          AND x.eqpdm_funcao = 'X')
+GROUP BY 1, 2
+"""
+
+SEM_COMPRA = "sem_compra"
+
+
+def idade(empresas: list[int]) -> list[dict]:
+    """O estoque de hoje pelo ano em que a peça entrou (pedido B do Fábio, 14/12/2026).
+
+    O kardex não diz qual peça é qual, então vale a regra do primeiro que entra, primeiro que
+    sai: o que sobrou de cada produto são as compras MAIS RECENTES dele. O que passa do total
+    comprado (entrou por acerto de inventário, ou antes do kardex de 2021) fica em
+    "sem compra": dizer um ano ali seria inventar. Produto com saldo líquido negativo fica
+    fora, porque não tem idade.
+    """
+    p = {"empresas": empresas, "tipos": list(TIPOS_OCULOS)}
+    precos = {_texto(cod): (float(c or 0), float(v or 0))
+              for cod, c, v in _consultar(_SQL_IDADE_PRECO, p)}
+    compras: dict[str, list] = defaultdict(list)
+    for cod, dia, qtd in _consultar(_SQL_IDADE_COMPRAS, p):
+        compras[_texto(cod)].append((dia, float(qtd)))
+    faixas: dict[tuple, list[float]] = defaultdict(lambda: [0.0, 0.0, 0.0])
+    for cod, marca, saldo in _consultar(_SQL_IDADE_SALDO, p):
+        cod, resto = _texto(cod), float(saldo or 0)
+        if resto <= 0:
+            continue
+        custo, venda = precos.get(cod, (0.0, 0.0))
+        for dia, qtd in sorted(compras[cod], reverse=True):
+            if resto <= 0:
+                break
+            usa = min(qtd, resto)
+            resto -= usa
+            f = faixas[(str(dia.year), _texto(marca))]
+            f[0] += usa; f[1] += usa * custo; f[2] += usa * venda
+        if resto > 0:
+            f = faixas[(SEM_COMPRA, _texto(marca))]
+            f[0] += resto; f[1] += resto * custo; f[2] += resto * venda
+    return [{"ano": ano, "marca": marca, "pecas": v[0], "custo": round(v[1], 2),
+             "venda": round(v[2], 2)} for (ano, marca), v in sorted(faixas.items())]
+
+
 def mes_a_mes(de: date, ate: date, empresas: list[int] | None = None) -> dict:
     """Um registro por mês, de `de` (primeiro dia de um mês) até `ate`.
 
@@ -541,7 +620,7 @@ def mes_a_mes(de: date, ate: date, empresas: list[int] | None = None) -> dict:
         "SELECT pgview_codigo, MAX(pgview_nome) FROM pg_view_relacionaclnforfun "
         "WHERE pgview_codigo = ANY(%(c)s) GROUP BY 1", {"c": codigos})} if codigos else {}
     return {"de": de.isoformat(), "ate": ate.isoformat(), "saldo_hoje": saldo_hoje,
-            "hoje_marcas": hoje_marcas, "nomes_malas": {str(k): v for k, v in nomes.items()},
+            "hoje_marcas": hoje_marcas, "idade": idade(empresas), "nomes_malas": {str(k): v for k, v in nomes.items()},
             "meses": saida}
 
 

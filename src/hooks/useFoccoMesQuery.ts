@@ -49,6 +49,16 @@ export interface MotivoEstoque {
 export type LugarFocco = 'focco01' | 'focco02' | 'malas';
 
 /** Uma marca (coleção no Ciclone) no mês: saldo por lugar no início e no fim, e o motivo. */
+/** Uma faixa de idade × marca. `ano` é "2024"… ou "sem_compra" (entrou sem nota de compra). */
+export interface IdadeFocco {
+  ano: string;
+  marca: string;
+  pecas: number;
+  /** R$ pelo custo do cadastro e pelo preço de tabela, para a mesma quantidade. */
+  custo: number;
+  venda: number;
+}
+
 export interface MarcaMesFocco {
   marca: string;
   inicio: Partial<Record<LugarFocco, number>>;
@@ -96,6 +106,8 @@ export interface FoccoMes {
   saldo_hoje: number;
   /** Hoje, por marca: o líquido e quanto dele é saldo negativo (produto a produto). */
   hoje_marcas?: { marca: string; liquido: number; negativo: number }[];
+  /** O estoque de hoje pelo ano em que a peça entrou (ver `idade` no gateway). */
+  idade?: IdadeFocco[];
   /** Nome de cada cadastro que aparece em `malas` (código → nome). */
   nomes_malas?: Record<string, string>;
   meses: MesFocco[];

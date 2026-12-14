@@ -8,6 +8,7 @@ import { PageHeader } from '@/components/PageHeader';
 import { EstoqueFocco } from '@/components/central/EstoqueFocco';
 import { MesFocco } from '@/components/central/MesFocco';
 import { SaldoHojePorMarca } from '@/components/central/SaldoHojePorMarca';
+import { IdadeEstoque } from '@/components/central/IdadeEstoque';
 import { RemessasPorRepresentante } from '@/components/central/RemessasPorRepresentante';
 import { FaturamentoFocco } from '@/components/central/FaturamentoFocco';
 import { ResumoGeral } from '@/components/central/ResumoGeral';
@@ -425,6 +426,7 @@ function FoccoEstoque({ onTentarDeNovo }: { onTentarDeNovo: () => void }) {
         onTentarDeNovo={onTentarDeNovo}
       />
       <SaldoHojePorMarca />
+      <IdadeEstoque />
       <MesFocco />
     </>
   );
