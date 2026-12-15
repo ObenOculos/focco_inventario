@@ -11,9 +11,9 @@ O que se viu no banco (15/12/2026):
   - Os itens moram em `vd_pedidovendaproduto`, com a mesma grade (produto + cor) da nota.
   - Não há nota vinculada (`vd_pedidovendadocvinculado` vazio para eles).
 
-O vínculo com o representante é o MESMO trio da nota (vendedor do pedido, cliente,
-responsável pelo cliente), para a conferência de uma mala achar os mesmos pedidos que
-acharia se já estivessem faturados.
+O vínculo com o representante é o MESMO da conta da mala (`mala.py`): remessa pelo
+destinatário, venda pelo vendedor do pedido. Assim a conferência acha os mesmos pedidos
+que acharia se já estivessem faturados.
 
 Sem sinal de porcentagem nos comentários de SQL (psycopg2 interpola) e só Latin-1 neles.
 """
@@ -37,12 +37,15 @@ SELECT
     COALESCE(TRIM(cln.pgview_nome), '')   AS cliente_nome,
     p.pgven_codigo                        AS vendedor_pedido_cod,
     cln.pgview_vendedorresponsavel        AS vendedor_resp_cod,
-    /* Remessa: o representante e o DESTINATARIO; venda: o responsavel pelo cliente. */
-    CASE WHEN EXISTS (SELECT 1 FROM pg_vendedor pv WHERE pv.pgven_codigo = p.pgcln_codigo)
+    /* Venda: o vendedor do pedido. Remessa: o destinatario; remessa a cliente (nao a um
+       representante) fica com o responsavel por ele, so para exibir. */
+    CASE WHEN p.vdtpo_codigo <> ALL(%(tipos_remessa)s) THEN p.pgven_codigo
+         WHEN EXISTS (SELECT 1 FROM pg_vendedor pv WHERE pv.pgven_codigo = p.pgcln_codigo)
          THEN p.pgcln_codigo
          ELSE COALESCE(cln.pgview_vendedorresponsavel, p.pgven_codigo) END AS representante_cod,
     COALESCE(TRIM((SELECT f.pgfun_nome FROM pg_funcionario f WHERE f.pgfun_codigo =
-        CASE WHEN EXISTS (SELECT 1 FROM pg_vendedor pv WHERE pv.pgven_codigo = p.pgcln_codigo)
+        CASE WHEN p.vdtpo_codigo <> ALL(%(tipos_remessa)s) THEN p.pgven_codigo
+         WHEN EXISTS (SELECT 1 FROM pg_vendedor pv WHERE pv.pgven_codigo = p.pgcln_codigo)
              THEN p.pgcln_codigo
              ELSE COALESCE(cln.pgview_vendedorresponsavel, p.pgven_codigo) END)), '')
                                           AS representante_nome,
@@ -87,13 +90,11 @@ WHERE p.pgemp_codigo = ANY(%(empresas)s)
         AND n.vdpdv_codigo = p.vdpdv_codigo AND n.vdnfs_situacao <> 'C')
 """
 
-# Remessa: o representante e o DESTINATARIO, so ele (ver mala.py: o responsavel pelo
-# cliente puxava remessas de outros representantes). Venda: qualquer um dos tres.
+# O vinculo de mala.py: remessa pelo DESTINATARIO, venda pelo VENDEDOR do pedido. O
+# responsavel pelo cliente puxava pedidos de outros representantes.
 _SQL_VINCULO = (
     "\n  AND ((p.vdtpo_codigo = ANY(%(tipos_remessa)s) AND p.pgcln_codigo = ANY(%(vendedores)s))"
-    " OR (p.vdtpo_codigo <> ALL(%(tipos_remessa)s) AND (p.pgven_codigo = ANY(%(vendedores)s)"
-    " OR p.pgcln_codigo = ANY(%(vendedores)s)"
-    " OR cln.pgview_vendedorresponsavel = ANY(%(vendedores)s))))"
+    " OR (p.vdtpo_codigo <> ALL(%(tipos_remessa)s) AND p.pgven_codigo = ANY(%(vendedores)s)))"
 )
 
 
@@ -110,12 +111,12 @@ def pedidos_abertos(de: date, ate: date, vendedores: list[int] | None = None,
     tremessa = set(movimentos.TIPOS_REMESSA if tipos_remessa is None else tipos_remessa)
     tvenda = set(movimentos.TIPOS_VENDA if tipos_venda is None else tipos_venda)
     params = {"empresas": list(empresas or db.EMPRESAS_PADRAO),
-              "tipos": sorted(tremessa | tvenda), "de": str(de), "ate": str(ate)}
+              "tipos": sorted(tremessa | tvenda), "de": str(de), "ate": str(ate),
+              "tipos_remessa": sorted(tremessa)}
     sql = _SQL
     if vendedores:
         sql += _SQL_VINCULO
         params["vendedores"] = [int(v) for v in vendedores]
-        params["tipos_remessa"] = sorted(tremessa)
     sql += "\nORDER BY p.vdpdv_datahoraemissao, p.vdpdv_codigo"
     conn = db.conectar()
     try:

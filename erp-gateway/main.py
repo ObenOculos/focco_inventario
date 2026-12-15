@@ -635,9 +635,10 @@ def movimentos_notas(
                     or (operacoes is not None and r["operacao_cod"] not in operacoes)
                     or movimentos.eh_acessorio(r["codigo_auxiliar"])):
                 continue
-            # Remessa é da mala só se ela for o destino da nota: a mesma regra de mala.py.
-            if tipo == "remessa" and (pd.isna(r["destinatario_cod"])
-                                      or int(r["destinatario_cod"]) != vendedor):
+            # O mesmo vínculo de mala.py: remessa pelo destinatário, venda pelo vendedor
+            # da nota. Sem isto a lista de notas diria outra coisa que a conta.
+            dono = r["destinatario_cod"] if tipo == "remessa" else r["vendedor_nota_cod"]
+            if pd.isna(dono) or int(dono) != vendedor:
                 continue
             chave = (movimentos.normalizar_codigo(r["codigo_auxiliar"]), tipo, int(r["empresa"]),
                      str(r["numero_nota"]), str(r["nota_movimento"])[:10])
