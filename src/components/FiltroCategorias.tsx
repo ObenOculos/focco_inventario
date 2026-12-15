@@ -1,11 +1,13 @@
+import { ChevronDown } from 'lucide-react';
+import { Button } from '@/components/ui/button';
 import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectSeparator,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select';
+  DropdownMenu,
+  DropdownMenuCheckboxItem,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
 import {
   NIVEIS,
   opcoesDoNivel,
@@ -23,12 +25,10 @@ import {
  * Tipo oferecer só os tipos que existem dentro de OBEN. Quatro listas soltas ofereceriam
  * recortes que devolvem zero linhas, e quem escolheu só descobre depois de aplicar.
  *
- * O valor de "todos" é a string `todos`, e não `''`: o Select do Radix trata string
- * vazia como "sem valor" e volta a mostrar o placeholder — o item ficaria inselecionável.
+ * Cada nível aceita VÁRIOS valores (pedido do Erick, 15/12/2026): OBEN e POWER juntos
+ * numa conferência só, em vez de olhar uma, anotar, e trocar. Por isso caixas de marcar
+ * num menu, e não o Select de escolha única. O menu não fecha a cada marcação.
  */
-
-/** Sentinela de "sem recorte neste nível". Ver o comentário acima. */
-const TODOS = 'todos';
 
 interface Props<T extends ComCategorias> {
   /** Linhas ANTES do recorte por categoria — são elas que definem o que existe para oferecer. */
@@ -74,8 +74,11 @@ export function FiltroCategorias<T extends ComCategorias>({
   const visiveis = niveis.filter((n) => n.opcoes.length > 1 || selecao[n.chave] !== null);
   if (visiveis.length === 0) return null;
 
-  const trocar = (chave: NivelCategoria, valor: string) => {
-    const bruta: SelecaoCategorias = { ...selecao, [chave]: valor === TODOS ? null : valor };
+  const trocar = (chave: NivelCategoria, valores: readonly string[] | null) => {
+    const bruta: SelecaoCategorias = {
+      ...selecao,
+      [chave]: valores && valores.length > 0 ? valores : null,
+    };
     // Sanear aqui, e não no consumidor, porque é aqui que se sabe quais linhas estavam
     // na mesa quando a escolha foi feita.
     onSelecao(sanearSelecao(linhas, bruta));
@@ -89,43 +92,59 @@ export function FiltroCategorias<T extends ComCategorias>({
       {comSeparador && <div className="hidden h-8 w-px shrink-0 bg-border lg:block" />}
 
       {visiveis.map(({ chave, rotulo, opcoes }) => {
-        const valor = selecao[chave];
+        const marcados = selecao[chave] ?? [];
+        const resumo =
+          marcados.length === 0
+            ? 'Todos'
+            : marcados.length <= 2
+              ? marcados.join(', ')
+              : `${marcados.length} marcados`;
         return (
-          <Select
-            key={chave}
-            value={valor ?? TODOS}
-            onValueChange={(v) => trocar(chave, v)}
-          >
-            <SelectTrigger
-              aria-label={rotulo}
-              className={`w-full font-normal sm:w-44 ${valor !== null ? 'border-primary/60' : ''}`}
-            >
-              {/* O rótulo do nível viaja junto do valor: fora de contexto, "ACETATO"
-                  sozinho num seletor não diz se é Grupo, Subtipo ou Marca. */}
-              <span className="truncate">
-                <span className="text-muted-foreground">{rotulo}: </span>
-                <SelectValue />
-              </span>
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value={TODOS}>Todos</SelectItem>
-              <SelectSeparator />
+          <DropdownMenu key={chave}>
+            <DropdownMenuTrigger asChild>
+              <Button
+                variant="outline"
+                aria-label={`${rotulo}: ${resumo}`}
+                className={`w-full justify-between font-normal sm:w-44 ${
+                  marcados.length > 0 ? 'border-primary/60' : ''
+                }`}
+              >
+                {/* O rótulo do nível viaja junto do valor: fora de contexto, "ACETATO"
+                    sozinho num seletor não diz se é Grupo, Subtipo ou Marca. */}
+                <span className="truncate">
+                  <span className="text-muted-foreground">{rotulo}: </span>
+                  {resumo}
+                </span>
+                <ChevronDown className="ml-2 h-4 w-4 shrink-0 opacity-50" aria-hidden="true" />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="start" className="max-h-80 w-72 overflow-y-auto">
+              <DropdownMenuItem onSelect={() => trocar(chave, null)}>Todos</DropdownMenuItem>
+              <DropdownMenuSeparator />
               {opcoes.map((o) => (
-                <SelectItem key={o.valor} value={o.valor}>
-                  <span className="tabular-nums">
-                    {o.valor} (
-                    {o.unidades === undefined
-                      ? o.total
-                      : `${o.total} pçs | ${o.unidades} und`}
+                <DropdownMenuCheckboxItem
+                  key={o.valor}
+                  checked={marcados.includes(o.valor)}
+                  // Sem isto o menu fecha a cada caixa marcada, e escolher três exige
+                  // reabri-lo três vezes.
+                  onSelect={(e) => e.preventDefault()}
+                  onCheckedChange={(ligado) =>
+                    trocar(
+                      chave,
+                      ligado ? [...marcados, o.valor] : marcados.filter((v) => v !== o.valor)
                     )
+                  }
+                >
+                  <span className="min-w-0 truncate">{o.valor}</span>
+                  <span className="ml-auto pl-3 tabular-nums text-muted-foreground">
+                    {o.unidades === undefined ? o.total : `${o.total} pçs | ${o.unidades} und`}
                   </span>
-                </SelectItem>
+                </DropdownMenuCheckboxItem>
               ))}
-            </SelectContent>
-          </Select>
+            </DropdownMenuContent>
+          </DropdownMenu>
         );
       })}
-
     </div>
   );
 }

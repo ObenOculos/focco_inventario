@@ -1,15 +1,25 @@
 /**
- * Conferir a contagem — as duas conferências que o gerente faz, numa tabela só, e a
- * aprovação no mesmo lugar.
+ * Conferir a contagem — a resposta primeiro, a conta embaixo, as peças por último:
  *
- *   1. Contagem × contagem      — o que tinha na anterior e o que tem agora.
- *   2. + Remessa − Venda        — o que DEVERIA ter (anterior + enviado − vendido −
- *        − Retorno                devolvido ao depósito) e o que tem.
+ *   Resultado ("Faltam 16 · bateu 93%") com Aprovar/Devolver ao lado
+ *   A conta (DRE da mala, por marca)
+ *   Peças (abre no que falta; cada peça abre a conta e as notas dela numa janela)
+ *
+ * Versão simples pedida pelo gestor em 15/12/2026: a anterior tinha doze escolhas antes do
+ * primeiro número, a mesma diferença em três lugares e duas leituras (sintético/analítico).
+ * As premissas (desde, até, vendas, retorno) ficam recolhidas em "Mudar a conta".
+ *
+ * A conta, em qualquer versão:
+ *
+ *   partida + Remessa − Venda − Retorno = o que DEVERIA ter, contra o que contou.
+ *
+ * A partida é a mala vazia (1ª venda ou 1ª remessa) ou uma contagem anterior. A
+ * comparação "só contagem × contagem", sem notas, saiu em 15/12/2026 (pedido do Erick):
+ * sem o que entrou e saiu, a diferença entre duas contagens não diz se falta alguma coisa.
  *
  * Existe porque essas perguntas viviam em telas diferentes (Comparar Inventários e
  * Conferência), cada uma com seus seletores e filtros, e o gerente acabava imprimindo o
- * Excel para cruzar à mão. Aqui o segundo modo é o primeiro com três colunas a mais:
- * trocar de modo não muda a tabela de lugar, só a completa.
+ * Excel para cruzar à mão.
  *
  * Contagem esperando aprovação: a coluna "Contou" vira campo editável, e o gerente
  * corrige, salva e aprova sem sair. As correções ficam PENDENTES até "Salvar" — trocar de
@@ -24,14 +34,18 @@ import { Link } from 'react-router-dom';
 import { format } from 'date-fns';
 import { toast } from 'sonner';
 import {
+  ArrowRight,
   Check,
+  ChevronDown,
   CheckCircle2,
   Download,
   Info,
   Loader2,
   MoreHorizontal,
+  Plus,
   RotateCcw,
   Search,
+  SlidersHorizontal,
   Undo2,
   X,
 } from 'lucide-react';
@@ -59,19 +73,19 @@ import {
 } from '@/components/ui/dialog';
 import {
   DropdownMenu,
+  DropdownMenuCheckboxItem,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
-import { Segmentado } from '@/components/comparativo/Segmentado';
 import { CabecalhoOrdenavel } from '@/components/CabecalhoOrdenavel';
 import { alternarOrdem, type Ordenacao } from '@/lib/ordenacao';
 import { Pagination } from '@/components/Pagination';
 import { TableSkeleton } from '@/components/skeletons/TableSkeleton';
 import { StatusInventarioBadge, rotuloStatusInventario } from '@/components/StatusInventarioBadge';
-import { MovimentoPecaAPeca } from '@/components/mala/FluxoDaMala';
-import { DreDaMala } from '@/components/mala/DreDaMala';
-import type { FiltroTipo } from '@/lib/fluxoMala';
+import { DreDaMala, type Documento } from '@/components/mala/DreDaMala';
+import { NOME_CICLONE, ROTULO_FLUXO } from '@/lib/fluxoMala';
 import { PerguntaRepresentante } from '@/components/mala/PerguntaRepresentante';
 import {
   janelaDepoisDaContagem,
@@ -108,33 +122,39 @@ import {
   retornoAindaNaMala,
 } from '@/lib/reconciliacao';
 import { normalizarCodigoErp } from '@/lib/codigoErp';
+import { normalizarGrafia } from '@/lib/codigoAuxiliar';
 import { chavePedido, usePedidosConsideradosQuery } from '@/hooks/usePedidosConsiderados';
 import { agruparPedidos, pedidosComoNotas, somarPedidosAosMovimentos } from '@/lib/pedidosAbertos';
 import { diaDaNota, juntarPorNota, textoDasNotas } from '@/lib/notasMala';
 import { pecas } from '@/lib/reposicaoMala';
 import {
   casaComSelecao,
-  categoriaDa,
   SELECAO_VAZIA,
+  SEM_CATEGORIA,
   temSelecao,
+  valoresDaSelecao,
   type SelecaoCategorias,
 } from '@/lib/categoriasProduto';
 import { FiltroCategorias } from '@/components/FiltroCategorias';
 
-type Modo = 'contagens' | 'movimento';
 /** Os pontos de partida prontos do passo 2. */
-type Partida = 'anterior' | 'inicio' | 'venda' | 'contagens' | 'personalizado';
+type Partida = 'anterior' | 'inicio' | 'venda' | 'personalizado';
 /** A linha com as notas dela por extenso: é o que a busca por número de nota lê. */
 type LinhaTela = LinhaExibida & { notas?: string };
-type Recorte = 'diferencas' | 'remessa' | 'retorno' | 'tudo';
-/** As três leituras do detalhe, em abas (pedido de 14/12/2026: a página estava comprida demais). */
+/** Quais peças a lista mostra. Abre em "faltam": o que sumiu é o que custa. */
 /**
- * As duas leituras da página (pedido do Erick, 15/12/2026): o SINTÉTICO mostra agregados
- * (a conta, por marca, por documento); o ANALÍTICO, linha a linha (cada peça com o que
- * deveria ter e o que contou, ou cada peça de cada nota). Os filtros valem para as duas.
+ * A situação da peça na conta, para o filtro de caixas de marcar. Várias de uma vez
+ * (pedido do Erick, 15/12/2026); nenhuma marcada = todas as peças.
  */
-type Leitura = 'sintetico' | 'analitico';
-type VisaoAnalitica = 'pecas' | 'movimento';
+type Situacao = 'falta' | 'sobra' | 'bateu' | 'remessa' | 'retorno';
+const SITUACAO_PADRAO: readonly Situacao[] = ['falta'];
+const ROTULO_SITUACAO: Record<Situacao, string> = {
+  falta: 'Falta',
+  sobra: 'Sobra',
+  bateu: 'Bateu',
+  remessa: 'Remessa a conferir',
+  retorno: 'Retorno ainda na mala',
+};
 type CampoPeca =
   | 'produto'
   | 'anterior'
@@ -185,8 +205,18 @@ const CAMPOS_BUSCA: (keyof LinhaTela)[] = ['codigo_auxiliar', 'nome_produto', 'n
 const fmt = (n: number) => n.toLocaleString('pt-BR');
 const reais = (n: number) =>
   n.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL', maximumFractionDigits: 0 });
-const diaCurto = (iso: string) => format(new Date(iso), 'dd/MM');
-const diaLongo = (iso: string) => format(new Date(iso), 'dd/MM/yy');
+/** Com centavos: o espelho tem de bater com a nota, real por real. */
+const reaisNota = (n: number) => n.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+/**
+ * Data vazia ou pela metade (campo de data sendo digitado no "Personalizado", nota sem
+ * data) vira "—": `format` lança RangeError e derrubava a página inteira.
+ */
+const formatarDia = (iso: string, padrao: string) => {
+  const d = new Date(iso);
+  return Number.isNaN(d.getTime()) ? '—' : format(d, padrao);
+};
+const diaCurto = (iso: string) => formatarDia(iso, 'dd/MM');
+const diaLongo = (iso: string) => formatarDia(iso, 'dd/MM/yy');
 const diaIso = (iso: string) => format(new Date(iso), 'yyyy-MM-dd');
 const comSinal = (n: number) => (n > 0 ? `+${fmt(n)}` : n < 0 ? `−${fmt(-n)}` : '0');
 
@@ -250,12 +280,20 @@ export function ConferirContagem({
 
   const [idAtual, setIdAtual] = useState('');
   const [idAnterior, setIdAnterior] = useState('');
-  // Abre em remessa/venda: a pergunta do dia a dia é "quanto deveria ter e quanto tem".
-  const [modo, setModo] = useState<Modo>('movimento');
-  /** Recorte por Marca › Tipo › Subtipo › Grupo — as mesmas colunas da planilha. */
+  /**
+   * Uma marca ou todas. Tipo, subtipo e grupo saíram desta tela na versão simples
+   * (15/12/2026): a busca cobre o resto, e a marca é o corte que o gestor usa.
+   */
   const [selecao, setSelecao] = useState<SelecaoCategorias>(SELECAO_VAZIA);
-  const marca = selecao.marca;
-  const [recorte, setRecorte] = useState<Recorte>('diferencas');
+  const [situacoes, setSituacoes] = useState<readonly Situacao[]>(SITUACAO_PADRAO);
+  /** "Mudar a conta" aberto: as premissas recolhidas por padrão. */
+  const [ajustando, setAjustando] = useState(false);
+  /** A peça com a janela de detalhe aberta. */
+  const [pecaAberta, setPecaAberta] = useState<LinhaTela | null>(null);
+  /** A nota aberta no espelho (clique numa nota da conta). */
+  const [notaAberta, setNotaAberta] = useState<Documento | null>(null);
+  /** A lista de peças recortada numa nota só ("Ver estas peças na lista" do espelho). */
+  const [notaFiltro, setNotaFiltro] = useState<Documento | null>(null);
   const [busca, setBusca] = useState('');
   /** Correções ainda não gravadas: código → quantidade. */
   const [edicoes, setEdicoes] = useState<Record<string, number>>({});
@@ -265,16 +303,14 @@ export function ConferirContagem({
   const [devolvendo, setDevolvendo] = useState(false);
   const [motivo, setMotivo] = useState('');
   const [revertendo, setRevertendo] = useState(false);
-  /** `null` = a escolha automática: analítico quando há contagem esperando aprovação. */
-  const [leitura, setLeitura] = useState<Leitura | null>(null);
-  const [visaoAnalitica, setVisaoAnalitica] = useState<VisaoAnalitica>('pecas');
-  const [tipoFluxo, setTipoFluxo] = useState<FiltroTipo>('todos');
   const detalheRef = useRef<HTMLDivElement>(null);
   /** `padrao` = a ordem de leitura do gerente (`ordenar`): faltas, sobras, o que bateu. */
   const [ordem, setOrdem] = useState<Ordenacao<CampoPeca | 'padrao'>>(ORDEM_PADRAO);
 
   // Abre na contagem pedida pelo link, senão na que espera aprovação, senão na mais
-  // recente — e compara com a imediatamente anterior, o par que o gerente quer quase sempre.
+  // recente. O ponto de partida padrão é a CONTAGEM ANTERIOR (pedido do Erick, 15/12/2026,
+  // revendo o "Desde a 1ª venda" do mesmo dia); sem contagem anterior, a mala vazia na
+  // 1ª venda — o único começo que existe. As outras partidas ficam em "Mudar a conta".
   useEffect(() => {
     if (contagens.length === 0 || idAtual) return;
     const atual =
@@ -282,7 +318,7 @@ export function ConferirContagem({
       contagens.find((c) => ehAguardando(c.status)) ??
       contagens[0];
     setIdAtual(atual.id);
-    setIdAnterior(contagens.find((c) => c.data_inventario < atual.data_inventario)?.id ?? '');
+    setIdAnterior(partidaPadrao(contagens, atual.id));
   }, [contagens, idAtual, inventarioInicial]);
 
   // Clique na lista de contagens da página (fora daqui): troca a contagem à mostra.
@@ -294,7 +330,9 @@ export function ConferirContagem({
     const nova = contagens.find((c) => c.id === inventarioInicial);
     if (!nova) return;
     setIdAtual(nova.id);
-    setIdAnterior(contagens.find((c) => c.data_inventario < nova.data_inventario)?.id ?? '');
+    setAdicionadas([]);
+    setIdAnterior(partidaPadrao(contagens, nova.id));
+    setInicioPor('venda');
   }, [inventarioInicial, idAtual, contagens, edicoes]);
 
   const atual = contagens.find((c) => c.id === idAtual) ?? null;
@@ -317,18 +355,38 @@ export function ConferirContagem({
     setIdAtual(id);
     onContagem(id);
     setEdicoes({});
-    const nova = contagens.find((c) => c.id === id);
-    setIdAnterior(
-      nova ? (contagens.find((c) => c.data_inventario < nova.data_inventario)?.id ?? '') : ''
-    );
+    setAdicionadas([]);
+    // Trocar de contagem volta ao padrão: a contagem anterior à nova.
+    setIdAnterior(partidaPadrao(contagens, id));
+    setInicioPor('venda');
   };
 
   // `null` no lado A é o modo "primeiro inventário" da RPC: tudo parte de zero.
   const comparacao = useComparacaoQuery(partidaVazia ? null : idAnterior || null, idAtual || null);
-  const linhas = comparacao.data ?? SEM_LINHAS;
+  /**
+   * Peças que o gerente ADICIONOU à mão ("Adicionar peça"): não estavam em nenhuma das
+   * duas contagens nem em nota do período, então não existia linha para corrigir. Entram
+   * como uma linha zerada, e a quantidade é uma correção comum em `edicoes` — pendente
+   * até "Salvar", que já sabe inserir a linha que não existe (`gravarEdicoes`).
+   */
+  const [adicionadas, setAdicionadas] = useState<LinhaComparacao[]>([]);
+  const linhasGravadas = comparacao.data ?? SEM_LINHAS;
+  // Depois de salvar, a peça volta da RPC: a cópia local sai para não haver duas linhas.
+  const linhas = useMemo(() => {
+    if (adicionadas.length === 0) return linhasGravadas;
+    const ja = new Set(linhasGravadas.map((l) => normalizarCodigoErp(l.codigo_auxiliar)));
+    const novas = adicionadas.filter((l) => !ja.has(normalizarCodigoErp(l.codigo_auxiliar)));
+    return novas.length ? [...linhasGravadas, ...novas] : linhasGravadas;
+  }, [linhasGravadas, adicionadas]);
+  const codigosAdicionados = useMemo(
+    () => new Set(adicionadas.map((l) => l.codigo_auxiliar)),
+    [adicionadas]
+  );
 
-  // ── Remessa e venda do ERP (só no segundo modo) ────────────────────────────
-  const comMovimento = modo === 'movimento' && temBase && !!atual;
+  // ── Remessa e venda do ERP ─────────────────────────────────────────────────
+  // A conta é sempre com as notas: "só as duas contagens" saiu (pedido do Erick, 15/12/2026)
+  // — sem remessa e venda, a diferença entre duas contagens não diz se falta alguma coisa.
+  const comMovimento = temBase && !!atual;
   const consultaRegras = useErpRegrasQuery(comMovimento);
   const consultaPrimeira = useErpPrimeiraRemessaQuery(Number(codigo) || null);
   /** "Desde a 1ª remessa" e "Desde a 1ª venda": os dois começos do representante. */
@@ -345,8 +403,11 @@ export function ConferirContagem({
    * De qual começo parte a mala vazia. Há quem venda antes de receber remessa (Danilson
    * vendeu em 05/06/26 e recebeu em 18/06/26): partir da remessa esconderia essa venda.
    */
-  const [inicioPor, setInicioPor] = useState<'remessa' | 'venda'>('remessa');
-  const inicioEscolhido = inicioPor === 'venda' ? primeiraVenda : primeiraRemessa;
+  const [inicioPor, setInicioPor] = useState<'remessa' | 'venda'>('venda');
+  // Sem a data escolhida (nunca vendeu, ou nunca recebeu), a outra: mala vazia no começo
+  // que existe é melhor que cair no "1º de janeiro".
+  const inicioEscolhido =
+    inicioPor === 'venda' ? (primeiraVenda ?? primeiraRemessa) : (primeiraRemessa ?? primeiraVenda);
   /**
    * "Até hoje": as notas depois da contagem também entram. Serve para ver o que a mala
    * deveria ter AGORA; a contagem continua sendo a do dia dela.
@@ -381,17 +442,13 @@ export function ConferirContagem({
   const [personalizar, setPersonalizar] = useState(false);
   const partida: Partida = personalizar
     ? 'personalizado'
-    : modo === 'contagens'
-      ? idAnterior === contagemAnterior?.id
-        ? 'contagens'
-        : 'personalizado'
-      : partidaVazia && !periodo
-        ? inicioPor === 'venda'
-          ? 'venda'
-          : 'inicio'
-        : !!contagemAnterior && idAnterior === contagemAnterior.id && !periodo
-          ? 'anterior'
-          : 'personalizado';
+    : partidaVazia && !periodo
+      ? inicioPor === 'venda'
+        ? 'venda'
+        : 'inicio'
+      : !!contagemAnterior && idAnterior === contagemAnterior.id && !periodo
+        ? 'anterior'
+        : 'personalizado';
   const escolherPartida = (p: Partida) => {
     if (totalEdicoes > 0 && p !== 'personalizado') {
       toast.error('Salve ou desfaça as correções antes de trocar o ponto de partida.');
@@ -400,7 +457,6 @@ export function ConferirContagem({
     setPersonalizar(p === 'personalizado');
     if (p === 'personalizado') return;
     setPeriodo(null);
-    setModo(p === 'contagens' ? 'contagens' : 'movimento');
     if (p === 'inicio' || p === 'venda') setInicioPor(p === 'venda' ? 'venda' : 'remessa');
     setIdAnterior(p === 'inicio' || p === 'venda' ? MALA_VAZIA : (contagemAnterior?.id ?? ''));
   };
@@ -409,29 +465,25 @@ export function ConferirContagem({
   /** A conta em português, do jeito que o gerente explicaria para o representante. */
   const explicacao = !atual
     ? 'Escolha uma contagem.'
-    : modo === 'contagens'
-      ? anterior
-        ? `Compara, peça a peça, o que ${primeiroNome} contou em ${diaLongo(anterior.data_inventario)} com o que contou em ${diaLongo(atual.data_inventario)}. Sem notas: não entra o que recebeu nem o que vendeu.`
-        : 'Escolha a contagem de partida.'
-      : periodoInvalido
-        ? 'A data inicial precisa ser antes da final.'
-        : !janela
-          ? 'Escolha de onde a conta parte.'
-          : `${
-              partidaVazia
-                ? `Começa com a mala vazia em ${dataLonga(janela.de)}`
-                : `Começa no que ${primeiroNome} contou em ${anterior ? diaLongo(anterior.data_inventario) : ''}`
-            }, soma o que recebeu, tira o que vendeu${
-              vendaCarteira ? ' (e o que outros venderam a clientes dele)' : ''
-            }${
-              descontarRetorno ? ' e o que devolveu' : ' (as notas de retorno ficam fora)'
-            } até ${dataLonga(janela.ate)}${
-              periodo ? ` (notas de ${dataLonga(janela.de)} em diante)` : ''
-            } e compara com o que contou em ${diaLongo(atual.data_inventario)}.${
-              ateHoje
-                ? ` Como vai até hoje, entra também o que mudou depois da contagem: a diferença pode ser só isso.`
-                : ''
-            }`;
+    : periodoInvalido
+      ? 'A data inicial precisa ser antes da final.'
+      : !janela
+        ? 'Escolha de onde a conta parte.'
+        : `${
+            partidaVazia
+              ? `Começa com a mala vazia em ${dataLonga(janela.de)}`
+              : `Começa no que ${primeiroNome} contou em ${anterior ? diaLongo(anterior.data_inventario) : ''}`
+          }, soma o que recebeu, tira o que vendeu${
+            vendaCarteira ? ' (e o que outros venderam a clientes dele)' : ''
+          }${
+            descontarRetorno ? ' e o que devolveu' : ' (as notas de retorno ficam fora)'
+          } até ${dataLonga(janela.ate)}${
+            periodo ? ` (notas de ${dataLonga(janela.de)} em diante)` : ''
+          } e compara com o que contou em ${diaLongo(atual.data_inventario)}.${
+            ateHoje
+              ? ` Como vai até hoje, entra também o que mudou depois da contagem: a diferença pode ser só isso.`
+              : ''
+          }`;
 
   /** Uma consulta só serve remessa, venda e retorno: aqui as janelas são a mesma. */
   const params = useMemo(() => {
@@ -545,22 +597,16 @@ export function ConferirContagem({
   };
 
   /**
-   * A mesma conta do resumo, por marca (Oben, Power, Core…). É a pergunta que o gerente
-   * faz com o vendedor na frente: "quantas da Oben deveria ter, quantas tem?".
+   * Marca › Tipo › Subtipo › Grupo, várias de cada (as caixas do `FiltroCategorias`). O
+   * resultado e a conta seguem o recorte: quem marca OBEN quer a conta da OBEN.
    */
-  /** Tipo, subtipo e grupo recortam o quadro por marca também; a marca não (senão ele teria uma linha só). */
-  const semMarca = useMemo(
-    () => todas.filter((l) => casaComSelecao(l, { ...selecao, marca: null })),
+  const daMarca = useMemo(
+    () => (temSelecao(selecao) ? todas.filter((l) => casaComSelecao(l, selecao)) : todas),
     [todas, selecao]
   );
-
-  const daMarca = useMemo(
-    () => (marca ? semMarca.filter((l) => categoriaDa(l, 'marca') === marca) : semMarca),
-    [semMarca, marca]
-  );
   // ── Resumo (já com as correções, para o gerente ver o efeito antes de salvar) ─
-  // Segue os filtros de marca, tipo, subtipo e grupo (pedido do Erick, 15/12/2026): quem
-  // filtra Oben quer ver nos cartões a conta da Oben, não a da mala inteira.
+  // Segue o filtro de marca (pedido do Erick, 15/12/2026): quem filtra Oben quer ver no
+  // resultado a conta da Oben, não a da mala inteira.
   const resumo = useMemo(() => {
     let contou = 0;
     let base = 0;
@@ -609,7 +655,6 @@ export function ConferirContagem({
     };
   }, [daMarca, edicoes]);
 
-  const comDiferenca = useMemo(() => daMarca.filter((l) => l.diferenca !== 0).length, [daMarca]);
   /**
    * Remessa em aberto: só com contagem de partida. Na mala vazia a conta ignora o que já
    * havia na mala, e a falta de uma peça não diria nada sobre a remessa dela.
@@ -646,24 +691,101 @@ export function ConferirContagem({
       }
     return { enviada, aConferir, devolvida, aindaNaMala };
   }, [comRemessa, daMarca, edicoes]);
-  // Trocar de modo ou de marca pode esvaziar estes recortes: volta às diferenças.
-  const recorteAtivo: Recorte =
-    (recorte === 'remessa' && remessasAbertas.length === 0) ||
-    (recorte === 'retorno' && retornosAbertos.length === 0)
-      ? 'diferencas'
-      : recorte;
-  const visiveis = useMemo(() => {
-    const base =
-      recorteAtivo === 'remessa'
-        ? remessasAbertas
-        : recorteAtivo === 'retorno'
-          ? retornosAbertos
-          : recorteAtivo === 'diferencas'
-            ? daMarca.filter((l) => l.diferenca !== 0)
-            : daMarca;
-    // Filtro "Movimento" da barra: só as peças que tiveram aquele movimento no período.
-    return tipoFluxo === 'todos' ? base : base.filter((l) => l[tipoFluxo] !== 0);
-  }, [daMarca, recorteAtivo, remessasAbertas, retornosAbertos, tipoFluxo]);
+  /** Situação marcada que não existe nesta conta (remessa/retorno sem nada) não conta. */
+  const situacoesAtivas = situacoes.filter(
+    (x) =>
+      (x !== 'remessa' || remessasAbertas.length > 0) &&
+      (x !== 'retorno' || retornosAbertos.length > 0)
+  );
+  /** A peça está nesta situação? Pelo número GRAVADO, como a ordem: digitar não a tira da lista. */
+  const casaSituacao = (l: LinhaExibida, x: Situacao) =>
+    x === 'falta'
+      ? l.diferenca < 0
+      : x === 'sobra'
+        ? l.diferenca > 0
+        : x === 'bateu'
+          ? l.diferenca === 0
+          : x === 'remessa'
+            ? remessaAConferir(l.remessa, l.esperado, l.quantidade_b) > 0
+            : retornoAindaNaMala(l.retorno, l.esperado, l.quantidade_b) > 0;
+  const casaSituacoes = (l: LinhaExibida) =>
+    situacoesAtivas.length === 0 || situacoesAtivas.some((x) => casaSituacao(l, x));
+  /** Os itens de uma nota: as linhas do mesmo documento em `notasDoPeriodo`. */
+  const itensDa = (doc: Documento) =>
+    notasDoPeriodo.filter(
+      (n) =>
+        n.tipo === doc.tipo && n.loja === doc.loja && n.nota === doc.nota && n.data === doc.data
+    );
+  /** As peças da nota do filtro; `null` sem filtro. Pela chave, e não pela busca: "1542" acharia a 15424. */
+  const chavesDaNota = useMemo(
+    () => (notaFiltro ? new Set(itensDa(notaFiltro).map((n) => n.key)) : null),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- `itensDa` só lê `notasDoPeriodo`
+    [notaFiltro, notasDoPeriodo]
+  );
+  const casaNota = (l: LinhaExibida) =>
+    !chavesDaNota || chavesDaNota.has(normalizarCodigoErp(l.codigo_auxiliar));
+  /**
+   * Peças E unidades de cada situação, com o mesmo recorte de marca e nota da lista. As
+   * unidades são as da conta lá em cima ("Faltam 45"): só peças ("44") parecia não bater.
+   */
+  const porSituacao = useMemo(() => {
+    const r = Object.fromEntries(
+      (Object.keys(ROTULO_SITUACAO) as Situacao[]).map((x) => [x, { pecas: 0, unidades: 0 }])
+    ) as Record<Situacao, { pecas: number; unidades: number }>;
+    for (const l of daMarca) {
+      if (!casaNota(l)) continue;
+      const dif = l.diferenca;
+      if (dif < 0) {
+        r.falta.pecas += 1;
+        r.falta.unidades -= dif;
+      } else if (dif > 0) {
+        r.sobra.pecas += 1;
+        r.sobra.unidades += dif;
+      } else {
+        r.bateu.pecas += 1;
+        r.bateu.unidades += l.quantidade_b;
+      }
+      const rem = remessaAConferir(l.remessa, l.esperado, l.quantidade_b);
+      if (rem > 0) {
+        r.remessa.pecas += 1;
+        r.remessa.unidades += rem;
+      }
+      const ret = retornoAindaNaMala(l.retorno, l.esperado, l.quantidade_b);
+      if (ret > 0) {
+        r.retorno.pecas += 1;
+        r.retorno.unidades += ret;
+      }
+    }
+    return r;
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- `casaNota` só lê `chavesDaNota`
+  }, [daMarca, chavesDaNota]);
+  /** As situações oferecidas: remessa e retorno só quando há o que conferir. */
+  const situacoesOferecidas: Situacao[] = [
+    'falta',
+    'sobra',
+    'bateu',
+    ...(comMovimento && pronto && remessasAbertas.length > 0 ? (['remessa'] as const) : []),
+    ...(comMovimento && pronto && retornosAbertos.length > 0 ? (['retorno'] as const) : []),
+  ];
+  // A peça adicionada à mão fura o filtro de situação e de nota: gravada ela "bateu"
+  // (zero contra zero), e o padrão "Falta" a esconderia no instante em que foi adicionada.
+  const visiveis = useMemo(
+    () =>
+      daMarca.filter(
+        (l) => codigosAdicionados.has(l.codigo_auxiliar) || (casaNota(l) && casaSituacoes(l))
+      ),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- predicados puros sobre o estado abaixo
+    [daMarca, situacoesAtivas.join(), chavesDaNota, codigosAdicionados]
+  );
+  /**
+   * As linhas que o filtro de categoria enxerga: já na situação e na nota, mas antes da
+   * própria categoria — senão o menu de Marca ofereceria marcas sem nenhuma falta.
+   */
+  const naSituacao = useMemo(
+    () => todas.filter((l) => casaNota(l) && casaSituacoes(l)),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- predicados puros sobre o estado abaixo
+    [todas, situacoesAtivas.join(), chavesDaNota]
+  );
   // Ordena pelo número GRAVADO, como `ordenar`: corrigir uma linha não a faz pular de lugar.
   const ordenadas = useMemo(() => {
     if (ordem.campo === 'padrao') return visiveis;
@@ -687,6 +809,45 @@ export function ConferirContagem({
     searchTerm: busca,
     searchFields: CAMPOS_BUSCA,
   });
+
+  /** A linha de total da lista: o que está à mostra, já com busca e correções. */
+  const somaLista = useMemo(() => {
+    let faltam = 0;
+    let sobram = 0;
+    let pecasFaltam = 0;
+    let pecasSobram = 0;
+    let valor = 0;
+    for (const original of paginacao.filteredData) {
+      const qtd = edicoes[original.codigo_auxiliar] ?? original.quantidade_b;
+      const dif = qtd - original.esperado;
+      if (dif < 0) {
+        faltam -= dif;
+        pecasFaltam += 1;
+        valor -= dif * original.valor_unitario;
+      } else if (dif > 0) {
+        sobram += dif;
+        pecasSobram += 1;
+      }
+    }
+    return {
+      pecas: paginacao.filteredData.length,
+      faltam,
+      sobram,
+      pecasFaltam,
+      pecasSobram,
+      valor,
+    };
+  }, [paginacao.filteredData, edicoes]);
+  const situacaoPadrao =
+    situacoesAtivas.length === SITUACAO_PADRAO.length &&
+    SITUACAO_PADRAO.every((x) => situacoesAtivas.includes(x));
+  const filtroMexido = temSelecao(selecao) || busca !== '' || !situacaoPadrao || !!notaFiltro;
+  const limparFiltros = () => {
+    setSelecao(SELECAO_VAZIA);
+    setNotaFiltro(null);
+    setBusca('');
+    setSituacoes(SITUACAO_PADRAO);
+  };
 
   const rotuloAnterior = anterior
     ? diaCurto(anterior.data_inventario)
@@ -747,6 +908,77 @@ export function ConferirContagem({
       else novo[l.codigo_auxiliar] = qtd;
       return novo;
     });
+  };
+
+  /**
+   * "Adicionar peça": bipe ou código digitado. Mesmo caminho do bipe do vendedor
+   * (`Inventario.tsx`): aplica `codigos_correcao` e só aceita código do cadastro.
+   * Peça que já está na lista ganha +1 na correção, como um bipe a mais; peça nova entra
+   * zerada e com 1 digitado. Nada é gravado aqui — fica pendente até "Salvar".
+   */
+  const adicionarPeca = async (digitado: string) => {
+    const lido = normalizarGrafia(digitado);
+    if (!lido) return;
+    const { data: correcao } = await supabase
+      .from('codigos_correcao')
+      .select('cod_auxiliar_correto')
+      .eq('cod_errado', lido)
+      .maybeSingle();
+    const codigo = correcao ? normalizarGrafia(correcao.cod_auxiliar_correto) : lido;
+    if (correcao) toast.info(`Código corrigido: ${lido} → ${codigo}`);
+
+    const chave = normalizarCodigoErp(codigo);
+    const existente = todas.find((l) => normalizarCodigoErp(l.codigo_auxiliar) === chave);
+    if (existente) {
+      const nova = (edicoes[existente.codigo_auxiliar] ?? existente.quantidade_b) + 1;
+      editar(existente, nova);
+      setBusca(existente.codigo_auxiliar);
+      toast.success(`${existente.codigo_auxiliar} já estava na lista: agora ${nova}.`);
+      return;
+    }
+
+    // Sem `maybeSingle`: o mesmo código existe nas duas empresas. Fica o maior valor,
+    // o mesmo desempate de `useFichasProdutosQuery`.
+    const { data: achados, error } = await supabase
+      .from('produtos')
+      .select('codigo_auxiliar, nome_produto, valor_produto, marca, tipo, subtipo, grupo')
+      .eq('codigo_auxiliar', codigo);
+    if (error) {
+      toast.error('Não foi possível buscar o produto', { description: error.message });
+      return;
+    }
+    const produto = [...(achados ?? [])].sort(
+      (a, b) => (Number(b.valor_produto) || 0) - (Number(a.valor_produto) || 0)
+    )[0];
+    if (!produto) {
+      toast.error(`${codigo} não está no cadastro de produtos.`);
+      return;
+    }
+    setAdicionadas((prev) => [
+      ...prev,
+      {
+        codigo_auxiliar: produto.codigo_auxiliar,
+        nome_produto: produto.nome_produto,
+        valor_unitario: Number(produto.valor_produto) || 0,
+        quantidade_a: 0,
+        quantidade_b: 0,
+        diferenca: 0,
+        presente_em_a: false,
+        presente_em_b: false,
+        marca: produto.marca,
+        tipo: produto.tipo,
+        subtipo: produto.subtipo,
+        grupo: produto.grupo,
+      },
+    ]);
+    setEdicoes((prev) => ({ ...prev, [produto.codigo_auxiliar]: 1 }));
+    setBusca(produto.codigo_auxiliar);
+    toast.success(`${produto.codigo_auxiliar} adicionada com 1 unidade. Salve para gravar.`);
+  };
+
+  const desfazerCorrecoes = () => {
+    setEdicoes({});
+    setAdicionadas([]);
   };
 
   const invalidarContagens = () => {
@@ -884,39 +1116,74 @@ export function ConferirContagem({
     }
     setExportando(true);
     try {
-      const XLSX = await import('xlsx');
-      const linhasPlanilha = paginacao.filteredData.map(comEdicao).map((l) => ({
-        Código: l.codigo_auxiliar,
-        Produto: l.nome_produto,
-        Marca: l.marca ?? '',
-        Tipo: l.tipo ?? '',
-        Subtipo: l.subtipo ?? '',
-        Grupo: l.grupo ?? '',
-        [`Contagem ${rotuloAnterior}`]: l.quantidade_a,
-        ...(movimentoNaTela
-          ? {
-              '+ Remessa': l.remessa,
-              '− Venda': l.venda,
-              '− Retorno': l.retorno,
-              '= Deveria ter': l.esperado,
-              Notas: l.notas ?? '',
-            }
-          : {}),
-        [`Contagem ${rotuloAtual}`]: l.quantidade_b,
-        Diferença: l.diferenca,
-        'Valor unitário': l.valor_unitario,
-        'Diferença R$': l.diferenca * l.valor_unitario,
-      }));
-      const ws = XLSX.utils.json_to_sheet(linhasPlanilha);
-      ws['!cols'] = Object.keys(linhasPlanilha[0]).map((k) => ({
-        wch:
-          k === 'Produto' || k === 'Notas' ? 40 : k === 'Código' ? 16 : Math.max(10, k.length + 2),
-      }));
-      const wb = XLSX.utils.book_new();
-      XLSX.utils.book_append_sheet(wb, ws, movimentoNaTela ? 'Deveria x contou' : 'Contagens');
+      // O mesmo desenho do Comparar Inventários (bandas por origem, filtro, cabeçalho
+      // congelado, TOTAL com SUBTOTAL que respeita o filtro) — um só exportador formatado.
+      const { exportarComparativoExcel } = await import('@/lib/exportarComparativoExcel');
+      const br = (iso: string) => iso.split('-').reverse().join('/');
+      const dataA = anterior ? br(diaIso(anterior.data_inventario)) : janela ? br(janela.de) : '';
+      const dataB = br(diaIso(atual.data_inventario));
+      const recorte = [
+        temSelecao(selecao) ? valoresDaSelecao(selecao).join(' · ') : null,
+        notaFiltro ? tituloDocumento(notaFiltro) : null,
+        busca ? `busca "${busca}"` : null,
+        situacaoPadrao
+          ? null
+          : `situação: ${situacoesAtivas.map((x) => ROTULO_SITUACAO[x]).join(', ')}`,
+      ].filter(Boolean);
       const sufixo = movimentoNaTela ? 'deveria' : 'contagens';
       const datas = `${diaIso(anterior?.data_inventario ?? atual.data_inventario)}_${diaIso(atual.data_inventario)}`;
-      XLSX.writeFile(wb, `mala_${nome}_${datas}_${sufixo}.xlsx`);
+      await exportarComparativoExcel({
+        linhas: paginacao.filteredData.map(comEdicao).map((l) => ({
+          codigo_auxiliar: l.codigo_auxiliar,
+          nome_produto: l.nome_produto,
+          marca: l.marca ?? SEM_CATEGORIA,
+          tipo: l.tipo ?? SEM_CATEGORIA,
+          subtipo: l.subtipo ?? SEM_CATEGORIA,
+          grupo: l.grupo ?? SEM_CATEGORIA,
+          valor_unitario: l.valor_unitario,
+          quantidade_a: l.quantidade_a,
+          remessa: l.remessa,
+          venda: l.venda,
+          retorno: l.retorno,
+          esperado: l.esperado,
+          quantidade_b: l.quantidade_b,
+          diferenca: l.diferenca,
+          notas: l.notas ?? '',
+        })),
+        rotuloA: dataA,
+        rotuloB: dataB,
+        tituloBandaA: anterior ? `Contagem ${dataA}` : `Mala vazia em ${dataA}`,
+        tituloBandaB:
+          totalEdicoes > 0 ? `Contagem ${dataB} (com correções não salvas)` : `Contagem ${dataB}`,
+        comMovimentos: movimentoNaTela,
+        comRemessas: true,
+        comVendas: true,
+        comRetorno: descontarRetorno,
+        comNotas: true,
+        janelaRemessa: janela,
+        janelaVenda: janela,
+        titulos: {
+          codigo_auxiliar: 'Código',
+          nome_produto: 'Produto',
+          quantidade_a: anterior ? 'Tinha' : 'Início',
+          remessa: `+ ${ROTULO_FLUXO.remessa}`,
+          venda: `− ${ROTULO_FLUXO.venda}`,
+          retorno: `− ${ROTULO_FLUXO.retorno}`,
+          esperado: '= Deveria ter',
+          quantidade_b: 'Contou',
+          diferenca: 'Diferença',
+          valor_unitario: 'Valor unit.',
+          difValor: 'Diferença R$',
+        },
+        titulo: `Mala de ${nome} — conferência da contagem de ${dataB}`,
+        subtitulo: [
+          explicacao,
+          recorte.length ? `Recorte: ${recorte.join(' · ')}` : 'Todas as peças',
+          `Gerado em ${format(new Date(), 'dd/MM/yyyy HH:mm')}`,
+        ].join('   |   '),
+        nomeAba: movimentoNaTela ? 'Deveria x contou' : 'Contagens',
+        nomeArquivo: `mala_${nome}_${datas}_${sufixo}.xlsx`,
+      });
     } catch (e) {
       toast.error(e instanceof Error ? e.message : 'Não foi possível gerar o Excel.');
     } finally {
@@ -930,239 +1197,256 @@ export function ConferirContagem({
     const chaves = new Set(daMarca.map((l) => normalizarCodigoErp(l.codigo_auxiliar)));
     return notasDoPeriodo.filter((n) => chaves.has(n.key));
   }, [daMarca, notasDoPeriodo]);
-  const quantasNotas = useMemo(() => juntarPorNota(notasVisiveis).length, [notasVisiveis]);
-  const temNotas = movimentoNaTela && temBase;
-  const leituraAtiva: Leitura = leitura ?? (editavel ? 'analitico' : 'sintetico');
-  // Sem documentos (modo contagens), "peça a peça" não tem o que mostrar: volta às peças.
-  const visaoAtiva: VisaoAnalitica = temNotas ? visaoAnalitica : 'pecas';
-  const filtrosAtivos = temSelecao(selecao) || tipoFluxo !== 'todos' || busca !== '';
-  const limparFiltros = () => {
-    setSelecao(SELECAO_VAZIA);
-    setTipoFluxo('todos');
-    setBusca('');
-  };
-  /** Ir às peças de uma marca ou de um documento: o analítico, já recortado. */
-  const verPecas = () => {
-    setLeitura('analitico');
-    setVisaoAnalitica('pecas');
+  /** As notas da peça aberta na janela, na ordem em que aconteceram. */
+  const notasDaPeca = useMemo(() => {
+    if (!pecaAberta) return SEM_NOTAS;
+    const chave = normalizarCodigoErp(pecaAberta.codigo_auxiliar);
+    return notasDoPeriodo
+      .filter((n) => n.key === chave)
+      .sort((a, b) => a.data.localeCompare(b.data));
+  }, [pecaAberta, notasDoPeriodo]);
+  /** As peças da conta pela chave do ERP: o espelho da nota acha nome e marca aqui. */
+  const todasPorChave = useMemo(
+    () => new Map(todas.map((l) => [normalizarCodigoErp(l.codigo_auxiliar), l] as const)),
+    [todas]
+  );
+  /** Ir à lista de peças (do espelho da nota), já recortada. */
+  const irParaPecas = () =>
     requestAnimationFrame(() =>
       detalheRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
     );
-  };
+
+  /** O saldo da mala: contou − deveria. É o número grande do resultado. */
+  const saldo = resumo.contou - resumo.base;
+  const pctBateu = resumo.produtos > 0 ? Math.round((resumo.bateu / resumo.produtos) * 100) : 0;
+  /**
+   * A conta em etiquetas curtas. Desde e até sempre; vendas e retorno só quando fogem do
+   * padrão, em amarelo: é o que o gestor precisa notar antes de confiar no número.
+   */
+  const etiquetasConta: { texto: string; mudada: boolean }[] = [
+    {
+      texto: anterior
+        ? `Desde a contagem de ${diaLongo(anterior.data_inventario)}`
+        : partidaVazia && janela
+          ? `Desde a mala vazia em ${dataLonga(janela.de)}`
+          : 'Sem ponto de partida',
+      // Fora do padrão = qualquer partida que não seja a contagem anterior (ou, sem ela,
+      // a mala vazia na 1ª venda).
+      mudada: partida !== (contagemAnterior ? 'anterior' : 'venda'),
+    },
+    {
+      texto: ateHoje
+        ? 'Até hoje'
+        : atual
+          ? `Até ${diaLongo(atual.data_inventario)}`
+          : 'Até a contagem',
+      mudada: ateHoje,
+    },
+    ...(periodo && janela
+      ? [{ texto: `Notas de ${dataLonga(janela.de)} a ${dataLonga(janela.ate)}`, mudada: true }]
+      : []),
+    ...(vendaCarteira ? [{ texto: 'Com venda da carteira', mudada: true }] : []),
+    ...(!descontarRetorno ? [{ texto: 'Retorno fora da conta', mudada: true }] : []),
+  ];
 
   return (
     <div className="space-y-6">
-      {/* O que comparar, numa faixa só: a contagem (a fita, de onde o gerente escolhe), contra
-          o quê e de quando a quando contam as notas. A explicação longa mora no ⓘ. */}
+      {/* ── Qual contagem e qual conta ──────────────────────────────────────────
+          A contagem num seletor e a conta em etiquetas de uma linha. As escolhas de
+          período, venda e retorno ficam recolhidas em "Mudar a conta": o gestor pediu a
+          resposta primeiro (15/12/2026); doze botões antes do primeiro número era o que
+          deixava a tela "complicada". */}
       <Card>
-        <CardContent className="space-y-4 p-4 md:p-5">
-          {/* Três perguntas lado a lado, cada resposta um cartãozinho que diz o que faz:
-              escolher é ler a frase, não decifrar um botão. */}
-          <div className="grid gap-4 lg:grid-cols-3 lg:gap-0 lg:divide-x">
-            <Coluna numero={1} titulo="Qual contagem conferir" primeira>
-              <div className="max-h-64 space-y-1.5 overflow-y-auto pr-1">
-                {contagens.map((c) => {
-                  const aberta = c.id === idAtual;
-                  return (
-                    <Opcao
-                      key={c.id}
-                      marcada={aberta}
-                      // Com correção não salva, trocar perderia a digitação em silêncio.
-                      desabilitada={totalEdicoes > 0 && !aberta}
-                      onClick={() => !aberta && trocarAtual(c.id)}
-                      titulo={diaLongo(c.data_inventario)}
-                      extra={<StatusInventarioBadge status={c.status} />}
-                    />
-                  );
-                })}
-              </div>
-              {totalEdicoes > 0 && (
-                <p className="text-xs text-warning-strong">
-                  Salve ou desfaça as correções para trocar de contagem.
-                </p>
-              )}
-            </Coluna>
-
-            <Coluna numero={2} titulo="Desde quando">
-              {contagemAnterior && (
-                <Opcao
-                  marcada={partida === 'anterior'}
-                  onClick={() => escolherPartida('anterior')}
-                  titulo="Da contagem anterior"
-                  detalhe={`Parte do que contou em ${diaLongo(contagemAnterior.data_inventario)}`}
-                />
-              )}
-              <Opcao
-                marcada={partida === 'inicio'}
-                onClick={() => escolherPartida('inicio')}
-                titulo="Desde a 1ª remessa"
-                detalhe={
-                  primeiraRemessa
-                    ? `Mala vazia em ${dataLonga(primeiraRemessa)}${
-                        primeiraVenda && primeiraVenda < primeiraRemessa
-                          ? ` · não conta a venda de ${dataLonga(primeiraVenda)}, feita antes`
-                          : ''
-                      }`
-                    : 'Nunca recebeu remessa no Ciclone'
-                }
-                desabilitada={consultaPrimeira.isSuccess && !primeiraRemessa}
-              />
-              <Opcao
-                marcada={partida === 'venda'}
-                onClick={() => escolherPartida('venda')}
-                titulo="Desde a 1ª venda"
-                detalhe={
-                  primeiraVenda
-                    ? `Mala vazia em ${dataLonga(primeiraVenda)}${
-                        primeiraRemessa && primeiraRemessa < primeiraVenda
-                          ? ` · não conta a remessa de ${dataLonga(primeiraRemessa)}, feita antes`
-                          : ''
-                      }`
-                    : 'Nunca vendeu pela mala no Ciclone'
-                }
-                desabilitada={consultaPrimeira.isSuccess && !primeiraVenda}
-              />
-              {contagemAnterior && (
-                <Opcao
-                  marcada={partida === 'contagens'}
-                  onClick={() => escolherPartida('contagens')}
-                  titulo="Só as duas contagens"
-                  detalhe="Uma contagem contra a outra, sem notas"
-                />
-              )}
-              <Opcao
-                marcada={partida === 'personalizado'}
-                onClick={() => escolherPartida('personalizado')}
-                titulo="Personalizar"
-                detalhe="Escolher a contagem de partida e as datas"
-              />
-            </Coluna>
-
-            <Coluna numero={3} titulo="Até quando e o que conta">
-              {modo === 'movimento' ? (
-                <>
-                  <div className="grid grid-cols-2 gap-1.5">
-                    <Opcao
-                      marcada={!ateHoje}
-                      onClick={() => setAteHoje(false)}
-                      titulo="Até a contagem"
-                      detalhe={atual ? diaLongo(atual.data_inventario) : undefined}
-                    />
-                    <Opcao
-                      marcada={ateHoje}
-                      onClick={() => setAteHoje(true)}
-                      titulo="Até hoje"
-                      detalhe="Inclui o que mudou depois"
-                    />
-                  </div>
-                  <p className="pt-1 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-                    Vendas
-                  </p>
-                  <div className="grid grid-cols-2 gap-1.5">
-                    <Opcao
-                      marcada={!vendaCarteira}
-                      onClick={() => setVendaCarteira(false)}
-                      titulo="Só as dele"
-                      detalhe="Notas em que ele é o vendedor"
-                    />
-                    <Opcao
-                      marcada={vendaCarteira}
-                      onClick={() => setVendaCarteira(true)}
-                      titulo="Também da carteira"
-                      detalhe="Soma a venda de outros a clientes dele"
-                    />
-                  </div>
-                  <p className="pt-1 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-                    Notas de retorno
-                  </p>
-                  <div className="grid grid-cols-2 gap-1.5">
-                    <Opcao
-                      marcada={descontarRetorno}
-                      onClick={() => setDescontarRetorno(true)}
-                      titulo="Descontar"
-                      detalhe="O que voltou ao depósito sai da mala"
-                    />
-                    <Opcao
-                      marcada={!descontarRetorno}
-                      onClick={() => setDescontarRetorno(false)}
-                      titulo="Não descontar"
-                      detalhe="O retorno fica fora da conta"
-                    />
-                  </div>
-                </>
-              ) : (
-                <p className="rounded-xl bg-muted p-3 text-sm text-muted-foreground">
-                  Comparando só as contagens: não há notas, nem período.
-                </p>
-              )}
-            </Coluna>
-          </div>
-
-          {partida === 'personalizado' && (
-            <div className="flex flex-wrap items-end gap-x-4 gap-y-3 rounded-xl bg-muted/50 p-3">
-              <Campo rotulo="Comparar">
-                <Segmentado<Modo>
-                  nome="Forma de comparar"
-                  valor={modo}
-                  onValor={setModo}
-                  opcoes={[
-                    { valor: 'movimento', rotulo: 'Com as notas' },
-                    { valor: 'contagens', rotulo: 'Só as contagens' },
-                  ]}
-                />
-              </Campo>
-              <Campo rotulo="Partindo da contagem de">
-                <SeletorContagem
-                  valor={idAnterior}
-                  opcoes={candidatasAnterior}
-                  onValor={setIdAnterior}
-                  rotulo="Contagem de partida"
-                  desabilitado={totalEdicoes > 0}
-                  comMalaVazia
-                />
-              </Campo>
-              {modo === 'movimento' && janela && (
-                <Campo rotulo="Notas de">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <Input
-                      type="date"
-                      aria-label="Período: de"
-                      value={janela.de}
-                      onChange={(e) => setPeriodo({ de: e.target.value, ate: janela.ate })}
-                      className="w-40 tabular-nums"
-                    />
-                    <span className="text-sm text-muted-foreground">até</span>
-                    <Input
-                      type="date"
-                      aria-label="Período: até"
-                      value={janela.ate}
-                      onChange={(e) => setPeriodo({ de: janela.de, ate: e.target.value })}
-                      className="w-40 tabular-nums"
-                    />
-                    {periodo && (
-                      <Button variant="ghost" onClick={() => setPeriodo(null)}>
-                        <RotateCcw className="mr-1.5 h-4 w-4" />
-                        Datas automáticas
-                      </Button>
-                    )}
-                  </div>
-                </Campo>
-              )}
+        <CardContent className="space-y-3 p-4">
+          <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+            <div className="flex flex-wrap items-center gap-2">
+              <Select
+                value={idAtual}
+                onValueChange={(id) => id !== idAtual && trocarAtual(id)}
+                // Com correção não salva, trocar perderia a digitação em silêncio.
+                disabled={totalEdicoes > 0}
+              >
+                <SelectTrigger className="w-full sm:w-72" aria-label="Contagem a conferir">
+                  <SelectValue placeholder="Escolher contagem" />
+                </SelectTrigger>
+                <SelectContent>
+                  {contagens.map((c) => (
+                    <SelectItem key={c.id} value={c.id}>
+                      {/* O status vai junto da data: no seletor fechado a contagem escolhida
+                          já mostra se espera aprovação, sem um selo solto ao lado. */}
+                      <span className="flex items-center gap-2">
+                        <span className="tabular-nums">
+                          Contagem de {diaLongo(c.data_inventario)}
+                        </span>
+                        <StatusInventarioBadge status={c.status} />
+                      </span>
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
             </div>
+            <div className="flex flex-wrap items-center gap-1.5">
+              {etiquetasConta.map((e) => (
+                <span
+                  key={e.texto}
+                  className={`rounded-lg px-2.5 py-1 text-xs font-medium tabular-nums ${
+                    e.mudada ? 'bg-warning-subtle text-warning-strong' : 'bg-muted text-foreground'
+                  }`}
+                >
+                  {e.texto}
+                </span>
+              ))}
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => setAjustando((v) => !v)}
+                aria-expanded={ajustando}
+              >
+                <SlidersHorizontal className="mr-1.5 h-4 w-4" aria-hidden="true" />
+                Mudar a conta
+              </Button>
+            </div>
+          </div>
+          {totalEdicoes > 0 && (
+            <p className="text-xs text-warning-strong">
+              Salve ou desfaça as correções para trocar de contagem.
+            </p>
           )}
 
-          {/* A conta em português, sempre à mostra: o gerente lê o que está sendo comparado
-              antes de olhar qualquer número. */}
-          <p
-            className={`flex items-start gap-2 rounded-xl p-3 text-sm ${
-              modo === 'movimento' && periodoInvalido
-                ? 'bg-destructive-subtle text-destructive-strong'
-                : 'bg-info-subtle text-info-strong'
-            }`}
-          >
-            <Info className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
-            <span>{explicacao}</span>
-          </p>
+          {ajustando && (
+            <div className="space-y-3 rounded-xl bg-muted/50 p-3">
+              <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+                <Campo rotulo="Desde">
+                  <Select value={partida} onValueChange={(v) => escolherPartida(v as Partida)}>
+                    <SelectTrigger aria-label="Desde quando">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {contagemAnterior && (
+                        <SelectItem value="anterior">
+                          Contagem anterior ({diaLongo(contagemAnterior.data_inventario)})
+                        </SelectItem>
+                      )}
+                      <SelectItem
+                        value="venda"
+                        disabled={consultaPrimeira.isSuccess && !primeiraVenda}
+                      >
+                        Mala vazia na 1ª venda
+                        {primeiraVenda ? ` (${dataLonga(primeiraVenda)})` : ''}
+                      </SelectItem>
+                      <SelectItem
+                        value="inicio"
+                        disabled={consultaPrimeira.isSuccess && !primeiraRemessa}
+                      >
+                        Mala vazia na 1ª remessa
+                        {primeiraRemessa ? ` (${dataLonga(primeiraRemessa)})` : ''}
+                      </SelectItem>
+                      <SelectItem value="personalizado">Outra contagem ou datas…</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </Campo>
+                <Campo rotulo="Até">
+                  <Select
+                    value={ateHoje ? 'hoje' : 'contagem'}
+                    onValueChange={(v) => setAteHoje(v === 'hoje')}
+                  >
+                    <SelectTrigger aria-label="Até quando">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="contagem">
+                        O dia da contagem{atual ? ` (${diaLongo(atual.data_inventario)})` : ''}
+                      </SelectItem>
+                      <SelectItem value="hoje">Hoje</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </Campo>
+                <Campo rotulo="Vendas">
+                  <Select
+                    value={vendaCarteira ? 'carteira' : 'dele'}
+                    onValueChange={(v) => setVendaCarteira(v === 'carteira')}
+                  >
+                    <SelectTrigger aria-label="Quais vendas">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="dele">Só as dele</SelectItem>
+                      <SelectItem value="carteira">Também da carteira</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </Campo>
+                <Campo rotulo="Notas de retorno">
+                  <Select
+                    value={descontarRetorno ? 'sim' : 'nao'}
+                    onValueChange={(v) => setDescontarRetorno(v === 'sim')}
+                  >
+                    <SelectTrigger aria-label="Notas de retorno">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="sim">Descontar</SelectItem>
+                      <SelectItem value="nao">Não descontar</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </Campo>
+              </div>
+
+              {partida === 'personalizado' && (
+                <div className="flex flex-wrap items-end gap-x-4 gap-y-3">
+                  <Campo rotulo="Partindo da contagem de">
+                    <SeletorContagem
+                      valor={idAnterior}
+                      opcoes={candidatasAnterior}
+                      onValor={setIdAnterior}
+                      rotulo="Contagem de partida"
+                      desabilitado={totalEdicoes > 0}
+                      comMalaVazia
+                    />
+                  </Campo>
+                  {janela && (
+                    <Campo rotulo="Notas de">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <Input
+                          type="date"
+                          aria-label="Período: de"
+                          value={janela.de}
+                          onChange={(e) => setPeriodo({ de: e.target.value, ate: janela.ate })}
+                          className="w-40 tabular-nums"
+                        />
+                        <span className="text-sm text-muted-foreground">até</span>
+                        <Input
+                          type="date"
+                          aria-label="Período: até"
+                          value={janela.ate}
+                          onChange={(e) => setPeriodo({ de: janela.de, ate: e.target.value })}
+                          className="w-40 tabular-nums"
+                        />
+                        {periodo && (
+                          <Button variant="ghost" onClick={() => setPeriodo(null)}>
+                            <RotateCcw className="mr-1.5 h-4 w-4" />
+                            Datas automáticas
+                          </Button>
+                        )}
+                      </div>
+                    </Campo>
+                  )}
+                </div>
+              )}
+
+              {/* A conta em português: mora aqui, e não solta na página, porque só quem
+                  mexe nas premissas precisa ler o que elas fazem. */}
+              <p
+                className={`flex items-start gap-2 rounded-xl p-3 text-sm ${
+                  periodoInvalido
+                    ? 'bg-destructive-subtle text-destructive-strong'
+                    : 'bg-info-subtle text-info-strong'
+                }`}
+              >
+                <Info className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+                <span>{explicacao}</span>
+              </p>
+            </div>
+          )}
         </CardContent>
       </Card>
 
@@ -1171,7 +1455,7 @@ export function ConferirContagem({
           <AlertDescription className="flex flex-wrap items-center justify-between gap-3">
             <span>
               {pedidosAbertos.length === 1 ? 'Há 1 pedido' : `Há ${pedidosAbertos.length} pedidos`}{' '}
-              de {nome.split(' ')[0]} sem nota no período (
+              de {primeiroNome} sem nota no período (
               {pedidosAbertos
                 .map(
                   (p) =>
@@ -1196,60 +1480,6 @@ export function ConferirContagem({
         </Alert>
       )}
 
-      {/* Aprovação: só aparece quando há o que decidir. */}
-      {atual && editavel && (
-        <Alert variant="warning">
-          <AlertDescription className="space-y-3">
-            <div>
-              <p className="font-semibold">Esta contagem espera a sua aprovação.</p>
-              <p className="text-sm">
-                Confira as diferenças. Se o representante errou, corrija o número na coluna{' '}
-                <strong>{rotuloAtual}</strong> e aprove.
-              </p>
-            </div>
-            <div className="flex flex-wrap items-center gap-2">
-              <Button onClick={aprovar} disabled={ocupado || !pronto}>
-                {gravando === 'aprovar' ? (
-                  <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                ) : (
-                  <CheckCircle2 className="mr-2 h-4 w-4" />
-                )}
-                {totalEdicoes > 0 ? 'Salvar correções e aprovar' : 'Aprovar contagem'}
-              </Button>
-              {totalEdicoes > 0 && (
-                <>
-                  <Button variant="outline" onClick={salvar} disabled={ocupado}>
-                    {gravando === 'salvar' && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
-                    Só salvar ({pecas(totalEdicoes)})
-                  </Button>
-                  <Button variant="ghost" onClick={() => setEdicoes({})} disabled={ocupado}>
-                    <Undo2 className="mr-2 h-4 w-4" />
-                    Desfazer correções
-                  </Button>
-                </>
-              )}
-              <Button
-                variant="ghost"
-                onClick={() => setDevolvendo(true)}
-                disabled={ocupado}
-                className="sm:ml-auto"
-              >
-                <RotateCcw className="mr-2 h-4 w-4" />
-                Devolver para recontar
-              </Button>
-            </div>
-          </AlertDescription>
-        </Alert>
-      )}
-
-      {modo === 'movimento' && !temBase && (
-        <Alert variant="info">
-          <AlertDescription>
-            Escolha de onde partir a conta: uma contagem anterior ou a mala vazia.
-          </AlertDescription>
-        </Alert>
-      )}
-
       {comparacao.error && (
         <Alert variant="destructive">
           <AlertDescription>
@@ -1269,196 +1499,145 @@ export function ConferirContagem({
         </Alert>
       )}
 
-      {/* Os filtros da página, num lugar só: valem para a conta, o sintético e o analítico. */}
+      {/* ── O resultado e a decisão ─────────────────────────────────────────────
+          A pergunta "a mala está certa?" respondida num número só, e o botão de aprovar
+          ao lado dele: quem lê o resultado decide ali mesmo. */}
       <Card>
-        <CardContent className="space-y-3 p-4">
-          <p className="flex items-center gap-2 text-sm font-semibold">
-            <NumeroPasso>4</NumeroPasso>
-            Como ver
-            <span className="font-normal text-muted-foreground">
-              · Sintético = a conta resumida, linha por linha · Analítico = peça por peça
-            </span>
-          </p>
-          <div className="flex flex-wrap items-center gap-2">
-            <Segmentado<Leitura>
-              nome="Leitura"
-              valor={leituraAtiva}
-              onValor={setLeitura}
-              opcoes={[
-                { valor: 'sintetico', rotulo: 'Sintético' },
-                { valor: 'analitico', rotulo: 'Analítico' },
-              ]}
-            />
-            {movimentoNaTela && (
-              <Segmentado<FiltroTipo>
-                nome="Movimento"
-                valor={tipoFluxo}
-                onValor={setTipoFluxo}
-                opcoes={[
-                  { valor: 'todos', rotulo: 'Todos' },
-                  { valor: 'remessa', rotulo: 'Remessa' },
-                  { valor: 'venda', rotulo: 'Vendida' },
-                  { valor: 'retorno', rotulo: 'Retorno' },
-                ]}
-              />
-            )}
-            <div className="relative min-w-48 flex-1 lg:max-w-80">
-              <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-              <Input
-                value={busca}
-                onChange={(e) => setBusca(e.target.value)}
-                placeholder="Código, produto, nota ou pedido"
-                aria-label="Buscar código, produto, nota ou pedido"
-                className="pl-9"
-              />
-            </div>
-            {filtrosAtivos && (
-              <Button variant="ghost" size="sm" onClick={limparFiltros}>
-                <X className="mr-1.5 h-3.5 w-3.5" aria-hidden="true" />
-                Limpar filtros
-              </Button>
-            )}
-          </div>
-          {/* Marca › Tipo › Subtipo › Grupo, encadeados: escolher OBEN faz o Tipo oferecer
-              só o que existe dentro de OBEN. As mesmas colunas da planilha. */}
-          <div className="flex flex-wrap items-center gap-2">
-            <FiltroCategorias
-              linhas={todas}
-              selecao={selecao}
-              onSelecao={setSelecao}
-              comSeparador={false}
-              quantidadeDa={(l: LinhaExibida) => l.quantidade_b}
-            />
-          </div>
-        </CardContent>
-      </Card>
-
-      {/* A resposta: a frase do período em cima, os quatro números que dizem "a mala está
-          certa?" embaixo, num cartão só. */}
-      <Card>
-        <CardContent className="space-y-4 p-5">
-          {temSelecao(selecao) && (
-            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-info-subtle px-3 py-2 text-sm text-info-strong">
-              <span>
-                Números só de <strong>{Object.values(selecao).filter(Boolean).join(' · ')}</strong>
-              </span>
-              <Button variant="ghost" size="sm" onClick={() => setSelecao(SELECAO_VAZIA)}>
-                <X className="mr-1.5 h-4 w-4" />
-                Ver a mala inteira
-              </Button>
-            </div>
-          )}
-          {movimentoNaTela && janela && (
-            <p className="text-xs text-muted-foreground">
-              {/* Com o ano quando o período cruza a virada: "24/01 a 02/12" de anos diferentes
-                  parece um período de onze meses. */}
-              Notas de{' '}
-              {format(
-                new Date(`${janela.de}T12:00:00`),
-                janela.de.slice(0, 4) === janela.ate.slice(0, 4) ? 'dd/MM' : 'dd/MM/yy'
-              )}{' '}
-              a{' '}
-              {format(
-                new Date(`${janela.ate}T12:00:00`),
-                janela.de.slice(0, 4) === janela.ate.slice(0, 4) ? 'dd/MM' : 'dd/MM/yy'
-              )}
-              . A conta linha por linha está na leitura Sintético, logo abaixo.
+        <CardContent className="flex flex-col gap-6 p-5 lg:flex-row lg:items-center lg:gap-10">
+          <div className="min-w-0 flex-1">
+            <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+              Resultado
+              {temSelecao(selecao) ? ` · ${valoresDaSelecao(selecao).join(' · ')}` : ''}
             </p>
-          )}
-          <div className="grid grid-cols-2 gap-x-4 gap-y-5 xl:grid-cols-4">
-            <Numero
-              rotulo={`Contou ${rotuloAtual}`}
-              valor={pronto ? fmt(resumo.contou) : null}
-              apoio="unidades"
-            />
-            <Numero
-              rotulo={movimentoNaTela ? 'Deveria ter' : `Tinha ${rotuloAnterior}`}
-              valor={pronto ? (temBase ? fmt(resumo.base) : '—') : null}
-              apoio={temBase ? 'unidades' : 'sem contagem anterior'}
-            />
-            <Numero
-              rotulo="Diferença"
-              valor={pronto ? (temBase ? comSinal(resumo.contou - resumo.base) : '—') : null}
-              tom={
-                !pronto || !temBase || resumo.contou === resumo.base
-                  ? undefined
-                  : resumo.contou < resumo.base
-                    ? 'falta'
-                    : 'sobra'
-              }
-              apoio={
-                temBase
-                  ? `faltam ${fmt(resumo.faltam)} · sobram ${fmt(resumo.sobram)} unidades${
-                      resumo.valorFalta > 0 ? ` · ${reais(resumo.valorFalta)} em falta` : ''
-                    }`
-                  : undefined
-              }
-            />
-            <Numero
-              rotulo="Bateu"
-              valor={
-                pronto
-                  ? temBase && resumo.produtos > 0
-                    ? `${Math.round((resumo.bateu / resumo.produtos) * 100)}%`
-                    : '—'
-                  : null
-              }
-              apoio={temBase ? `${fmt(resumo.bateu)} de ${pecas(resumo.produtos)}` : undefined}
-            />
+            {!pronto ? (
+              <div className="mt-2 space-y-2">
+                <div className="h-10 w-48 animate-pulse rounded-lg bg-muted" />
+                <div className="h-4 w-56 animate-pulse rounded bg-muted" />
+              </div>
+            ) : !temBase ? (
+              <p className="mt-1 text-4xl font-extrabold tracking-tight text-muted-foreground">—</p>
+            ) : (
+              <>
+                <p
+                  className={`mt-1 text-4xl font-extrabold tabular-nums tracking-tight ${
+                    saldo < 0
+                      ? 'text-destructive-strong'
+                      : saldo > 0
+                        ? 'text-warning-strong'
+                        : 'text-success-strong'
+                  }`}
+                >
+                  {saldo < 0
+                    ? `Faltam ${fmt(-saldo)}`
+                    : saldo > 0
+                      ? `Sobram ${fmt(saldo)}`
+                      : 'Bateu tudo'}
+                </p>
+                <p className="mt-1 text-sm tabular-nums text-muted-foreground">
+                  {saldo !== 0 && 'unidades · '}contou {fmt(resumo.contou)}, deveria ter{' '}
+                  {fmt(resumo.base)}
+                  {resumo.valorFalta > 0 && (
+                    <>
+                      {' · '}
+                      <strong className="text-foreground">{reais(resumo.valorFalta)}</strong> em
+                      falta
+                    </>
+                  )}
+                </p>
+              </>
+            )}
+          </div>
+
+          <div className="min-w-0 lg:w-56">
+            <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+              Bateu
+            </p>
+            {!pronto ? (
+              <div className="mt-2 h-10 w-24 animate-pulse rounded-lg bg-muted" />
+            ) : (
+              <>
+                <p className="mt-1 text-4xl font-extrabold tabular-nums tracking-tight">
+                  {temBase && resumo.produtos > 0 ? `${pctBateu}%` : '—'}
+                </p>
+                {temBase && resumo.produtos > 0 && (
+                  <>
+                    <div className="mt-2 h-2 overflow-hidden rounded-full bg-destructive-subtle">
+                      <div className="h-full bg-success" style={{ width: `${pctBateu}%` }} />
+                    </div>
+                    <p className="mt-1 text-xs tabular-nums text-muted-foreground">
+                      {fmt(resumo.bateu)} de {pecas(resumo.produtos)}
+                    </p>
+                  </>
+                )}
+              </>
+            )}
+          </div>
+
+          <div className="flex flex-col gap-2 lg:w-64">
+            {atual && editavel ? (
+              <>
+                <Button onClick={aprovar} disabled={ocupado || !pronto}>
+                  {gravando === 'aprovar' ? (
+                    <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                  ) : (
+                    <CheckCircle2 className="mr-2 h-4 w-4" />
+                  )}
+                  {totalEdicoes > 0 ? 'Salvar correções e aprovar' : 'Aprovar contagem'}
+                </Button>
+                {totalEdicoes > 0 && (
+                  <div className="flex gap-2">
+                    <Button
+                      variant="outline"
+                      className="flex-1"
+                      onClick={salvar}
+                      disabled={ocupado}
+                    >
+                      {gravando === 'salvar' && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+                      Só salvar ({totalEdicoes})
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      onClick={desfazerCorrecoes}
+                      disabled={ocupado}
+                      aria-label="Desfazer correções"
+                      title="Desfazer correções"
+                    >
+                      <Undo2 className="h-4 w-4" />
+                    </Button>
+                  </div>
+                )}
+                <div className="flex gap-2">
+                  <Button
+                    variant="outline"
+                    className="flex-1"
+                    onClick={() => setDevolvendo(true)}
+                    disabled={ocupado}
+                  >
+                    <RotateCcw className="mr-2 h-4 w-4" />
+                    Devolver para recontar
+                  </Button>
+                  <MaisAcoes atual={atual} onDesfazer={() => setRevertendo(true)} />
+                </div>
+              </>
+            ) : atual ? (
+              <div className="flex gap-2">
+                {atual.status === 'aprovado' ? (
+                  <Button className="flex-1" onClick={onAprovada}>
+                    Repor a mala
+                    <ArrowRight className="ml-2 h-4 w-4" />
+                  </Button>
+                ) : (
+                  <span className="flex-1" />
+                )}
+                <MaisAcoes atual={atual} onDesfazer={() => setRevertendo(true)} />
+              </div>
+            ) : null}
           </div>
         </CardContent>
       </Card>
 
       <PerguntaRepresentante nome={nome} telefone={telefone} perguntas={perguntas} />
-
-      {/* A remessa chegou? Só a comparação com o sistema confirma, nunca a contagem sozinha. */}
-      {movimentoNaTela && recebimento.enviada > 0 && (
-        <Alert variant={recebimento.aConferir > 0 ? 'warning' : 'success'}>
-          <AlertDescription className="flex flex-wrap items-center justify-between gap-3">
-            <div>
-              <p className="font-semibold tabular-nums">
-                {recebimento.aConferir > 0
-                  ? `Remessa${marca ? ` ${marca}` : ''}: ${fmt(recebimento.enviada - recebimento.aConferir)} de ${fmt(recebimento.enviada)} unidades confirmadas`
-                  : `Remessa${marca ? ` ${marca}` : ''} confirmada: ${fmt(recebimento.enviada)} unidades`}
-              </p>
-              <p className="text-sm">
-                {recebimento.aConferir > 0
-                  ? `${fmt(recebimento.aConferir)} a conferir: pode não ter chegado, ter sido vendida sem nota ou contada errado.`
-                  : 'A contagem bate com o sistema nas peças enviadas.'}
-              </p>
-            </div>
-            {remessasAbertas.length > 0 && recorteAtivo !== 'remessa' && (
-              <Button variant="outline" size="sm" onClick={() => setRecorte('remessa')}>
-                Ver {pecas(remessasAbertas.length)}
-              </Button>
-            )}
-          </AlertDescription>
-        </Alert>
-      )}
-
-      {movimentoNaTela && recebimento.devolvida > 0 && (
-        <Alert variant={recebimento.aindaNaMala > 0 ? 'warning' : 'success'}>
-          <AlertDescription className="flex flex-wrap items-center justify-between gap-3">
-            <div>
-              <p className="font-semibold tabular-nums">
-                {recebimento.aindaNaMala > 0
-                  ? `Retorno${marca ? ` ${marca}` : ''}: ${fmt(recebimento.aindaNaMala)} de ${fmt(recebimento.devolvida)} unidades ainda na contagem`
-                  : `Retorno${marca ? ` ${marca}` : ''} confirmado: ${fmt(recebimento.devolvida)} unidades`}
-              </p>
-              <p className="text-sm">
-                {recebimento.aindaNaMala > 0
-                  ? 'A nota diz que voltaram ao depósito, mas o representante ainda contou.'
-                  : 'Voltaram ao depósito e saíram da contagem.'}
-              </p>
-            </div>
-            {retornosAbertos.length > 0 && recorteAtivo !== 'retorno' && (
-              <Button variant="outline" size="sm" onClick={() => setRecorte('retorno')}>
-                Ver {pecas(retornosAbertos.length)}
-              </Button>
-            )}
-          </AlertDescription>
-        </Alert>
-      )}
 
       {retornoDepois > 0 && (
         <Alert variant="info">
@@ -1486,347 +1665,326 @@ export function ConferirContagem({
         </Alert>
       )}
 
-      {/* O detalhe, na leitura escolhida na barra de filtros. */}
-      <div ref={detalheRef} className="scroll-mt-4 space-y-3">
-        {leituraAtiva === 'sintetico' ? (
-          <Card>
-            <CardContent className="space-y-3 p-5">
-              <h2 className="text-lg font-semibold">A conta da mala</h2>
-              {!pronto ? (
-                <TableSkeleton columns={5} rows={8} />
-              ) : !temBase ? (
-                <p className="rounded-xl bg-muted p-4 text-sm text-muted-foreground">
-                  Escolha a contagem de partida (ou a mala vazia) para montar a conta.
-                </p>
-              ) : (
-                <DreDaMala
-                  linhas={daMarca.map(comEdicao)}
-                  itens={notasVisiveis}
-                  comMovimento={movimentoNaTela}
-                  rotuloAnterior={rotuloAnterior}
-                  rotuloAtual={rotuloAtual}
-                  partidaVazia={partidaVazia}
-                  retornoForaDaConta={!descontarRetorno}
-                  tipo={tipoFluxo}
-                  marcaAtiva={marca}
-                  onMarca={(m) =>
-                    // Trocar de marca solta tipo/subtipo/grupo que talvez nem existam na nova.
-                    setSelecao(marca === m ? SELECAO_VAZIA : { ...SELECAO_VAZIA, marca: m })
-                  }
-                  onDocumento={(numero) => {
-                    setBusca(numero);
-                    // O documento pode ser só de peças que bateram: em "Diferenças" viria vazio.
-                    setRecorte('tudo');
-                    verPecas();
-                  }}
+      {/* ── A conta ─────────────────────────────────────────────────────────────
+          A DRE da mala: Recebeu − Vendeu − Devolveu = Deveria ter, contra o que contou,
+          com uma coluna por marca. Clicar na marca filtra a página; numa nota, as peças. */}
+      <Card>
+        <CardContent className="space-y-3 p-5">
+          <h2 className="text-lg font-semibold">A conta</h2>
+          {!pronto ? (
+            <TableSkeleton columns={5} rows={7} />
+          ) : !temBase ? (
+            <p className="rounded-xl bg-muted p-4 text-sm text-muted-foreground">
+              Escolha em "Mudar a conta" de onde ela parte: uma contagem anterior ou a mala vazia.
+            </p>
+          ) : (
+            <DreDaMala
+              linhas={daMarca.map(comEdicao)}
+              itens={notasVisiveis}
+              comMovimento={movimentoNaTela}
+              rotuloAnterior={rotuloAnterior}
+              rotuloAtual={rotuloAtual}
+              partidaVazia={partidaVazia}
+              retornoForaDaConta={!descontarRetorno}
+              tipo="todos"
+              marcasAtivas={selecao.marca ?? []}
+              onMarca={(m) => {
+                // Clicar na coluna liga ou desliga aquela marca, como a caixa do filtro.
+                const atuais = selecao.marca ?? [];
+                const novas = atuais.includes(m) ? atuais.filter((x) => x !== m) : [...atuais, m];
+                setSelecao({ ...SELECAO_VAZIA, marca: novas.length ? novas : null });
+              }}
+              onDocumento={setNotaAberta}
+            />
+          )}
+        </CardContent>
+      </Card>
+
+      {/* ── As peças ────────────────────────────────────────────────────────────
+          Abre no que falta, que é o que custa. Só as colunas que decidem (deveria, contou,
+          diferença); a conta de cada peça e as notas dela abrem numa janela. */}
+      <div ref={detalheRef} className="scroll-mt-4">
+        <Card>
+          <CardContent className="space-y-4 p-5">
+            {/* Três camadas, sempre na mesma ordem: o QUÊ (aba), de QUAL marca, e a linha
+                que diz o que está à mostra. Busca e Excel ficam com o título, fora do caminho. */}
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+              <h2 className="text-lg font-semibold">Peças</h2>
+              <div className="flex items-center gap-2">
+                <div className="relative flex-1 sm:w-64 sm:flex-none">
+                  <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+                  <Input
+                    value={busca}
+                    onChange={(e) => setBusca(e.target.value)}
+                    placeholder="Código, peça ou nota"
+                    aria-label="Buscar código, peça ou nota"
+                    className="pl-9"
+                  />
+                </div>
+                <Button
+                  variant="outline"
+                  size="icon"
+                  onClick={exportar}
+                  disabled={!pronto || exportando || todas.length === 0}
+                  aria-label="Baixar em Excel"
+                  title="Baixar em Excel"
+                >
+                  {exportando ? (
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                  ) : (
+                    <Download className="h-4 w-4" />
+                  )}
+                </Button>
+              </div>
+            </div>
+
+            {editavel && <AdicionarPeca onAdicionar={adicionarPeca} desativado={ocupado} />}
+
+            <div className="space-y-2.5">
+              {/* Dois menus de caixas de marcar, lado a lado: a SITUAÇÃO da peça na conta
+                  e a CATEGORIA do produto (Marca › Tipo › Subtipo › Grupo, encadeados). */}
+              <div className="flex flex-wrap items-center gap-2">
+                <FiltroSituacao
+                  oferecidas={situacoesOferecidas}
+                  marcadas={situacoesAtivas}
+                  contagem={pronto ? porSituacao : null}
+                  onMarcadas={setSituacoes}
                 />
+                <FiltroCategorias
+                  linhas={naSituacao}
+                  selecao={selecao}
+                  onSelecao={setSelecao}
+                  comSeparador={false}
+                />
+              </div>
+
+              {pronto && (
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-muted/50 px-3 py-2 text-sm tabular-nums">
+                  <span>
+                    <strong>{pecas(somaLista.pecas)}</strong>
+                    {temSelecao(selecao) && (
+                      <span className="text-muted-foreground">
+                        {' '}
+                        de {valoresDaSelecao(selecao).join(' · ')}
+                      </span>
+                    )}
+                    {notaFiltro && (
+                      <span className="text-muted-foreground">
+                        {' '}
+                        da {tituloDocumento(notaFiltro).toLowerCase()}
+                      </span>
+                    )}
+                    {busca && <span className="text-muted-foreground"> com "{busca}"</span>}
+                    {/* Sempre "N pçs | M und": o número de peças sozinho ao lado das
+                        unidades da conta parecia não bater (Erick, 15/12/2026). */}
+                    {somaLista.faltam > 0 && (
+                      <span className="text-destructive-strong">
+                        {' · '}faltam {fmt(somaLista.pecasFaltam)} pçs | {fmt(somaLista.faltam)} und
+                      </span>
+                    )}
+                    {somaLista.sobram > 0 && (
+                      <span className="text-warning-strong">
+                        {' · '}sobram {fmt(somaLista.pecasSobram)} pçs | {fmt(somaLista.sobram)} und
+                      </span>
+                    )}
+                    {somaLista.faltam > 0 && somaLista.sobram > 0 && (
+                      // O saldo é o número da linha "Diferença" da conta: é por ele que se vê
+                      // que a lista e a conta batem.
+                      <span className="font-semibold">
+                        {' · '}saldo {comSinal(somaLista.sobram - somaLista.faltam)} und
+                      </span>
+                    )}
+                    {somaLista.valor > 0 && (
+                      <span className="text-muted-foreground">
+                        {' · '}
+                        {reais(somaLista.valor)} em falta
+                      </span>
+                    )}
+                  </span>
+                  {filtroMexido && (
+                    <Button variant="ghost" size="sm" onClick={limparFiltros}>
+                      <X className="mr-1.5 h-3.5 w-3.5" aria-hidden="true" />
+                      Limpar filtros
+                    </Button>
+                  )}
+                </div>
               )}
-            </CardContent>
-          </Card>
-        ) : (
-          <>
-            {temNotas && (
-              <Segmentado<VisaoAnalitica>
-                nome="Linha por linha"
-                valor={visaoAtiva}
-                onValor={setVisaoAnalitica}
-                opcoes={[
-                  {
-                    valor: 'pecas',
-                    rotulo: `Peças: deveria × contou${pronto ? ` · ${fmt(comDiferenca)} com diferença` : ''}`,
-                  },
-                  {
-                    valor: 'movimento',
-                    rotulo: `Notas peça a peça · ${fmt(quantasNotas)} ${quantasNotas === 1 ? 'documento' : 'documentos'}`,
-                  },
-                ]}
+            </div>
+
+            {!pronto ? (
+              <div className="space-y-2">
+                {carregandoMovimento && (
+                  <p className="text-xs text-muted-foreground">
+                    Buscando remessas, vendas e retornos no ERP…
+                  </p>
+                )}
+                <TableSkeleton columns={4} rows={8} />
+              </div>
+            ) : paginacao.totalItems === 0 ? (
+              <div className="flex flex-col items-center gap-3 py-10 text-center">
+                <Check className="h-11 w-11 text-muted-foreground/50" />
+                <p className="text-sm text-muted-foreground">
+                  {busca
+                    ? 'Nada encontrado com essa busca.'
+                    : situacoesAtivas.length > 0
+                      ? `Nenhuma peça em: ${situacoesAtivas.map((x) => ROTULO_SITUACAO[x].toLowerCase()).join(', ')}.`
+                      : 'Nenhuma peça nesta conta.'}
+                </p>
+                {busca ? (
+                  <Button variant="outline" onClick={() => setBusca('')}>
+                    Limpar busca
+                  </Button>
+                ) : situacoesAtivas.length > 0 && todas.length > 0 ? (
+                  <Button variant="outline" onClick={() => setSituacoes([])}>
+                    Ver todas
+                  </Button>
+                ) : null}
+              </div>
+            ) : isMobile ? (
+              <ul className="space-y-2">
+                {paginacao.paginatedData.map((original) => (
+                  <CartaoLinha
+                    key={original.codigo_auxiliar}
+                    linha={comEdicao(original)}
+                    editada={edicoes[original.codigo_auxiliar] !== undefined}
+                    editavel={editavel}
+                    onEditar={(v) => editar(original, v)}
+                    onAbrir={() => setPecaAberta(original)}
+                    comMovimento={movimentoNaTela}
+                  />
+                ))}
+              </ul>
+            ) : (
+              <div className="overflow-hidden rounded-xl border border-border/80">
+                <table className="w-full text-sm">
+                  <thead className="bg-muted/40 text-xs uppercase tracking-wider">
+                    <tr>
+                      <CabecalhoOrdenavel
+                        rotulo="Peça"
+                        campo="produto"
+                        ordenacao={ordem}
+                        onOrdenar={onOrdenar}
+                      />
+                      <CabecalhoOrdenavel
+                        rotulo={movimentoNaTela ? 'Deveria ter' : `Tinha ${rotuloAnterior}`}
+                        campo="deveria"
+                        ordenacao={ordem}
+                        onOrdenar={onOrdenar}
+                        alinhamento="right"
+                      />
+                      <CabecalhoOrdenavel
+                        rotulo={`Contou ${rotuloAtual}`}
+                        campo="contou"
+                        ordenacao={ordem}
+                        onOrdenar={onOrdenar}
+                        alinhamento="right"
+                      />
+                      <CabecalhoOrdenavel
+                        rotulo="Diferença"
+                        campo="diferenca"
+                        ordenacao={ordem}
+                        onOrdenar={onOrdenar}
+                        alinhamento="right"
+                      />
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {paginacao.paginatedData.map((original) => {
+                      const l = comEdicao(original);
+                      const editada = edicoes[l.codigo_auxiliar] !== undefined;
+                      return (
+                        <tr
+                          key={l.codigo_auxiliar}
+                          className={`border-t border-border/60 ${
+                            editada ? 'bg-info-subtle' : 'hover:bg-muted/30'
+                          }`}
+                        >
+                          <td className="px-4 py-3">
+                            <BotaoPeca linha={l} onAbrir={() => setPecaAberta(original)} />
+                          </td>
+                          <td className="px-4 py-3 text-right font-semibold tabular-nums">
+                            {fmt(l.esperado)}
+                          </td>
+                          <td className="px-4 py-2 text-right">
+                            {editavel ? (
+                              <CampoContou
+                                linha={l}
+                                onEditar={(v) => editar(original, v)}
+                                usarEsperado={movimentoNaTela}
+                              />
+                            ) : (
+                              <span className="font-semibold tabular-nums">
+                                {fmt(l.quantidade_b)}
+                              </span>
+                            )}
+                          </td>
+                          <td className="px-4 py-3 text-right">
+                            <Diferenca valor={l.diferenca} />
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+
+            {pronto && paginacao.totalItems > 0 && (
+              <Pagination
+                currentPage={paginacao.currentPage}
+                totalPages={paginacao.totalPages}
+                itemsPerPage={paginacao.itemsPerPage}
+                totalItems={paginacao.totalItems}
+                startIndex={paginacao.startIndex}
+                endIndex={paginacao.endIndex}
+                onPageChange={paginacao.onPageChange}
+                onItemsPerPageChange={paginacao.onItemsPerPageChange}
+                unidade="peças"
               />
             )}
-            {visaoAtiva === 'movimento' ? (
-              <Card>
-                <CardContent className="p-5">
-                  <MovimentoPecaAPeca
-                    linhas={daMarca}
-                    itens={notasVisiveis}
-                    tipo={tipoFluxo}
-                    busca={busca}
-                    nome={nome}
-                    periodo={janela ? `${janela.de}_${janela.ate}` : ''}
-                  />
-                </CardContent>
-              </Card>
-            ) : (
-              <Card>
-                <CardContent className="space-y-4 p-5">
-                  <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <Segmentado<Recorte>
-                        nome="Linhas exibidas"
-                        valor={recorteAtivo}
-                        onValor={setRecorte}
-                        opcoes={[
-                          { valor: 'diferencas', rotulo: `Só diferenças · ${fmt(comDiferenca)}` },
-                          ...(movimentoNaTela && remessasAbertas.length > 0
-                            ? [
-                                {
-                                  valor: 'remessa' as const,
-                                  rotulo: `Remessa a conferir · ${fmt(remessasAbertas.length)}`,
-                                },
-                              ]
-                            : []),
-                          ...(movimentoNaTela && retornosAbertos.length > 0
-                            ? [
-                                {
-                                  valor: 'retorno' as const,
-                                  rotulo: `Retorno ainda na mala · ${fmt(retornosAbertos.length)}`,
-                                },
-                              ]
-                            : []),
-                          { valor: 'tudo', rotulo: `Tudo · ${fmt(daMarca.length)}` },
-                        ]}
-                      />
-                      {atual && <StatusInventarioBadge status={atual.status} />}
-                      {ordem.campo !== 'padrao' && (
-                        <Button variant="ghost" size="sm" onClick={() => onOrdenar('padrao')}>
-                          <RotateCcw className="mr-1.5 h-3.5 w-3.5" aria-hidden="true" />
-                          Ordem original
-                        </Button>
-                      )}
-                    </div>
-                    <div className="flex flex-wrap items-center gap-2">
-                      <Button
-                        variant="outline"
-                        onClick={exportar}
-                        disabled={!pronto || exportando || todas.length === 0}
-                      >
-                        <Download className="mr-1.5 h-4 w-4" />
-                        Excel
-                      </Button>
-                      {atual && (
-                        <DropdownMenu>
-                          <DropdownMenuTrigger asChild>
-                            <Button
-                              variant="outline"
-                              size="icon"
-                              aria-label="Mais ações da contagem"
-                            >
-                              <MoreHorizontal className="h-4 w-4" />
-                            </Button>
-                          </DropdownMenuTrigger>
-                          <DropdownMenuContent align="end">
-                            {atual.status === 'aprovado' && (
-                              <DropdownMenuItem onSelect={() => setRevertendo(true)}>
-                                <Undo2 className="mr-2 h-4 w-4" />
-                                Desfazer aprovação
-                              </DropdownMenuItem>
-                            )}
-                            {/* Juntar contagens em partes e excluir contagem são raros e
-                        destrutivos: continuam na tela completa, que já tem as travas. */}
-                            <DropdownMenuItem asChild>
-                              <Link to={`/conferencia?inventario=${atual.id}`}>
-                                Juntar ou excluir contagens
-                              </Link>
-                            </DropdownMenuItem>
-                          </DropdownMenuContent>
-                        </DropdownMenu>
-                      )}
-                    </div>
-                  </div>
-
-                  {!pronto ? (
-                    <div className="space-y-2">
-                      {carregandoMovimento && (
-                        <p className="text-xs text-muted-foreground">
-                          Buscando remessas, vendas e retornos no ERP…
-                        </p>
-                      )}
-                      <TableSkeleton columns={comMovimento ? 9 : 5} rows={8} />
-                    </div>
-                  ) : paginacao.totalItems === 0 ? (
-                    <div className="flex flex-col items-center gap-3 py-10 text-center">
-                      <Check className="h-11 w-11 text-muted-foreground/50" />
-                      <p className="text-sm text-muted-foreground">
-                        {busca
-                          ? 'Nada encontrado com essa busca.'
-                          : recorteAtivo === 'diferencas'
-                            ? 'Nenhuma diferença. Tudo bateu.'
-                            : 'Nenhuma peça nesta comparação.'}
-                      </p>
-                      {busca ? (
-                        <Button variant="outline" onClick={() => setBusca('')}>
-                          Limpar busca
-                        </Button>
-                      ) : recorteAtivo === 'diferencas' && todas.length > 0 ? (
-                        <Button variant="outline" onClick={() => setRecorte('tudo')}>
-                          Ver tudo
-                        </Button>
-                      ) : null}
-                    </div>
-                  ) : isMobile ? (
-                    <ul className="space-y-2">
-                      {paginacao.paginatedData.map((original) => (
-                        <CartaoLinha
-                          key={original.codigo_auxiliar}
-                          linha={comEdicao(original)}
-                          editada={edicoes[original.codigo_auxiliar] !== undefined}
-                          editavel={editavel}
-                          onEditar={(v) => editar(original, v)}
-                          comMovimento={movimentoNaTela}
-                          rotuloAnterior={rotuloAnterior}
-                          rotuloAtual={rotuloAtual}
-                        />
-                      ))}
-                    </ul>
-                  ) : (
-                    <div className="overflow-hidden rounded-xl border border-border/80">
-                      <table className="w-full text-sm">
-                        <thead className="bg-muted/40 text-xs uppercase tracking-wider">
-                          <tr>
-                            <CabecalhoOrdenavel
-                              rotulo="Produto"
-                              campo="produto"
-                              ordenacao={ordem}
-                              onOrdenar={onOrdenar}
-                            />
-                            <CabecalhoOrdenavel
-                              rotulo={rotuloAnterior}
-                              campo="anterior"
-                              ordenacao={ordem}
-                              onOrdenar={onOrdenar}
-                              alinhamento="right"
-                            />
-                            {movimentoNaTela && (
-                              <>
-                                <CabecalhoOrdenavel
-                                  rotulo="+ Remessa"
-                                  campo="remessa"
-                                  ordenacao={ordem}
-                                  onOrdenar={onOrdenar}
-                                  alinhamento="right"
-                                />
-                                <CabecalhoOrdenavel
-                                  rotulo="− Venda"
-                                  campo="venda"
-                                  ordenacao={ordem}
-                                  onOrdenar={onOrdenar}
-                                  alinhamento="right"
-                                />
-                                <CabecalhoOrdenavel
-                                  rotulo="− Retorno"
-                                  campo="retorno"
-                                  ordenacao={ordem}
-                                  onOrdenar={onOrdenar}
-                                  alinhamento="right"
-                                />
-                                <CabecalhoOrdenavel
-                                  rotulo="= Deveria"
-                                  campo="deveria"
-                                  ordenacao={ordem}
-                                  onOrdenar={onOrdenar}
-                                  alinhamento="right"
-                                />
-                              </>
-                            )}
-                            <CabecalhoOrdenavel
-                              rotulo={rotuloAtual}
-                              campo="contou"
-                              ordenacao={ordem}
-                              onOrdenar={onOrdenar}
-                              alinhamento="right"
-                            />
-                            <CabecalhoOrdenavel
-                              rotulo="Diferença"
-                              campo="diferenca"
-                              ordenacao={ordem}
-                              onOrdenar={onOrdenar}
-                              alinhamento="right"
-                            />
-                          </tr>
-                        </thead>
-                        <tbody>
-                          {paginacao.paginatedData.map((original) => {
-                            const l = comEdicao(original);
-                            const editada = edicoes[l.codigo_auxiliar] !== undefined;
-                            return (
-                              <tr
-                                key={l.codigo_auxiliar}
-                                className={`border-t border-border/60 ${
-                                  editada ? 'bg-info-subtle' : 'hover:bg-muted/30'
-                                }`}
-                              >
-                                <td className="px-4 py-3">
-                                  <p className="font-mono text-xs text-muted-foreground">
-                                    {l.codigo_auxiliar}
-                                  </p>
-                                  <p className="line-clamp-1">{l.nome_produto}</p>
-                                  {l.notas && (
-                                    <p className="text-xs tabular-nums text-muted-foreground">
-                                      {l.notas}
-                                    </p>
-                                  )}
-                                </td>
-                                <td className="px-4 py-3 text-right tabular-nums">
-                                  {fmt(l.quantidade_a)}
-                                </td>
-                                {movimentoNaTela && (
-                                  <>
-                                    <td className="px-4 py-3 text-right tabular-nums text-muted-foreground">
-                                      {l.remessa ? `+${fmt(l.remessa)}` : '·'}
-                                    </td>
-                                    <td className="px-4 py-3 text-right tabular-nums text-muted-foreground">
-                                      {l.venda ? `−${fmt(l.venda)}` : '·'}
-                                    </td>
-                                    <td className="px-4 py-3 text-right tabular-nums text-muted-foreground">
-                                      {l.retorno ? `−${fmt(l.retorno)}` : '·'}
-                                    </td>
-                                    <td className="px-4 py-3 text-right font-semibold tabular-nums">
-                                      {fmt(l.esperado)}
-                                    </td>
-                                  </>
-                                )}
-                                <td className="px-4 py-2 text-right">
-                                  {editavel ? (
-                                    <CampoContou
-                                      linha={l}
-                                      onEditar={(v) => editar(original, v)}
-                                      usarEsperado={movimentoNaTela}
-                                    />
-                                  ) : (
-                                    <span className="font-semibold tabular-nums">
-                                      {fmt(l.quantidade_b)}
-                                    </span>
-                                  )}
-                                </td>
-                                <td className="px-4 py-3 text-right">
-                                  <Diferenca valor={l.diferenca} />
-                                </td>
-                              </tr>
-                            );
-                          })}
-                        </tbody>
-                      </table>
-                    </div>
-                  )}
-
-                  {pronto && paginacao.totalItems > 0 && (
-                    <Pagination
-                      currentPage={paginacao.currentPage}
-                      totalPages={paginacao.totalPages}
-                      itemsPerPage={paginacao.itemsPerPage}
-                      totalItems={paginacao.totalItems}
-                      startIndex={paginacao.startIndex}
-                      endIndex={paginacao.endIndex}
-                      onPageChange={paginacao.onPageChange}
-                      onItemsPerPageChange={paginacao.onItemsPerPageChange}
-                      unidade="peças"
-                    />
-                  )}
-                </CardContent>
-              </Card>
-            )}
-          </>
-        )}
+          </CardContent>
+        </Card>
       </div>
+
+      {/* O espelho da nota clicada na conta: cabeçalho e itens, como o gestor vê no Ciclone.
+          Janela, e não outra página; "Ver estas peças na lista" leva ao fim da página com a
+          lista recortada na nota. */}
+      <Dialog open={!!notaAberta} onOpenChange={(v) => !v && setNotaAberta(null)}>
+        <DialogContent className="max-w-3xl sm:max-w-3xl">
+          {notaAberta && (
+            <EspelhoNota
+              doc={notaAberta}
+              itens={itensDa(notaAberta)}
+              linhaDe={(key) => todasPorChave.get(key)}
+              onVerNaLista={() => {
+                setNotaFiltro(notaAberta);
+                setBusca('');
+                setSelecao(SELECAO_VAZIA);
+                // A nota pode ser só de peças que bateram: em "Falta" viria vazia.
+                setSituacoes([]);
+                setNotaAberta(null);
+                irParaPecas();
+              }}
+            />
+          )}
+        </DialogContent>
+      </Dialog>
+
+      {/* A peça aberta: a conta dela linha por linha e as notas que a mexeram. Janela, e não
+          outra página, para o gestor não perder o lugar na lista. */}
+      <Dialog open={!!pecaAberta} onOpenChange={(v) => !v && setPecaAberta(null)}>
+        <DialogContent className="max-w-lg">
+          {pecaAberta && (
+            <DetalhePeca
+              linha={comEdicao(pecaAberta)}
+              notas={notasDaPeca}
+              comMovimento={movimentoNaTela}
+              rotuloAnterior={partidaVazia ? 'Mala vazia' : `Contou ${rotuloAnterior}`}
+              rotuloAtual={rotuloAtual}
+            />
+          )}
+        </DialogContent>
+      </Dialog>
 
       <Dialog open={devolvendo} onOpenChange={(v) => !ocupado && setDevolvendo(v)}>
         <DialogContent>
@@ -1881,88 +2039,290 @@ export function ConferirContagem({
 
 const MALA_VAZIA = '__mala_vazia__';
 
-/** O número redondo de cada passo do cartão de cima. */
-function NumeroPasso({ children }: { children: React.ReactNode }) {
+/**
+ * Campo de bipe da conferência. O leitor físico emula teclado e manda Enter no fim
+ * (os vendedores e a loja usam um), então o formulário é a captura principal: bipou,
+ * entrou, o campo limpa e continua focado para o próximo.
+ */
+function AdicionarPeca({
+  onAdicionar,
+  desativado,
+}: {
+  onAdicionar: (codigo: string) => Promise<void>;
+  desativado: boolean;
+}) {
+  const [codigo, setCodigo] = useState('');
+  const [buscando, setBuscando] = useState(false);
+  const campo = useRef<HTMLInputElement>(null);
+  const enviar = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const lido = codigo.trim();
+    if (!lido || buscando) return;
+    setBuscando(true);
+    try {
+      await onAdicionar(lido);
+      setCodigo('');
+    } finally {
+      setBuscando(false);
+      campo.current?.focus();
+    }
+  };
   return (
-    <span
-      className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-primary text-xs font-bold text-primary-foreground"
-      aria-hidden="true"
+    <form
+      onSubmit={enviar}
+      className="flex flex-col gap-2 rounded-xl bg-muted/50 p-3 sm:flex-row sm:items-center"
     >
-      {children}
-    </span>
+      <label htmlFor="adicionar-peca" className="text-sm font-medium sm:w-36">
+        Adicionar peça
+      </label>
+      <div className="flex flex-1 gap-2">
+        <Input
+          id="adicionar-peca"
+          ref={campo}
+          value={codigo}
+          onChange={(e) => setCodigo(e.target.value)}
+          placeholder="Bipe ou digite o código"
+          autoComplete="off"
+          disabled={desativado}
+          className="flex-1"
+        />
+        <Button type="submit" variant="outline" disabled={desativado || buscando || !codigo.trim()}>
+          {buscando ? (
+            <Loader2 className="mr-2 h-4 w-4 animate-spin" aria-hidden="true" />
+          ) : (
+            <Plus className="mr-2 h-4 w-4" aria-hidden="true" />
+          )}
+          Adicionar
+        </Button>
+      </div>
+    </form>
   );
 }
 
-/** Uma pergunta do cartão de cima, em coluna; no celular elas se empilham. */
-function Coluna({
-  numero,
-  titulo,
-  primeira,
-  children,
+/**
+ * Ponto de partida padrão da conferência: a contagem imediatamente anterior à conferida
+ * (a lista vem da mais recente para a mais antiga, como em `candidatasAnterior`). Sem
+ * nenhuma anterior, a mala vazia — que cai na 1ª venda por causa do `inicioPor`.
+ */
+function partidaPadrao(
+  contagens: readonly { id: string; data_inventario: string }[],
+  idAtual: string
+): string {
+  const atual = contagens.find((c) => c.id === idAtual);
+  if (!atual) return MALA_VAZIA;
+  return contagens.find((c) => c.data_inventario < atual.data_inventario)?.id ?? MALA_VAZIA;
+}
+
+/** "Nota fiscal 15424", "Nota de entrada 1132", "Pedido 3021 (sem nota)". */
+function tituloDocumento(doc: Documento): string {
+  if (doc.nota.startsWith('Ped.')) return `Pedido ${doc.nota.replace(/^Ped\.\s*/, '')} (sem nota)`;
+  return doc.tipo === 'retorno' ? `Nota de entrada ${doc.nota}` : `Nota fiscal ${doc.nota}`;
+}
+
+/**
+ * O espelho da nota: o cabeçalho que o gestor confere no Ciclone (pedido, cliente, operação)
+ * e os itens com quantidade e valor DA NOTA. Campo que o gateway não mandou some, não vira
+ * traço: o retorno (nota de entrada) não tem pedido nem valor.
+ */
+function EspelhoNota({
+  doc,
+  itens,
+  linhaDe,
+  onVerNaLista,
 }: {
-  numero: number;
-  titulo: string;
-  primeira?: boolean;
-  children: React.ReactNode;
+  doc: Documento;
+  itens: readonly NotaDoMovimento[];
+  linhaDe: (key: string) => LinhaTela | undefined;
+  onVerNaLista: () => void;
 }) {
+  const c = doc.cabecalho;
+  const linhas = [...itens].sort(
+    (a, b) => b.quantidade - a.quantidade || a.key.localeCompare(b.key)
+  );
+  const temValor = linhas.some((n) => n.valor != null);
+  const totalQtd = linhas.reduce((s, n) => s + n.quantidade, 0);
+  const totalValor = linhas.reduce((s, n) => s + (n.valor ?? 0), 0);
+  const campos: [string, string | null | undefined][] = [
+    ['Pedido', doc.pedido != null && !doc.nota.startsWith('Ped.') ? String(doc.pedido) : null],
+    ['Tipo de pedido', c.tipo_pedido],
+    ['Cliente', doc.cliente ? `${doc.cliente}${c.cliente_uf ? ` · ${c.cliente_uf}` : ''}` : null],
+    ['Vendedor', c.vendedor],
+    ['Data', diaLongo(`${doc.data}T12:00:00`)],
+    ['Loja', String(doc.loja)],
+    ['Operação', c.operacao],
+    ['CFOP', c.cfop],
+  ];
   return (
-    <section
-      aria-label={titulo}
-      className={`space-y-2 ${primeira ? 'lg:pr-4' : 'border-t pt-4 lg:border-t-0 lg:px-4 lg:pt-0'}`}
-    >
-      <p className="flex items-center gap-2 text-sm font-semibold">
-        <NumeroPasso>{numero}</NumeroPasso>
-        {titulo}
-      </p>
-      {children}
-    </section>
+    <>
+      <DialogHeader>
+        <DialogTitle className="pr-6 tabular-nums">
+          {tituloDocumento(doc)}
+          {c.serie ? (
+            <span className="font-normal text-muted-foreground"> · série {c.serie}</span>
+          ) : null}
+        </DialogTitle>
+        <DialogDescription title={NOME_CICLONE[doc.tipo]}>
+          {ROTULO_FLUXO[doc.tipo]}
+        </DialogDescription>
+      </DialogHeader>
+
+      <dl className="grid grid-cols-2 gap-x-6 gap-y-3 rounded-xl border border-border/80 p-4 text-sm sm:grid-cols-3">
+        {campos
+          .filter(([, v]) => v)
+          .map(([rotulo, valor]) => (
+            <div key={rotulo} className="min-w-0">
+              <dt className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                {rotulo}
+              </dt>
+              <dd className="mt-0.5 break-words tabular-nums" title={valor ?? undefined}>
+                {valor}
+              </dd>
+            </div>
+          ))}
+      </dl>
+
+      <div className="max-h-[45vh] overflow-auto rounded-xl border border-border/80">
+        <table className="w-full text-sm">
+          <thead className="sticky top-0 bg-muted text-xs uppercase tracking-wider text-muted-foreground">
+            <tr>
+              <th className="px-3 py-2 text-left font-semibold">Item</th>
+              <th className="px-3 py-2 text-right font-semibold">Qtd</th>
+              {temValor && <th className="px-3 py-2 text-right font-semibold">Valor</th>}
+            </tr>
+          </thead>
+          <tbody>
+            {linhas.map((n) => {
+              const l = linhaDe(n.key);
+              return (
+                <tr key={n.key} className="border-t border-border/60">
+                  <td className="px-3 py-2">
+                    <span className="block font-mono text-xs text-muted-foreground">
+                      {l?.codigo_auxiliar ?? n.key}
+                      {l?.marca ? ` · ${l.marca}` : ''}
+                    </span>
+                    <span className="line-clamp-1">{l?.nome_produto ?? '—'}</span>
+                  </td>
+                  <td className="px-3 py-2 text-right font-semibold tabular-nums">
+                    {fmt(n.quantidade)}
+                  </td>
+                  {temValor && (
+                    <td className="px-3 py-2 text-right tabular-nums">
+                      {n.valor != null ? reaisNota(n.valor) : ''}
+                    </td>
+                  )}
+                </tr>
+              );
+            })}
+          </tbody>
+          <tfoot>
+            <tr className="border-t-2 border-border bg-muted/40 font-semibold">
+              <td className="px-3 py-2">Total · {pecas(linhas.length)}</td>
+              <td className="px-3 py-2 text-right tabular-nums">{fmt(totalQtd)}</td>
+              {temValor && (
+                <td className="px-3 py-2 text-right tabular-nums">{reaisNota(totalValor)}</td>
+              )}
+            </tr>
+          </tfoot>
+        </table>
+      </div>
+
+      <DialogFooter>
+        <Button onClick={onVerNaLista}>
+          Ver estas peças na lista
+          <ArrowRight className="ml-2 h-4 w-4" />
+        </Button>
+      </DialogFooter>
+    </>
   );
 }
 
-/** Uma resposta: título e uma linha do que ela faz, com o círculo de "escolhida". */
-function Opcao({
-  marcada,
-  onClick,
-  titulo,
-  detalhe,
-  extra,
-  desabilitada,
+/**
+ * A situação da peça na conta, em caixas de marcar: o mesmo desenho do `FiltroCategorias`
+ * para os dois menus lerem como um par. Cada opção diz peças E unidades — as unidades são
+ * as da conta lá em cima, e é por elas que o gestor confere que os números batem.
+ */
+function FiltroSituacao({
+  oferecidas,
+  marcadas,
+  contagem,
+  onMarcadas,
 }: {
-  marcada: boolean;
-  onClick: () => void;
-  titulo: string;
-  detalhe?: string;
-  extra?: React.ReactNode;
-  desabilitada?: boolean;
+  oferecidas: readonly Situacao[];
+  marcadas: readonly Situacao[];
+  /** `null` enquanto a conta carrega: número sem conta pronta seria mentira. */
+  contagem: Record<Situacao, { pecas: number; unidades: number }> | null;
+  onMarcadas: (s: readonly Situacao[]) => void;
 }) {
+  const resumo =
+    marcadas.length === 0
+      ? 'Todas'
+      : marcadas.length <= 2
+        ? marcadas.map((x) => ROTULO_SITUACAO[x]).join(', ')
+        : `${marcadas.length} marcadas`;
   return (
-    <button
-      type="button"
-      aria-pressed={marcada}
-      disabled={desabilitada}
-      onClick={onClick}
-      className={`flex w-full items-start gap-2.5 rounded-xl border px-3 py-2 text-left transition-colors disabled:pointer-events-none disabled:opacity-50 ${
-        marcada
-          ? 'border-primary bg-primary/5'
-          : 'border-border/80 hover:border-primary/40 hover:bg-accent/60'
-      }`}
-    >
-      <span
-        className={`mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded-full border-2 ${
-          marcada ? 'border-primary' : 'border-muted-foreground/40'
-        }`}
-        aria-hidden="true"
-      >
-        {marcada && <span className="h-2 w-2 rounded-full bg-primary" />}
-      </span>
-      <span className="min-w-0 flex-1">
-        <span className="flex flex-wrap items-center gap-2">
-          <span className="text-sm font-semibold tabular-nums">{titulo}</span>
-          {extra}
-        </span>
-        {detalhe && <span className="block text-xs text-muted-foreground">{detalhe}</span>}
-      </span>
-    </button>
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button
+          variant="outline"
+          aria-label={`Situação: ${resumo}`}
+          className="w-full justify-between font-normal sm:w-56 border-primary/60"
+        >
+          <span className="truncate">
+            <span className="text-muted-foreground">Situação: </span>
+            {resumo}
+          </span>
+          <ChevronDown className="ml-2 h-4 w-4 shrink-0 opacity-50" aria-hidden="true" />
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="start" className="w-80">
+        <DropdownMenuItem onSelect={() => onMarcadas([])}>Todas as peças</DropdownMenuItem>
+        <DropdownMenuSeparator />
+        {oferecidas.map((x) => (
+          <DropdownMenuCheckboxItem
+            key={x}
+            checked={marcadas.includes(x)}
+            // Sem isto o menu fecha a cada caixa marcada.
+            onSelect={(e) => e.preventDefault()}
+            onCheckedChange={(ligado) =>
+              onMarcadas(ligado ? [...marcadas, x] : marcadas.filter((m) => m !== x))
+            }
+          >
+            <span className="min-w-0 truncate">{ROTULO_SITUACAO[x]}</span>
+            {contagem && (
+              <span className="ml-auto pl-3 tabular-nums text-muted-foreground">
+                {fmt(contagem[x].pecas)} pçs | {fmt(contagem[x].unidades)} und
+              </span>
+            )}
+          </DropdownMenuCheckboxItem>
+        ))}
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
+
+/** Ações raras da contagem, fora do caminho: desfazer aprovação, juntar ou excluir. */
+function MaisAcoes({ atual, onDesfazer }: { atual: InventarioOpcao; onDesfazer: () => void }) {
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button variant="outline" size="icon" aria-label="Mais ações da contagem">
+          <MoreHorizontal className="h-4 w-4" />
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end">
+        {atual.status === 'aprovado' && (
+          <DropdownMenuItem onSelect={onDesfazer}>
+            <Undo2 className="mr-2 h-4 w-4" />
+            Desfazer aprovação
+          </DropdownMenuItem>
+        )}
+        {/* Juntar contagens em partes e excluir contagem são raros e destrutivos:
+            continuam na tela completa, que já tem as travas. */}
+        <DropdownMenuItem asChild>
+          <Link to={`/conferencia?inventario=${atual.id}`}>Juntar ou excluir contagens</Link>
+        </DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
   );
 }
 
@@ -2011,6 +2371,134 @@ function SeletorContagem({
         {comMalaVazia && <SelectItem value={MALA_VAZIA}>Mala vazia (começa do zero)</SelectItem>}
       </SelectContent>
     </Select>
+  );
+}
+
+/** Código e nome da peça; o clique abre a conta dela. */
+function BotaoPeca({ linha: l, onAbrir }: { linha: LinhaTela; onAbrir: () => void }) {
+  return (
+    <button
+      type="button"
+      onClick={onAbrir}
+      className="block max-w-full text-left hover:text-primary"
+      aria-label={`Ver a conta e as notas de ${l.codigo_auxiliar}`}
+    >
+      <span className="block font-mono text-xs text-muted-foreground">
+        {l.codigo_auxiliar}
+        {l.marca ? ` · ${l.marca}` : ''}
+      </span>
+      <span className="line-clamp-1 underline-offset-2 hover:underline">{l.nome_produto}</span>
+    </button>
+  );
+}
+
+/** A janela da peça: a conta dela, do jeito que o gerente faria no papel, e as notas. */
+function DetalhePeca({
+  linha: l,
+  notas,
+  comMovimento,
+  rotuloAnterior,
+  rotuloAtual,
+}: {
+  linha: LinhaTela;
+  notas: readonly NotaDoMovimento[];
+  comMovimento: boolean;
+  rotuloAnterior: string;
+  rotuloAtual: string;
+}) {
+  const passos: {
+    sinal: string;
+    rotulo: string;
+    valor: number;
+    forte?: boolean;
+    dica?: string;
+  }[] = [
+    { sinal: '', rotulo: rotuloAnterior, valor: l.quantidade_a },
+    ...(comMovimento
+      ? [
+          {
+            sinal: '+',
+            rotulo: ROTULO_FLUXO.remessa,
+            valor: l.remessa,
+            dica: NOME_CICLONE.remessa,
+          },
+          { sinal: '−', rotulo: ROTULO_FLUXO.venda, valor: l.venda, dica: NOME_CICLONE.venda },
+          {
+            sinal: '−',
+            rotulo: ROTULO_FLUXO.retorno,
+            valor: l.retorno,
+            dica: NOME_CICLONE.retorno,
+          },
+          { sinal: '=', rotulo: 'Deveria ter', valor: l.esperado, forte: true },
+        ]
+      : []),
+    { sinal: '', rotulo: `Contou ${rotuloAtual}`, valor: l.quantidade_b, forte: true },
+  ];
+  return (
+    <>
+      <DialogHeader>
+        <DialogTitle className="pr-6">{l.nome_produto}</DialogTitle>
+        <DialogDescription className="font-mono">
+          {l.codigo_auxiliar}
+          {l.marca ? ` · ${l.marca}` : ''}
+        </DialogDescription>
+      </DialogHeader>
+      <table className="w-full text-sm">
+        <tbody>
+          {passos.map((p) => (
+            <tr key={p.rotulo} className="border-b border-border/60">
+              <td className="w-8 py-2 font-mono text-muted-foreground">{p.sinal}</td>
+              <td className={`py-2 ${p.forte ? 'font-semibold' : ''}`} title={p.dica}>
+                {p.rotulo}
+              </td>
+              <td className={`py-2 text-right tabular-nums ${p.forte ? 'font-semibold' : ''}`}>
+                {fmt(p.valor)}
+              </td>
+            </tr>
+          ))}
+          <tr>
+            <td className="w-8 py-2" />
+            <td className="py-2 font-semibold">Diferença</td>
+            <td className="py-2 text-right">
+              <Diferenca valor={l.diferenca} />
+            </td>
+          </tr>
+        </tbody>
+      </table>
+      {comMovimento && (
+        <div className="space-y-2">
+          <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+            Notas no período
+          </p>
+          {notas.length === 0 ? (
+            <p className="text-sm text-muted-foreground">Nenhuma nota mexeu nesta peça.</p>
+          ) : (
+            <ul className="max-h-64 divide-y divide-border/60 overflow-y-auto rounded-xl border border-border/80 text-sm">
+              {notas.map((n) => (
+                <li
+                  key={`${n.tipo}-${n.loja}-${n.nota}`}
+                  className="flex items-center justify-between gap-3 px-3 py-2"
+                >
+                  <span className="min-w-0">
+                    <span className="font-medium" title={NOME_CICLONE[n.tipo]}>
+                      {ROTULO_FLUXO[n.tipo]}
+                    </span>{' '}
+                    <span className="tabular-nums text-muted-foreground">
+                      · {n.nota.startsWith('Ped.') ? n.nota : `Nota ${n.nota}`} ·{' '}
+                      {diaDaNota(n.data)}
+                    </span>
+                  </span>
+                  <span className="shrink-0 font-semibold tabular-nums">
+                    {n.tipo === 'remessa' ? '+' : '−'}
+                    {fmt(n.quantidade)}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
+    </>
   );
 }
 
@@ -2077,60 +2565,21 @@ function Diferenca({ valor }: { valor: number }) {
   );
 }
 
-function Numero({
-  rotulo,
-  valor,
-  apoio,
-  tom,
-}: {
-  rotulo: string;
-  /** `null` enquanto carrega — vira skeleton, não "…" nem zero. */
-  valor: string | null;
-  apoio?: string;
-  tom?: 'falta' | 'sobra';
-}) {
-  const cor =
-    tom === 'falta' ? 'text-destructive-strong' : tom === 'sobra' ? 'text-warning-strong' : '';
-  // Sem moldura própria: os quatro moram juntos no cartão da resposta.
-  return (
-    <div className="min-w-0">
-      <p className="truncate text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-        {rotulo}
-      </p>
-      {valor === null ? (
-        <div className="mt-2 space-y-2">
-          <div className="h-7 w-20 animate-pulse rounded-lg bg-muted" />
-          <div className="h-3 w-32 animate-pulse rounded bg-muted" />
-        </div>
-      ) : (
-        <>
-          <p className={`mt-1 text-3xl font-extrabold tabular-nums tracking-tight ${cor}`}>
-            {valor}
-          </p>
-          {apoio && <p className="mt-1 text-xs text-muted-foreground">{apoio}</p>}
-        </>
-      )}
-    </div>
-  );
-}
-
-/** A mesma linha no celular: a conta numa frase, a diferença à direita. */
+/** A mesma linha no celular: deveria × contou numa frase, a diferença à direita. */
 function CartaoLinha({
   linha: l,
   editada,
   editavel,
   onEditar,
+  onAbrir,
   comMovimento,
-  rotuloAnterior,
-  rotuloAtual,
 }: {
   linha: LinhaTela;
   editada: boolean;
   editavel: boolean;
   onEditar: (v: number) => void;
+  onAbrir: () => void;
   comMovimento: boolean;
-  rotuloAnterior: string;
-  rotuloAtual: string;
 }) {
   return (
     <li
@@ -2138,22 +2587,12 @@ function CartaoLinha({
     >
       <div className="flex items-center justify-between gap-3">
         <div className="min-w-0">
-          <p className="font-mono text-xs text-muted-foreground">{l.codigo_auxiliar}</p>
-          <p className="line-clamp-1 text-sm">{l.nome_produto}</p>
-          {l.notas && <p className="text-xs tabular-nums text-muted-foreground">{l.notas}</p>}
+          <BotaoPeca linha={l} onAbrir={onAbrir} />
           <p className="mt-1 text-xs tabular-nums text-muted-foreground">
-            {rotuloAnterior}: {fmt(l.quantidade_a)}
-            {comMovimento && (
-              <>
-                {l.remessa ? ` +${fmt(l.remessa)}` : ''}
-                {l.venda ? ` −${fmt(l.venda)}` : ''}
-                {l.retorno ? ` −${fmt(l.retorno)} (retorno)` : ''} → deveria {fmt(l.esperado)}
-              </>
-            )}
+            {comMovimento ? 'Deveria ter' : 'Tinha'} {fmt(l.esperado)}
             {!editavel && (
               <>
-                {' · '}
-                {rotuloAtual}:{' '}
+                {' · contou '}
                 <span className="font-semibold text-foreground">{fmt(l.quantidade_b)}</span>
               </>
             )}
@@ -2163,7 +2602,7 @@ function CartaoLinha({
       </div>
       {editavel && (
         <div className="flex items-center justify-between gap-2 border-t border-border/60 pt-2">
-          <span className="text-xs font-semibold text-muted-foreground">Contou {rotuloAtual}</span>
+          <span className="text-xs font-semibold text-muted-foreground">Contou</span>
           <CampoContou linha={l} onEditar={onEditar} usarEsperado={comMovimento} />
         </div>
       )}

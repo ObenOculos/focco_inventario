@@ -11,8 +11,17 @@ import {
 import type { NotaDoMovimento } from '@/hooks/useConsultaErpQuery';
 import { categoriaDa, SEM_CATEGORIA, type ComCategorias } from '@/lib/categoriasProduto';
 import { normalizarCodigoErp } from '@/lib/codigoErp';
-import { ROTULO_FLUXO, type FiltroTipo, type TipoFluxo } from '@/lib/fluxoMala';
+import { NOME_CICLONE, ROTULO_FLUXO, type FiltroTipo, type TipoFluxo } from '@/lib/fluxoMala';
 import { diaComAno } from '@/lib/notasMala';
+import { Segmentado } from '@/components/comparativo/Segmentado';
+
+/**
+ * Leitura da conta: unidades (a quantidade) ou peças (quantos produtos distintos a linha
+ * toca). Pedido do Erick, 15/12/2026 — as duas juntas na tabela confundiam; um seletor
+ * deixa uma de cada vez, sempre com o sufixo ("2.000 und", "145 pçs") para não haver
+ * dúvida de qual se está lendo.
+ */
+type Leitura = 'und' | 'pcs';
 
 /**
  * A conta da mala como uma DRE: uma linha por passo, com o sinal na frente, o total e uma
@@ -20,7 +29,7 @@ import { diaComAno } from '@/lib/notasMala';
  *
  *   (=) Tinha em 11/09
  *   (+) Remessa          ▸ abre as notas de remessa
- *   (−) Vendida          ▸ abre as notas de venda
+ *   (−) Venda mala       ▸ abre as notas de venda
  *   (−) Retorno          ▸ abre as notas de retorno
  *   (=) Deveria ter
  *       Contou em 02/12
@@ -58,13 +67,20 @@ const somar = (v: Valores, marca: string, n: number) => {
   v.marca.set(marca, (v.marca.get(marca) ?? 0) + n);
 };
 
-interface Documento {
+/** Um documento da conta: a nota (ou o pedido sem nota) e o que ele mexeu, por marca. */
+export interface Documento {
   chave: string;
   tipo: TipoFluxo;
   nota: string;
   loja: number;
   data: string;
+  pedido: number | null;
+  cliente: string | null;
+  /** Uma linha da nota, para o cabeçalho do espelho (operação, CFOP, vendedor…). */
+  cabecalho: NotaDoMovimento;
   valores: Valores;
+  /** Quantos itens distintos a nota tem, por marca: a leitura "Peças" da conta. */
+  pecas: Valores;
 }
 
 type Expansivel = TipoFluxo | 'diferenca';
@@ -78,7 +94,7 @@ export function DreDaMala({
   partidaVazia,
   retornoForaDaConta = false,
   tipo,
-  marcaAtiva,
+  marcasAtivas,
   onMarca,
   onDocumento,
 }: {
@@ -93,11 +109,13 @@ export function DreDaMala({
   retornoForaDaConta?: boolean;
   /** Filtro "Movimento" da página: deixa só aquela linha aberta. */
   tipo: FiltroTipo;
-  marcaAtiva: string | null;
+  marcasAtivas: readonly string[];
   onMarca: (marca: string) => void;
-  onDocumento: (numero: string) => void;
+  /** Clique numa nota: a página abre a nota com as peças dela. */
+  onDocumento: (doc: Documento) => void;
 }) {
   const [abertas, setAbertas] = useState<ReadonlySet<Expansivel>>(new Set());
+  const [leitura, setLeitura] = useState<Leitura>('und');
   const alternar = (e: Expansivel) =>
     setAbertas((atual) => {
       const nova = new Set(atual);
@@ -108,7 +126,7 @@ export function DreDaMala({
   const aberta = (e: Expansivel) => abertas.has(e) || (e !== 'diferenca' && tipo === e);
 
   const d = useMemo(() => {
-    const v = {
+    const zerado = () => ({
       tinha: novo(),
       remessa: novo(),
       venda: novo(),
@@ -121,7 +139,13 @@ export function DreDaMala({
       valorFalta: novo(),
       bateu: novo(),
       pecas: novo(),
-    };
+    });
+    const v = zerado();
+    // Em peças, cada linha conta 1 onde o número dela não é zero. A soma da conta
+    // (tinha + remessa − venda) só fecha em unidades; em peças cada linha responde
+    // "quantos produtos mexeram aqui".
+    const p = zerado();
+    const um = (n: number) => (n !== 0 ? 1 : 0);
     const marcaDe = new Map<string, string>();
     for (const l of linhas) {
       const m = categoriaDa(l, 'marca');
@@ -139,7 +163,20 @@ export function DreDaMala({
       somar(v.valorFalta, m, dif < 0 ? -dif * l.valor_unitario : 0);
       somar(v.bateu, m, dif === 0 ? 1 : 0);
       somar(v.pecas, m, 1);
+      somar(p.tinha, m, um(l.quantidade_a));
+      somar(p.remessa, m, um(l.remessa));
+      somar(p.venda, m, um(l.venda));
+      somar(p.retorno, m, um(l.retorno));
+      somar(p.deveria, m, um(l.esperado));
+      somar(p.contou, m, um(l.quantidade_b));
+      // Em peças não há sinal que some: a diferença é quantas peças divergem.
+      somar(p.diferenca, m, um(dif));
+      somar(p.faltam, m, dif < 0 ? 1 : 0);
+      somar(p.sobram, m, dif > 0 ? 1 : 0);
     }
+    p.valorFalta = v.valorFalta;
+    p.bateu = v.bateu;
+    p.pecas = v.pecas;
     // A maior marca primeiro; "sem cadastro" sempre no fim.
     const marcas = [...v.deveria.marca.keys()]
       .concat([...v.contou.marca.keys()].filter((m) => !v.deveria.marca.has(m)))
@@ -160,27 +197,38 @@ export function DreDaMala({
         nota: n.nota,
         loja: n.loja,
         data: n.data,
+        pedido: n.pedido ?? null,
+        cliente: n.cliente ?? null,
+        cabecalho: n,
         valores: novo(),
+        pecas: novo(),
       };
-      somar(doc.valores, marcaDe.get(n.key) ?? SEM_CATEGORIA, n.quantidade);
+      const marcaN = marcaDe.get(n.key) ?? SEM_CATEGORIA;
+      somar(doc.valores, marcaN, n.quantidade);
+      somar(doc.pecas, marcaN, 1);
       docs.set(chave, doc);
     }
     const documentos = [...docs.values()].sort(
       (a, b) =>
         a.data.localeCompare(b.data) || a.nota.localeCompare(b.nota, 'pt-BR', { numeric: true })
     );
-    return { v, marcas, documentos };
+    return { v, p, marcas, documentos };
   }, [linhas, itens]);
 
-  const { v, marcas, documentos } = d;
+  const { marcas, documentos } = d;
+  const emPecas = leitura === 'pcs';
+  const v = emPecas ? d.p : d.v;
+  /** "2.000 und" / "145 pçs": o número nunca aparece sem dizer o que conta. */
+  const qtd = (n: number) => `${fmt(n)} ${emPecas ? 'pçs' : 'und'}`;
+  const qtdSinal = (n: number) => (emPecas ? qtd(n) : `${n > 0 ? '+' : ''}${qtd(n)}`);
   const docsDe = (t: TipoFluxo) => documentos.filter((x) => x.tipo === t);
   /** Tipo cujos documentos não somam o que está na conta: a lista de notas não veio inteira. */
   const descasados = comMovimento
-    ? TIPOS.filter((t) => docsDe(t).reduce((s, x) => s + x.valores.total, 0) !== v[t].total)
+    ? TIPOS.filter((t) => docsDe(t).reduce((s, x) => s + x.valores.total, 0) !== d.v[t].total)
     : [];
 
   const colunas = marcas.length + 2;
-  const ctx: Ctx = { marcas, marcaAtiva, aberta, alternar };
+  const ctx: Ctx = { marcas, marcasAtivas, aberta, alternar, qtd, semSinal: emPecas };
   const documentosDe = (t: TipoFluxo) => {
     const lista = docsDe(t);
     if (lista.length === 0)
@@ -196,14 +244,27 @@ export function DreDaMala({
       <Sublinha
         ctx={ctx}
         key={x.chave}
-        valores={x.valores}
-        onClick={() => onDocumento(x.nota)}
+        valores={emPecas ? x.pecas : x.valores}
         rotulo={
-          <span className="tabular-nums">
-            <span className="font-medium text-foreground hover:underline">{documento(x.nota)}</span>
-            {' · '}
-            {diaComAno(x.data)} · Loja {x.loja}
-          </span>
+          // Nota, pedido e cliente: é por esses três que o gestor acha o documento no
+          // Ciclone (pedido do Erick, 15/12/2026). Pedido sem nota já É o pedido.
+          <button
+            type="button"
+            onClick={() => onDocumento(x)}
+            className="flex flex-wrap items-baseline gap-x-1.5 text-left tabular-nums hover:text-primary"
+            aria-label={`Abrir ${documento(x.nota)}`}
+          >
+            <span className="font-medium text-foreground underline-offset-2 hover:underline">
+              {documento(x.nota)}
+            </span>
+            {x.pedido !== null && !x.nota.startsWith('Ped.') && <span>· Ped. {x.pedido}</span>}
+            {x.cliente && (
+              <span className="max-w-[18rem] truncate text-foreground/80">· {x.cliente}</span>
+            )}
+            <span>
+              · {diaComAno(x.data)} · Loja {x.loja}
+            </span>
+          </button>
         }
       />
     ));
@@ -224,6 +285,18 @@ export function DreDaMala({
 
   return (
     <div className="space-y-3">
+      <div className="flex justify-end">
+        <Segmentado<Leitura>
+          nome="Ler a conta em"
+          valor={leitura}
+          onValor={setLeitura}
+          tamanho="sm"
+          opcoes={[
+            { valor: 'und', rotulo: 'Unidades' },
+            { valor: 'pcs', rotulo: 'Peças' },
+          ]}
+        />
+      </div>
       {descasados.length > 0 && (
         <p className="flex items-start gap-2 rounded-xl bg-warning-subtle p-3 text-sm text-warning-strong">
           <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
@@ -238,16 +311,16 @@ export function DreDaMala({
           <TableHeader>
             <TableRow>
               <TableHead className="w-12" />
-              <TableHead>Unidades</TableHead>
+              <TableHead>{emPecas ? 'Peças' : 'Unidades'}</TableHead>
               <TableHead className="text-right">Total</TableHead>
               {marcas.map((m) => (
                 <TableHead key={m} className="text-right">
                   <button
                     type="button"
                     onClick={() => onMarca(m)}
-                    aria-pressed={marcaAtiva === m}
+                    aria-pressed={marcasAtivas.includes(m)}
                     className={`hover:text-primary hover:underline ${
-                      marcaAtiva === m ? 'font-bold text-primary' : ''
+                      marcasAtivas.includes(m) ? 'font-bold text-primary' : ''
                     }`}
                   >
                     {m}
@@ -270,7 +343,8 @@ export function DreDaMala({
                     <Linha
                       ctx={ctx}
                       sinal=""
-                      rotulo="Retorno · fora da conta (escolhido no passo 3)"
+                      rotulo={`${ROTULO_FLUXO.retorno} · fora da conta (em "Mudar a conta")`}
+                      titulo={NOME_CICLONE.retorno}
                       valores={v.retorno}
                     />
                   ) : (
@@ -282,6 +356,7 @@ export function DreDaMala({
                       }`}
                       valores={v[t]}
                       expansivel={t}
+                      titulo={NOME_CICLONE[t]}
                     />
                   )}
                   {aberta(t) && !(t === 'retorno' && retornoForaDaConta) && documentosDe(t)}
@@ -300,12 +375,22 @@ export function DreDaMala({
             <Linha
               ctx={ctx}
               sinal="(=)"
-              rotulo={comMovimento ? 'Diferença (contou − deveria)' : 'Diferença (contou − tinha)'}
+              rotulo={
+                emPecas
+                  ? 'Diferença · peças que não bateram'
+                  : comMovimento
+                    ? 'Diferença (contou − deveria)'
+                    : 'Diferença (contou − tinha)'
+              }
               valores={v.diferenca}
               forte
               expansivel="diferenca"
-              formato={comSinal}
-              tom={tomDif}
+              formato={qtdSinal}
+              tom={
+                emPecas
+                  ? (n) => (n > 0 ? 'text-destructive-strong' : 'text-success-strong')
+                  : tomDif
+              }
             />
             {aberta('diferenca') && (
               <>
@@ -331,16 +416,21 @@ export function DreDaMala({
         </Table>
       </div>
       <p className="text-xs text-muted-foreground">
-        Clique em Remessa, Vendida, Retorno ou Diferença para abrir a linha; numa nota para ver as
-        peças dela; no nome da marca para filtrar a página.
+        Clique em {ROTULO_FLUXO.remessa}, {ROTULO_FLUXO.venda}, {ROTULO_FLUXO.retorno} ou Diferença
+        para abrir a linha; numa nota para ver as peças dela; no nome da marca para filtrar a
+        página.
       </p>
     </div>
   );
 }
 
 interface Ctx {
+  /** Formato padrão das quantidades: com o sufixo da leitura escolhida. */
+  qtd: (n: number) => string;
+  /** Em peças a conta não fecha por soma (a mesma peça vem na remessa e na venda): sem (+)(−). */
+  semSinal: boolean;
   marcas: readonly string[];
-  marcaAtiva: string | null;
+  marcasAtivas: readonly string[];
   aberta: (e: Expansivel) => boolean;
   alternar: (e: Expansivel) => void;
 }
@@ -353,7 +443,7 @@ const tomDif = (n: number) =>
 function Valores({
   ctx,
   valores: x,
-  formato = fmt,
+  formato,
   tom,
   zeroVale = false,
 }: {
@@ -364,9 +454,10 @@ function Valores({
   /** Zero é um valor (0% bateu); "—" só para a marca que não tem o número. */
   zeroVale?: boolean;
 }) {
+  const f = formato ?? ctx.qtd;
   return (
     <>
-      <TableCell className={`${CELULA} ${tom?.(x.total) ?? ''}`}>{formato(x.total)}</TableCell>
+      <TableCell className={`${CELULA} ${tom?.(x.total) ?? ''}`}>{f(x.total)}</TableCell>
       {ctx.marcas.map((m) => {
         const n = x.marca.get(m) ?? 0;
         const vazio = zeroVale ? !x.marca.has(m) : n === 0;
@@ -374,10 +465,10 @@ function Valores({
           <TableCell
             key={m}
             className={`${CELULA} ${vazio ? 'text-muted-foreground/60' : (tom?.(n) ?? '')} ${
-              ctx.marcaAtiva === m ? 'bg-primary/5' : ''
+              ctx.marcasAtivas.includes(m) ? 'bg-primary/5' : ''
             }`}
           >
-            {vazio ? '—' : formato(n)}
+            {vazio ? '—' : f(n)}
           </TableCell>
         );
       })}
@@ -390,6 +481,7 @@ function Linha({
   ctx,
   sinal,
   rotulo,
+  titulo,
   valores,
   forte,
   expansivel,
@@ -401,6 +493,8 @@ function Linha({
   zeroVale?: boolean;
   sinal: string;
   rotulo: string;
+  /** Dica ao passar o mouse: o nome por extenso no Ciclone. */
+  titulo?: string;
   valores: Valores;
   forte?: boolean;
   expansivel?: Expansivel;
@@ -412,7 +506,7 @@ function Linha({
   return (
     <TableRow className={forte ? 'bg-muted/40 font-semibold hover:bg-muted/40' : undefined}>
       <TableCell className="w-12 text-center font-mono text-sm text-muted-foreground">
-        {sinal}
+        {ctx.semSinal ? '' : sinal}
       </TableCell>
       <TableCell className={forte ? 'font-semibold' : undefined}>
         {expansivel ? (
@@ -421,12 +515,15 @@ function Linha({
             aria-expanded={estaAberta}
             onClick={() => ctx.alternar(expansivel)}
             className="flex items-center gap-1.5 text-left hover:text-primary"
+            title={titulo}
           >
             <Icone className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />
             {rotulo}
           </button>
         ) : (
-          <span className="pl-5">{rotulo}</span>
+          <span className="pl-5" title={titulo}>
+            {rotulo}
+          </span>
         )}
       </TableCell>
       <Valores ctx={ctx} valores={valores} formato={formato} tom={tom} zeroVale={zeroVale} />

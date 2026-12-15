@@ -103,5 +103,7 @@ export function pedidosComoNotas(
       nota: rotuloPedido(i.pedido),
       data: i.emissao.slice(0, 10),
       quantidade: i.quantidade,
+      pedido: i.pedido,
+      cliente: i.cliente_nome || null,
     }));
 }

@@ -28,6 +28,10 @@ const COR = {
   invBZebraEscura: 'FFC4AEDE',
   dif: 'FF404040',
   difAlerta: 'FFFFD6D6',
+  /** Sobra: amarelo claro, para não se confundir com a falta (que custa). */
+  difSobra: 'FFFFF2CC',
+  titulo: 'FF1F2937',
+  subtitulo: 'FF6B7280',
   difZebraClara: 'FFEFEFEF',
   difZebraEscura: 'FFE4E4E4',
   branco: 'FFFFFFFF',
@@ -63,7 +67,14 @@ export interface LinhaExportacao {
   esperado: number;
   quantidade_b: number;
   diferenca: number;
+  /** Retorno de remessa — só quando `comRetorno`. */
+  retorno?: number;
+  /** As notas da peça em texto ("NF 15424 +2 · …") — só quando `comNotas`. */
+  notas?: string;
 }
+
+/** Chaves que viram coluna. `situacao` e `difValor` são derivadas da linha. */
+type ChaveColuna = keyof LinhaExportacao | 'situacao' | 'difValor';
 
 /** Janela de busca de um movimento, em ISO (`2026-03-16`). */
 export interface Janela {
@@ -94,6 +105,22 @@ export interface OpcoesExportacao {
    */
   janelaRemessa?: Janela | null;
   janelaVenda?: Janela | null;
+  /** Coluna de retorno na banda de movimento (a conta da mala desconta o retorno). */
+  comRetorno?: boolean;
+  /** Coluna com as notas de cada peça, no fim da banda de movimento. */
+  comNotas?: boolean;
+  /** Substitui o título da banda B ("Contagem 11/12/2026 (com correções não salvas)"). */
+  tituloBandaB?: string;
+  /** Troca o cabeçalho de colunas — a mala usa os nomes do Ciclone (`ROTULO_FLUXO`). */
+  titulos?: Partial<Record<ChaveColuna, string>>;
+  /**
+   * Faixa de título acima da tabela: o que é o arquivo e de quem. A planilha é lida
+   * longe da tela; sem isto o nome do arquivo seria a única pista. Não quebra o filtro:
+   * o filtro automático fica preso à linha de cabeçalho, não à linha 1.
+   */
+  titulo?: string;
+  subtitulo?: string;
+  nomeAba?: string;
   nomeArquivo: string;
 }
 
@@ -109,11 +136,16 @@ const dataBr = (iso: string) => {
  * separa quando divergem — é a informação que evita alguém ler a planilha
  * supondo um período único.
  */
-function rotuloMovimento(remessa?: Janela | null, venda?: Janela | null): string {
+function rotuloMovimento(
+  remessa?: Janela | null,
+  venda?: Janela | null,
+  comRetorno = false
+): string {
   const iguais =
     remessa && venda && remessa.de === venda.de && remessa.ate === venda.ate;
   if (iguais) {
-    return `Movimento — Remessa e Venda ${dataBr(remessa.de)} a ${dataBr(remessa.ate)}`;
+    const oQue = comRetorno ? 'Remessa, Venda e Retorno' : 'Remessa e Venda';
+    return `Movimento — ${oQue} ${dataBr(remessa.de)} a ${dataBr(remessa.ate)}`;
   }
   const partes: string[] = [];
   if (remessa) partes.push(`Remessa ${dataBr(remessa.de)} a ${dataBr(remessa.ate)}`);
@@ -124,12 +156,20 @@ function rotuloMovimento(remessa?: Janela | null, venda?: Janela | null): string
 export async function exportarComparativoExcel(op: OpcoesExportacao): Promise<void> {
   const ExcelJS = await import('exceljs');
   const wb = new ExcelJS.Workbook();
-  const ws = wb.addWorksheet('Comparativo');
+  const ws = wb.addWorksheet(op.nomeAba ?? 'Comparativo', {
+    // Impressão pronta: deitada e numa página de largura — quem imprime para conferir
+    // à mão não precisa configurar nada.
+    pageSetup: { orientation: 'landscape', fitToPage: true, fitToWidth: 1, fitToHeight: 0 },
+  });
+  /** Linhas de título acima das bandas (0 sem título). Tudo abaixo desloca junto. */
+  const T = op.titulo ? (op.subtitulo ? 3 : 2) : 0;
+  const rBanda = T + 1;
+  const rCab = T + 2;
 
   // Colunas montadas conforme o que está ligado — a banda de movimento só existe
   // quando há movimento, e cada uma das duas colunas segue o seu toggle.
   const colunas: {
-    chave: keyof LinhaExportacao | 'nada';
+    chave: ChaveColuna;
     titulo: string;
     banda: string;
     /** Largura da coluna; as numéricas usam a padrão. */
@@ -151,12 +191,18 @@ export async function exportarComparativoExcel(op: OpcoesExportacao): Promise<vo
   if (op.comMovimentos) {
     if (op.comRemessas) colunas.push({ chave: 'remessa', titulo: 'Remessa', banda: 'mov' });
     if (op.comVendas) colunas.push({ chave: 'venda', titulo: 'Venda', banda: 'mov' });
+    if (op.comRetorno) colunas.push({ chave: 'retorno', titulo: 'Retorno', banda: 'mov' });
     colunas.push({ chave: 'esperado', titulo: 'Qtd Esperada', banda: 'mov' });
+    if (op.comNotas) colunas.push({ chave: 'notas', titulo: 'Notas', banda: 'mov', largura: 40 });
   }
   colunas.push({ chave: 'quantidade_b', titulo: 'Qtd Final', banda: 'b' });
+  // Situação em texto: o filtro do Excel separa Falta/Sobra/Bateu num clique, coisa que
+  // um número com sinal não deixa fazer sem filtro personalizado.
+  colunas.push({ chave: 'situacao', titulo: 'Situação', banda: 'dif', largura: 11 });
   colunas.push({ chave: 'diferenca', titulo: 'Dif. Qtd', banda: 'dif' });
   colunas.push({ chave: 'valor_unitario', titulo: 'Valor Unit.', banda: 'dif' });
-  colunas.push({ chave: 'nada', titulo: 'Dif. Valor', banda: 'dif' });
+  colunas.push({ chave: 'difValor', titulo: 'Dif. Valor', banda: 'dif' });
+  for (const c of colunas) c.titulo = op.titulos?.[c.chave] ?? c.titulo;
 
   const idx = (banda: string) => {
     const primeiro = colunas.findIndex((c) => c.banda === banda) + 1;
@@ -184,7 +230,8 @@ export async function exportarComparativoExcel(op: OpcoesExportacao): Promise<vo
    * textual, e uma lista de chaves esquecida ao acrescentar coluna dá uma categoria
    * centralizada tentando somar no rodapé — erro que só aparece com o arquivo aberto.
    */
-  const ehTexto = (c: (typeof colunas)[number]) => c.banda === 'id';
+  const ehTexto = (c: (typeof colunas)[number]) =>
+    c.banda === 'id' || c.chave === 'situacao' || c.chave === 'notas';
 
   const borda = {
     top: { style: 'thin' as const, color: { argb: 'FFBBBBBB' } },
@@ -215,7 +262,20 @@ export async function exportarComparativoExcel(op: OpcoesExportacao): Promise<vo
     return cell;
   };
 
-  // ── Linha 1: bandas por origem do dado ───────────────────────────────────
+  // ── Título (opcional) ────────────────────────────────────────────────────
+  if (op.titulo) {
+    const t = ws.getCell(1, 1);
+    t.value = op.titulo;
+    t.font = { name: 'Arial', size: 14, bold: true, color: { argb: COR.titulo } };
+    ws.getRow(1).height = 22;
+    if (op.subtitulo) {
+      const s = ws.getCell(2, 1);
+      s.value = op.subtitulo;
+      s.font = { name: 'Arial', size: 10, color: { argb: COR.subtitulo } };
+    }
+  }
+
+  // ── Bandas por origem do dado ────────────────────────────────────────────
   const bandas: { banda: string; titulo: string; cor: string }[] = [
     { banda: 'id', titulo: '', cor: COR.cinza },
     { banda: 'a', titulo: op.tituloBandaA ?? `Inventário ${op.rotuloA}`, cor: COR.invA },
@@ -225,23 +285,24 @@ export async function exportarComparativoExcel(op: OpcoesExportacao): Promise<vo
       banda: 'mov',
       titulo: rotuloMovimento(
         op.comRemessas ? op.janelaRemessa : null,
-        op.comVendas ? op.janelaVenda : null
+        op.comVendas ? op.janelaVenda : null,
+        op.comRetorno
       ),
       cor: COR.mov,
     });
   }
-  bandas.push({ banda: 'b', titulo: `Inventário ${op.rotuloB}`, cor: COR.invB });
+  bandas.push({ banda: 'b', titulo: op.tituloBandaB ?? `Inventário ${op.rotuloB}`, cor: COR.invB });
   bandas.push({ banda: 'dif', titulo: 'Divergência e valores', cor: COR.dif });
 
   for (const b of bandas) {
     const { primeiro, ultimo } = idx(b.banda);
-    if (ultimo > primeiro) ws.mergeCells(1, primeiro, 1, ultimo);
-    const cell = pintar(1, primeiro, b.titulo, b.cor, { negrito: true, cor: COR.branco });
+    if (ultimo > primeiro) ws.mergeCells(rBanda, primeiro, rBanda, ultimo);
+    const cell = pintar(rBanda, primeiro, b.titulo, b.cor, { negrito: true, cor: COR.branco });
     // Quebra de linha: com duas janelas distintas o rótulo passa de 70 caracteres
     // e a banda mesclada tem cerca de 42 de largura — sem isso o Excel corta.
     cell.alignment = { horizontal: 'center', vertical: 'middle', wrapText: true };
     for (let c = primeiro; c <= ultimo; c++) {
-      const outra = ws.getCell(1, c);
+      const outra = ws.getCell(rBanda, c);
       outra.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: b.cor } };
       outra.border = borda;
     }
@@ -257,7 +318,7 @@ export async function exportarComparativoExcel(op: OpcoesExportacao): Promise<vo
   const precisaDuasLinhas = bandas.some(
     (b) => b.titulo.length > larguraBanda(b.banda) * 0.95
   );
-  ws.getRow(1).height = precisaDuasLinhas ? 32 : 18;
+  ws.getRow(rBanda).height = precisaDuasLinhas ? 32 : 18;
 
   // ── Linha 2: cabeçalhos ──────────────────────────────────────────────────
   const fundoCabecalho: Record<string, string> = {
@@ -269,20 +330,22 @@ export async function exportarComparativoExcel(op: OpcoesExportacao): Promise<vo
   };
   colunas.forEach((c, i) => {
     const claro = c.banda === 'id';
-    pintar(2, i + 1, c.titulo, fundoCabecalho[c.banda], {
+    const cell = pintar(rCab, i + 1, c.titulo, fundoCabecalho[c.banda], {
       negrito: true,
       cor: claro ? COR.preto : COR.branco,
     });
+    cell.alignment = { horizontal: 'center', vertical: 'middle', wrapText: true };
   });
+  ws.getRow(rCab).height = 30;
 
-  const R0 = 3;
-  ws.autoFilter = { from: { row: 2, column: 1 }, to: { row: 2, column: colunas.length } };
+  const R0 = rCab + 1;
+  ws.autoFilter = { from: { row: rCab, column: 1 }, to: { row: rCab, column: colunas.length } };
   // Congela até a Marca — não a banda de identificação inteira. Código, nome e marca
   // são o que identifica a linha enquanto se rola para os números; congelar também
   // Tipo, Subtipo e Grupo somaria mais de 100 caracteres de largura fixa e deixaria
   // as bandas de contagem espremidas na sobra da tela.
   const congeladas = colunas.filter((c) => c.congela).length;
-  ws.views = [{ state: 'frozen', xSplit: congeladas, ySplit: 2 }];
+  ws.views = [{ state: 'frozen', xSplit: congeladas, ySplit: rCab }];
 
   // ── Dados ────────────────────────────────────────────────────────────────
   const zebra: Record<string, [string, string]> = {
@@ -298,6 +361,7 @@ export async function exportarComparativoExcel(op: OpcoesExportacao): Promise<vo
     const par = i % 2 === 0;
     const alerta = l.diferenca !== 0;
     const difValor = l.diferenca * l.valor_unitario;
+    const situacao = l.diferenca < 0 ? 'Falta' : l.diferenca > 0 ? 'Sobra' : 'Bateu';
 
     colunas.forEach((c, j) => {
       const col = j + 1;
@@ -305,13 +369,18 @@ export async function exportarComparativoExcel(op: OpcoesExportacao): Promise<vo
       let fundo = par ? claro : escuro;
       // A banda de divergência ganha tinta de alerta quando há diferença — é o
       // sinal que o olho procura ao abrir a planilha.
-      if (c.banda === 'dif' && alerta) fundo = COR.difAlerta;
+      if (c.banda === 'dif' && alerta) fundo = l.diferenca < 0 ? COR.difAlerta : COR.difSobra;
 
-      if (ehTexto(c)) {
-        pintar(r, col, l[c.chave as 'codigo_auxiliar'], fundo, { alinha: 'left' });
+      if (c.chave === 'situacao') {
+        pintar(r, col, situacao, fundo, {
+          negrito: alerta,
+          cor: l.diferenca < 0 ? COR.vermelho : COR.preto,
+        });
+      } else if (ehTexto(c)) {
+        pintar(r, col, l[c.chave as 'codigo_auxiliar'] ?? '', fundo, { alinha: 'left' });
       } else if (c.chave === 'valor_unitario') {
         pintar(r, col, l.valor_unitario, fundo, { alinha: 'right', fmt: FMT_BRL });
-      } else if (c.chave === 'nada') {
+      } else if (c.chave === 'difValor') {
         pintar(r, col, difValor, fundo, {
           negrito: alerta,
           cor: difValor < 0 ? COR.vermelho : COR.preto,
@@ -325,7 +394,9 @@ export async function exportarComparativoExcel(op: OpcoesExportacao): Promise<vo
           fmt: FMT_NUM,
         });
       } else {
-        pintar(r, col, l[c.chave] as number, fundo, { fmt: FMT_NUM });
+        pintar(r, col, (l[c.chave as keyof LinhaExportacao] as number | undefined) ?? 0, fundo, {
+          fmt: FMT_NUM,
+        });
       }
     });
   });
@@ -341,7 +412,7 @@ export async function exportarComparativoExcel(op: OpcoesExportacao): Promise<vo
     if (j === 0) {
       pintar(rt, col, 'TOTAL', COR.dif, { negrito: true, cor: COR.branco, alinha: 'left' });
     } else if (somavel && c.chave !== 'valor_unitario') {
-      const moeda = c.chave === 'nada';
+      const moeda = c.chave === 'difValor';
       pintar(rt, col, { formula: `SUBTOTAL(9,${letra}${R0}:${letra}${rt - 1})` }, COR.dif, {
         negrito: true,
         cor: COR.branco,

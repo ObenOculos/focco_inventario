@@ -630,6 +630,14 @@ def movimentos_notas(
     tipo_de |= {t: "remessa" for t in (
         movimentos.TIPOS_REMESSA if tipos_remessa is None else tipos_remessa)}
     somas: dict[tuple, float] = {}
+    # O cabeçalho de cada nota (pedido, cliente, operação…) e o valor de cada item: a tela
+    # monta com isso o ESPELHO da nota (pedido do Erick, 15/12/2026). Por nota, e não por
+    # linha: a chave de soma das quantidades continua a mesma de antes.
+    meta: dict[tuple, dict] = {}
+    valores: dict[tuple, float] = {}
+
+    def _txt(v):
+        return None if v is None or (isinstance(v, float) and pd.isna(v)) else (str(v).strip() or None)
     try:
         with _fila_erp("/movimentos/notas"):
             df = db.consultar_pedidos(vendedor, str(de), str(ate), empresas, base_data=base_data)
@@ -653,6 +661,17 @@ def movimentos_notas(
             chave = (movimentos.normalizar_codigo(r["codigo_auxiliar"]), tipo, int(r["empresa"]),
                      str(r["numero_nota"]), str(r["nota_movimento"])[:10])
             somas[chave] = somas.get(chave, 0.0) + float(r["quantidade"] or 0)
+            valores[chave] = valores.get(chave, 0.0) + float(r.get("valor_liquido") or 0)
+            meta.setdefault((tipo, int(r["empresa"]), str(r["numero_nota"])), {
+                "pedido": None if pd.isna(r.get("numero_pedido")) else int(r["numero_pedido"]),
+                "cliente": _txt(r.get("cliente_nome")),
+                "cliente_uf": _txt(r.get("cliente_estado")),
+                "serie": _txt(r.get("serie_nota")),
+                "operacao": _txt(r.get("operacao_desc")),
+                "cfop": _txt(r.get("cfop")),
+                "vendedor": _txt(r.get("vendedor_nome")),
+                "tipo_pedido": _txt(r.get("tipo_pedido_desc")),
+            })
         for r in retornos:
             if movimentos.eh_acessorio(r["codigo_auxiliar"]):
                 continue
@@ -661,7 +680,10 @@ def movimentos_notas(
             somas[chave] = somas.get(chave, 0.0) + r["retorno"]
     except Exception as exc:
         raise _erro_erp(exc)
-    dados = [{"key": k, "tipo": t, "loja": l, "nota": n, "data": d, "quantidade": q}
+    # O retorno é nota de ENTRADA, sem pedido; quem manda é o próprio representante.
+    dados = [{"key": k, "tipo": t, "loja": l, "nota": n, "data": d, "quantidade": q,
+              "valor": valores.get((k, t, l, n, d)),
+              **meta.get((t, l, n), {})}
              for (k, t, l, n, d), q in somas.items() if q]
     if len(dados) > LIMITE_LINHAS:
         raise HTTPException(413, "Período grande demais para listar as notas.")

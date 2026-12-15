@@ -256,6 +256,21 @@ export interface NotaDoMovimento {
   nota: string;
   data: string;
   quantidade: number;
+  /**
+   * Pedido e cliente da nota (15/12/2026). Opcionais: o gateway antigo não os manda, e o
+   * retorno (nota de entrada, sem pedido) vem com os dois nulos.
+   */
+  pedido?: number | null;
+  cliente?: string | null;
+  /** O cabeçalho do espelho da nota. Nulos no retorno, que vem de outra consulta. */
+  cliente_uf?: string | null;
+  serie?: string | null;
+  operacao?: string | null;
+  cfop?: string | null;
+  vendedor?: string | null;
+  tipo_pedido?: string | null;
+  /** Valor líquido do item NA NOTA (`vdnfp_valorliquidoreal`), não o preço de hoje. */
+  valor?: number | null;
 }
 
 /** Consulta à parte porque só a página da mala mostra o número da nota. */

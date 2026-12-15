@@ -48,11 +48,14 @@ export type NivelCategoria = (typeof NIVEIS)[number]['chave'];
  * exatamente o que o gerente precisa ver. Descartá-lo do agrupamento faria os totais
  * por categoria não fecharem com o total da tela.
  */
-export const categoriaDa = (l: ComCategorias, nivel: NivelCategoria) =>
-  l[nivel] || SEM_CATEGORIA;
+export const categoriaDa = (l: ComCategorias, nivel: NivelCategoria) => l[nivel] || SEM_CATEGORIA;
 
-/** Escolha por nível; `null` é "todos" — o nível não restringe nada. */
-export type SelecaoCategorias = Record<NivelCategoria, string | null>;
+/**
+ * Escolha por nível: os valores marcados (OR dentro do nível); `null` é "todos" — o
+ * nível não restringe nada. Nunca lista vazia: desmarcar o último volta a `null`, senão
+ * "nada marcado" esconderia tudo sem dizer por quê.
+ */
+export type SelecaoCategorias = Record<NivelCategoria, readonly string[] | null>;
 
 export const SELECAO_VAZIA: SelecaoCategorias = {
   marca: null,
@@ -61,16 +64,22 @@ export const SELECAO_VAZIA: SelecaoCategorias = {
   grupo: null,
 };
 
-export const temSelecao = (s: SelecaoCategorias) =>
-  NIVEIS.some(({ chave }) => s[chave] !== null);
+export const temSelecao = (s: SelecaoCategorias) => NIVEIS.some(({ chave }) => s[chave] !== null);
 
 export const contarSelecao = (s: SelecaoCategorias) =>
   NIVEIS.filter(({ chave }) => s[chave] !== null).length;
 
-/** AND entre os níveis escolhidos. */
+/** AND entre os níveis escolhidos; OR entre os valores marcados de um nível. */
 export function casaComSelecao(l: ComCategorias, s: SelecaoCategorias): boolean {
-  return NIVEIS.every(({ chave }) => s[chave] === null || categoriaDa(l, chave) === s[chave]);
+  return NIVEIS.every(({ chave }) => {
+    const marcados = s[chave];
+    return marcados === null || marcados.includes(categoriaDa(l, chave));
+  });
 }
+
+/** Os valores escolhidos de todos os níveis, na ordem da hierarquia: "OBEN · POWER · ACETATO". */
+export const valoresDaSelecao = (s: SelecaoCategorias): string[] =>
+  NIVEIS.flatMap(({ chave }) => s[chave] ?? []);
 
 export interface OpcaoCategoria {
   valor: string;
@@ -117,17 +126,19 @@ export function opcoesDoNivel<T extends ComCategorias>(
     contagem.set(valor, acumulado);
   }
 
-  return [...contagem.entries()]
-    .map(([valor, { total, unidades }]) =>
-      quantidadeDa ? { valor, total, unidades } : { valor, total }
-    )
-    // "Sem categoria" por último: é o balde do que falta cadastrar, não uma categoria
-    // do negócio, e no meio da lista alfabética compete com as reais.
-    .sort((a, b) => {
-      if (a.valor === SEM_CATEGORIA) return 1;
-      if (b.valor === SEM_CATEGORIA) return -1;
-      return a.valor.localeCompare(b.valor, 'pt-BR');
-    });
+  return (
+    [...contagem.entries()]
+      .map(([valor, { total, unidades }]) =>
+        quantidadeDa ? { valor, total, unidades } : { valor, total }
+      )
+      // "Sem categoria" por último: é o balde do que falta cadastrar, não uma categoria
+      // do negócio, e no meio da lista alfabética compete com as reais.
+      .sort((a, b) => {
+        if (a.valor === SEM_CATEGORIA) return 1;
+        if (b.valor === SEM_CATEGORIA) return -1;
+        return a.valor.localeCompare(b.valor, 'pt-BR');
+      })
+  );
 }
 
 /**
@@ -146,10 +157,13 @@ export function sanearSelecao(
 ): SelecaoCategorias {
   let resultado = selecao;
   for (const { chave } of NIVEIS) {
-    const escolhido = resultado[chave];
-    if (escolhido === null) continue;
-    const existe = opcoesDoNivel(linhas, resultado, chave).some((o) => o.valor === escolhido);
-    if (!existe) resultado = { ...resultado, [chave]: null };
+    const escolhidos = resultado[chave];
+    if (escolhidos === null) continue;
+    const existem = new Set(opcoesDoNivel(linhas, resultado, chave).map((o) => o.valor));
+    // Com vários marcados, só sai o que deixou de existir; o nível só zera se não sobrar nada.
+    const ficam = escolhidos.filter((v) => existem.has(v));
+    if (ficam.length !== escolhidos.length)
+      resultado = { ...resultado, [chave]: ficam.length ? ficam : null };
   }
   return resultado;
 }
@@ -162,13 +176,14 @@ export function sanearSelecao(
  * árvore com uma raiz só que o usuário precisa clicar para descer. Para em qualquer
  * buraco: com Marca vazia e Grupo escolhido não há prefixo, e o drill-down começa do
  * topo sobre as linhas já filtradas — que continua correto, só não adianta passos.
+ * Nível com VÁRIOS marcados também para: a árvore desce por um ramo só.
  */
 export function caminhoDaSelecao(selecao: SelecaoCategorias): string[] {
   const caminho: string[] = [];
   for (const { chave } of NIVEIS) {
-    const valor = selecao[chave];
-    if (valor === null) break;
-    caminho.push(valor);
+    const valores = selecao[chave];
+    if (valores === null || valores.length !== 1) break;
+    caminho.push(valores[0]);
   }
   return caminho;
 }
