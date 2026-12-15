@@ -91,7 +91,9 @@ import {
 import {
   useErpMovimentosQuery,
   useErpNotasQuery,
+  useErpPedidosAbertosQuery,
   useErpRegrasQuery,
+  type ItemPedidoAberto,
   type MovimentoErp,
   type NotaDoMovimento,
 } from '@/hooks/useConsultaErpQuery';
@@ -104,6 +106,8 @@ import {
   retornoAindaNaMala,
 } from '@/lib/reconciliacao';
 import { normalizarCodigoErp } from '@/lib/codigoErp';
+import { chavePedido, usePedidosConsideradosQuery } from '@/hooks/usePedidosConsiderados';
+import { agruparPedidos, pedidosComoNotas, somarPedidosAosMovimentos } from '@/lib/pedidosAbertos';
 import { diaDaNota, juntarPorNota, textoDasNotas } from '@/lib/notasMala';
 import { pecas } from '@/lib/reposicaoMala';
 import {
@@ -165,6 +169,8 @@ const SEM_FICHAS = new Map<string, FichaProduto>();
 const SEM_LINHAS: LinhaComparacao[] = [];
 const SEM_EXIBIDAS: LinhaTela[] = [];
 const SEM_NOTAS: NotaDoMovimento[] = [];
+const SEM_ABERTOS: ItemPedidoAberto[] = [];
+const SEM_CONSIDERADOS: ReadonlySet<string> = new Set();
 const CAMPOS_BUSCA: (keyof LinhaTela)[] = ['codigo_auxiliar', 'nome_produto', 'notas'];
 
 const fmt = (n: number) => n.toLocaleString('pt-BR');
@@ -338,17 +344,55 @@ export function ConferirContagem({
   }, [comMovimento, janela, consultaRegras.data, codigo]);
 
   const consultaMov = useErpMovimentosQuery(params);
+
+  /**
+   * Pedidos de mala SEM nota no mesmo período (pela emissão, como as notas aqui). Só os
+   * marcados em "Pedidos em aberto" entram na conta; os outros aparecem num aviso.
+   */
+  const paramsAbertos = useMemo(
+    () =>
+      params
+        ? {
+            de: params.de,
+            ate: params.ate,
+            vendedores: [params.vendedor],
+            tipos_venda: params.tipos_venda,
+            tipos_remessa: params.tipos_remessa,
+          }
+        : null,
+    [params]
+  );
+  const consultaAbertos = useErpPedidosAbertosQuery(paramsAbertos);
+  const consultaConsiderados = usePedidosConsideradosQuery();
+  const considerados = consultaConsiderados.data ?? SEM_CONSIDERADOS;
+  const itensAbertos = useMemo(() => {
+    const itens = (paramsAbertos && consultaAbertos.data) || SEM_ABERTOS;
+    const ops = params?.operacoes;
+    return ops
+      ? itens.filter((i) => i.operacao_cod === null || ops.includes(i.operacao_cod))
+      : itens;
+  }, [paramsAbertos, consultaAbertos.data, params?.operacoes]);
+  const pedidosAbertos = useMemo(() => agruparPedidos(itensAbertos), [itensAbertos]);
+
   const movPorChave = useMemo(
     () =>
       comMovimento && consultaMov.data
-        ? new Map(consultaMov.data.map((m) => [m.key, m] as const))
+        ? new Map(
+            somarPedidosAosMovimentos(consultaMov.data, itensAbertos, considerados).map(
+              (m) => [m.key, m] as const
+            )
+          )
         : SEM_MAPA,
-    [comMovimento, consultaMov.data]
+    [comMovimento, consultaMov.data, itensAbertos, considerados]
   );
 
   /** Não trava a conferência: sem os números das notas, a conta é a mesma. */
   const consultaNotas = useErpNotasQuery(params);
-  const notasDoPeriodo = (params && consultaNotas.data) || SEM_NOTAS;
+  const notasDoPeriodo = useMemo(() => {
+    const notas = (params && consultaNotas.data) || SEM_NOTAS;
+    const pedidos = pedidosComoNotas(itensAbertos, considerados);
+    return pedidos.length ? [...notas, ...pedidos] : notas;
+  }, [params, consultaNotas.data, itensAbertos, considerados]);
   const notasPorChave = useMemo(() => {
     const por = new Map<string, NotaDoMovimento[]>();
     for (const n of notasDoPeriodo) por.set(n.key, [...(por.get(n.key) ?? []), n]);
@@ -377,7 +421,13 @@ export function ConferirContagem({
   );
 
   const carregandoMovimento =
-    comMovimento && (consultaRegras.isLoading || consultaMov.isLoading || consultaFichas.isLoading);
+    comMovimento &&
+    (consultaRegras.isLoading ||
+      consultaMov.isLoading ||
+      consultaFichas.isLoading ||
+      // O pedido marcado muda a conta: aprovar antes de ele chegar aprovaria outro número.
+      consultaAbertos.isLoading ||
+      consultaConsiderados.isLoading);
   const erroMovimento = comMovimento ? (consultaRegras.error ?? consultaMov.error) : null;
   // Data inválida no meio da digitação: sem isto a tela mostraria "deveria = tinha",
   // como se não houvesse remessa nem venda.
@@ -395,29 +445,6 @@ export function ConferirContagem({
     const e = edicoes[l.codigo_auxiliar];
     return e === undefined ? l : { ...l, quantidade_b: e, diferenca: e - l.esperado };
   };
-
-  // ── Resumo (já com as correções, para o gerente ver o efeito antes de salvar) ─
-  const resumo = useMemo(() => {
-    let contou = 0;
-    let base = 0;
-    let faltam = 0;
-    let sobram = 0;
-    let valorFalta = 0;
-    let bateu = 0;
-    for (const original of todas) {
-      const e = edicoes[original.codigo_auxiliar];
-      const qtd = e ?? original.quantidade_b;
-      const dif = qtd - original.esperado;
-      contou += qtd;
-      base += original.esperado;
-      if (dif < 0) {
-        faltam -= dif;
-        valorFalta -= dif * original.valor_unitario;
-      } else if (dif > 0) sobram += dif;
-      else bateu += 1;
-    }
-    return { contou, base, faltam, sobram, valorFalta, bateu, produtos: todas.length };
-  }, [todas, edicoes]);
 
   /**
    * A mesma conta do resumo, por marca (Oben, Power, Core…). É a pergunta que o gerente
@@ -472,6 +499,48 @@ export function ConferirContagem({
     () => (marca ? semMarca.filter((l) => categoriaDa(l, 'marca') === marca) : semMarca),
     [semMarca, marca]
   );
+  // ── Resumo (já com as correções, para o gerente ver o efeito antes de salvar) ─
+  // Segue os filtros de marca, tipo, subtipo e grupo (pedido do Erick, 15/12/2026): quem
+  // filtra Oben quer ver nos cartões a conta da Oben, não a da mala inteira.
+  const resumo = useMemo(() => {
+    let contou = 0;
+    let base = 0;
+    let faltam = 0;
+    let sobram = 0;
+    let valorFalta = 0;
+    let bateu = 0;
+    let remessa = 0;
+    let venda = 0;
+    let retorno = 0;
+    for (const original of daMarca) {
+      remessa += original.remessa;
+      venda += original.venda;
+      retorno += original.retorno;
+      const e = edicoes[original.codigo_auxiliar];
+      const qtd = e ?? original.quantidade_b;
+      const dif = qtd - original.esperado;
+      contou += qtd;
+      base += original.esperado;
+      if (dif < 0) {
+        faltam -= dif;
+        valorFalta -= dif * original.valor_unitario;
+      } else if (dif > 0) sobram += dif;
+      else bateu += 1;
+    }
+    return {
+      contou,
+      base,
+      faltam,
+      sobram,
+      valorFalta,
+      bateu,
+      remessa,
+      venda,
+      retorno,
+      produtos: daMarca.length,
+    };
+  }, [daMarca, edicoes]);
+
   const comDiferenca = useMemo(() => daMarca.filter((l) => l.diferenca !== 0).length, [daMarca]);
   /**
    * Remessa em aberto: só com contagem de partida. Na mala vazia a conta ignora o que já
@@ -917,6 +986,36 @@ export function ConferirContagem({
         </CardContent>
       </Card>
 
+      {comMovimento && pedidosAbertos.length > 0 && (
+        <Alert variant="info">
+          <AlertDescription className="flex flex-wrap items-center justify-between gap-3">
+            <span>
+              {pedidosAbertos.length === 1 ? 'Há 1 pedido' : `Há ${pedidosAbertos.length} pedidos`}{' '}
+              de {nome.split(' ')[0]} sem nota no período (
+              {pedidosAbertos
+                .map(
+                  (p) =>
+                    `${p.tipo === 'remessa' ? 'remessa' : 'venda'} ${p.pedido}${
+                      considerados.has(chavePedido(p.empresa, p.pedido)) ? ', contando' : ''
+                    }`
+                )
+                .join(' · ')}
+              ). Só conta na conferência o pedido marcado.
+            </span>
+            <Button variant="outline" size="sm" asChild>
+              <Link to="/pedidos-abertos">Pedidos em aberto</Link>
+            </Button>
+          </AlertDescription>
+        </Alert>
+      )}
+      {comMovimento && consultaAbertos.isError && (
+        <Alert variant="warning">
+          <AlertDescription>
+            Não deu para ler os pedidos sem nota agora. A conta abaixo usa só as notas.
+          </AlertDescription>
+        </Alert>
+      )}
+
       {/* Aprovação: só aparece quando há o que decidir. */}
       {atual && editavel && (
         <Alert variant="warning">
@@ -994,6 +1093,17 @@ export function ConferirContagem({
           certa?" embaixo, num cartão só. */}
       <Card>
         <CardContent className="space-y-4 p-5">
+          {temSelecao(selecao) && (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-info-subtle px-3 py-2 text-sm text-info-strong">
+              <span>
+                Números só de <strong>{Object.values(selecao).filter(Boolean).join(' · ')}</strong>
+              </span>
+              <Button variant="ghost" size="sm" onClick={() => setSelecao(SELECAO_VAZIA)}>
+                <X className="mr-1.5 h-4 w-4" />
+                Ver a mala inteira
+              </Button>
+            </div>
+          )}
           {movimentoNaTela && janela && (
             <p className="text-sm text-muted-foreground">
               De{' '}
@@ -1005,15 +1115,10 @@ export function ConferirContagem({
                 {format(new Date(`${janela.ate}T12:00:00`), 'dd/MM')}
               </strong>
               , {nome.split(' ')[0]} recebeu{' '}
-              <strong className="tabular-nums text-foreground">
-                {fmt(porMarca.total.remessa)}
-              </strong>
-              , vendeu{' '}
-              <strong className="tabular-nums text-foreground">{fmt(porMarca.total.venda)}</strong>{' '}
-              e devolveu{' '}
-              <strong className="tabular-nums text-foreground">
-                {fmt(porMarca.total.retorno)}
-              </strong>{' '}
+              <strong className="tabular-nums text-foreground">{fmt(resumo.remessa)}</strong>,
+              vendeu <strong className="tabular-nums text-foreground">{fmt(resumo.venda)}</strong> e
+              devolveu{' '}
+              <strong className="tabular-nums text-foreground">{fmt(resumo.retorno)}</strong>{' '}
               unidades.
             </p>
           )}

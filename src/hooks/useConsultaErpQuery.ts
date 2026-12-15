@@ -269,3 +269,60 @@ export function useErpNotasQuery(parametros: ParametrosMovimentos | null) {
     retryDelay: esperaEntreTentativas,
   });
 }
+
+/**
+ * Um item de pedido de mala ainda SEM nota no Ciclone (`/pedidos/abertos`).
+ *
+ * É o que a conta da mala não enxerga: ela só lê nota. Se o pedido entra na conferência é
+ * escolha do gerente, por pedido (`usePedidosConsideradosQuery`).
+ */
+export interface ItemPedidoAberto {
+  empresa: number;
+  pedido: number;
+  tipo: 'remessa' | 'venda';
+  tipo_pedido_cod: number;
+  tipo_pedido_desc: string;
+  /** ISO-8601. O pedido não tem data de movimento: não movimentou nada ainda. */
+  emissao: string;
+  operacao_cod: number | null;
+  cliente_cod: number | null;
+  cliente_nome: string;
+  /** Remessa: o destinatário; venda: o responsável pelo cliente. */
+  representante_cod: number | null;
+  representante_nome: string;
+  criou_pedido: string;
+  obs_pedido: string;
+  /** A mesma chave normalizada do `MovimentoErp`. */
+  key: string;
+  codigo_auxiliar: string;
+  nome: string;
+  marca: string;
+  quantidade: number;
+  valor: number;
+}
+
+export interface ParametrosPedidosAbertos {
+  /** Emissão do pedido. */
+  de: string;
+  ate: string;
+  vendedores?: number[];
+  empresas?: number[];
+  tipos_venda?: number[];
+  tipos_remessa?: number[];
+}
+
+export function useErpPedidosAbertosQuery(parametros: ParametrosPedidosAbertos | null) {
+  return useQuery<ItemPedidoAberto[], ErroErp>({
+    queryKey: ['erp', 'pedidos-abertos', parametros],
+    queryFn: async () => {
+      const r = await chamarErp<RespostaErp<ItemPedidoAberto>>('pedidos-abertos', {
+        ...parametros,
+      });
+      return r.dados;
+    },
+    enabled: parametros !== null,
+    staleTime: 5 * 60 * 1000,
+    retry: repetirSeTransitorio,
+    retryDelay: esperaEntreTentativas,
+  });
+}

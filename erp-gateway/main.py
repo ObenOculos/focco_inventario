@@ -92,6 +92,7 @@ import focco_mes  # noqa: E402
 import oticas  # noqa: E402
 import oticas_vendas  # noqa: E402
 import panorama  # noqa: E402
+import pedidos_abertos  # noqa: E402
 import power  # noqa: E402
 
 logging.basicConfig(
@@ -648,6 +649,34 @@ def movimentos_notas(
     if len(dados) > LIMITE_LINHAS:
         raise HTTPException(413, "Período grande demais para listar as notas.")
     return {"total": len(dados), "dados": dados}
+
+
+@app.get("/pedidos/abertos", dependencies=PROTEGIDO)
+def pedidos_abertos_(
+    de: date = Query(..., description="Emissão do pedido, de"),
+    ate: date = Query(..., description="Emissão do pedido, até"),
+    vendedores: list[int] | None = Query(None, description="Vazio = todos"),
+    empresas: list[int] | None = Query(None),
+    tipos_venda: list[int] | None = Query(None),
+    tipos_remessa: list[int] | None = Query(None),
+):
+    """Itens dos pedidos de mala ainda sem nota: o que `/movimentos` não enxerga.
+
+    Só o FATO. Quais deles entram na conferência é escolha do gerente, guardada no app.
+    """
+    if de > ate:
+        raise HTTPException(422, "A data inicial não pode ser posterior à final.")
+    try:
+        with _fila_erp("/pedidos/abertos"):
+            df = pedidos_abertos.pedidos_abertos(
+                de, ate, vendedores, empresas,
+                tipos_remessa=tipos_remessa, tipos_venda=tipos_venda)
+        _conferir_limite(df, "/pedidos/abertos")
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise _erro_erp(exc)
+    return {"total": len(df), "dados": _para_json(df)}
 
 
 @app.get("/saidas", dependencies=PROTEGIDO)

@@ -195,6 +195,35 @@ export type Database = {
           },
         ]
       }
+      pedidos_considerados: {
+        Row: {
+          considerado_por: string
+          created_at: string
+          empresa: number
+          pedido: number
+        }
+        Insert: {
+          considerado_por?: string
+          created_at?: string
+          empresa: number
+          pedido: number
+        }
+        Update: {
+          considerado_por?: string
+          created_at?: string
+          empresa?: number
+          pedido?: number
+        }
+        Relationships: [
+          {
+            foreignKeyName: "pedidos_considerados_considerado_por_fkey"
+            columns: ["considerado_por"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       produtos: {
         Row: {
           ativo: boolean

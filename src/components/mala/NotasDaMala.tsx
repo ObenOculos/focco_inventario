@@ -50,7 +50,10 @@ export function NotasDaMala({
             >
               <span className="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1">
                 <Badge variant={VARIANTE[n.tipo]}>{ROTULO_TIPO[n.tipo]}</Badge>
-                <span className="font-semibold tabular-nums">Nota {n.nota}</span>
+                <span className="font-semibold tabular-nums">
+                  {/* Pedido sem nota marcado para contar já vem como "Ped. 3060". */}
+                  {n.nota.startsWith('Ped.') ? n.nota : `Nota ${n.nota}`}
+                </span>
                 <span className="text-xs tabular-nums text-muted-foreground">
                   {diaDaNota(n.data)} · Loja {n.loja}
                 </span>

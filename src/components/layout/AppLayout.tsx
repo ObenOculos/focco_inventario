@@ -16,6 +16,7 @@ import {
   PanelLeftClose,
   PanelLeftOpen,
   ListTodo,
+  PackageOpen,
   type LucideIcon,
 } from 'lucide-react';
 
@@ -94,6 +95,9 @@ const GERENTE_LINKS: NavLink[] = [
   { to: '/contagens', icon: ClipboardCheck, label: 'Contagens' },
   // Pedidos do gestor para a TI (14/12/2026): onde cai o que o chat não sabe fazer.
   { to: '/atividades-ti', icon: ListTodo, label: 'Atividades da TI' },
+  // Pedidos de mala sem nota (15/12/2026): a conferência só enxerga nota. Depois de
+  // Atividades: a barra inferior do celular mostra só os quatro primeiros.
+  { to: '/pedidos-abertos', icon: PackageOpen, label: 'Pedidos em aberto' },
   { to: '/configuracoes', icon: Settings, label: 'Configurações' },
 ];
 

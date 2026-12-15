@@ -1,0 +1,129 @@
+"""
+Pedidos de mala ainda SEM nota no Ciclone — os "pedidos em aberto".
+
+Pedido do Erick (15/12/2026): o app só enxerga o que foi faturado, porque toda a conta da
+mala parte da NOTA de saída (`db.SQL_PEDIDOS` começa em `vd_notafiscalsaida`). Um pedido de
+remessa que já foi entregue ao representante, mas continua aberto, some da conferência e
+vira falta falsa na contagem. Esta consulta parte do PEDIDO, para mostrar esses casos.
+
+O que se viu no banco (15/12/2026):
+  - Pedido aberto = `vdpdv_situacao = 'N'`. Ao faturar vira 'A' ("gerou nota").
+  - Os itens moram em `vd_pedidovendaproduto`, com a mesma grade (produto + cor) da nota.
+  - Não há nota vinculada (`vd_pedidovendadocvinculado` vazio para eles).
+
+O vínculo com o representante é o MESMO trio da nota (vendedor do pedido, cliente,
+responsável pelo cliente), para a conferência de uma mala achar os mesmos pedidos que
+acharia se já estivessem faturados.
+
+Sem sinal de porcentagem nos comentários de SQL (psycopg2 interpola) e só Latin-1 neles.
+"""
+
+from datetime import date
+
+import pandas as pd
+
+import db
+import movimentos
+
+_SQL = """
+SELECT
+    p.pgemp_codigo                        AS empresa,
+    p.vdpdv_codigo                        AS pedido,
+    p.vdtpo_codigo                        AS tipo_pedido_cod,
+    COALESCE(tp.vdtpo_descricao, '')      AS tipo_pedido_desc,
+    p.vdpdv_datahoraemissao               AS emissao,
+    p.pgopr_codigo                        AS operacao_cod,
+    p.pgcln_codigo                        AS cliente_cod,
+    COALESCE(TRIM(cln.pgview_nome), '')   AS cliente_nome,
+    p.pgven_codigo                        AS vendedor_pedido_cod,
+    cln.pgview_vendedorresponsavel        AS vendedor_resp_cod,
+    /* Remessa: o representante e o DESTINATARIO; venda: o responsavel pelo cliente. */
+    CASE WHEN EXISTS (SELECT 1 FROM pg_vendedor pv WHERE pv.pgven_codigo = p.pgcln_codigo)
+         THEN p.pgcln_codigo
+         ELSE COALESCE(cln.pgview_vendedorresponsavel, p.pgven_codigo) END AS representante_cod,
+    COALESCE(TRIM((SELECT f.pgfun_nome FROM pg_funcionario f WHERE f.pgfun_codigo =
+        CASE WHEN EXISTS (SELECT 1 FROM pg_vendedor pv WHERE pv.pgven_codigo = p.pgcln_codigo)
+             THEN p.pgcln_codigo
+             ELSE COALESCE(cln.pgview_vendedorresponsavel, p.pgven_codigo) END)), '')
+                                          AS representante_nome,
+    COALESCE(TRIM(fcria.pgfun_nome), '')  AS criou_pedido,
+    COALESCE(TRIM(p.vdpdv_observacao), '') AS obs_pedido,
+    COALESCE(
+        (SELECT est.eqpee_referenciaauxiliargrade
+         FROM eq_produtoespecificoestoque est
+         WHERE est.eqpdg_codigo = pp.eqpdg_codigo
+           AND est.eqpee_cor    = pp.eqcor_codigo
+           AND est.pgemp_codigo = p.pgemp_codigo
+         LIMIT 1),
+        CONCAT(pp.eqpdg_codigo, ' ', pp.eqcor_codigo)
+    )                                     AS codigo_auxiliar,
+    COALESCE(pp.vdpvp_nomeproduto, '')    AS nome,
+    COALESCE(col.eqcol_descricao, '')     AS marca,
+    COALESCE(pp.vdpvp_quantidade, 0)      AS quantidade,
+    COALESCE(pp.vdpvp_valortotalliquido, 0) AS valor
+FROM vd_pedidovenda p
+JOIN vd_pedidovendaproduto pp
+      ON  pp.pgemp_codigo = p.pgemp_codigo
+      AND pp.pgfll_codigo = p.pgfll_codigo
+      AND pp.vdpdv_codigo = p.vdpdv_codigo
+LEFT JOIN vd_tipopedidovendaorcamento tp
+      ON  tp.vdtpo_codigo = p.vdtpo_codigo
+      AND tp.pgemp_codigo = p.pgemp_codigo
+      AND tp.pgfll_codigo = p.pgfll_codigo
+LEFT JOIN pg_view_relacionaclnforfun cln ON cln.pgview_codigo = p.pgcln_codigo
+LEFT JOIN eq_produtogenerico gen
+      ON gen.pgemp_codigo = p.pgemp_codigo AND gen.eqpdg_codigo = pp.eqpdg_codigo
+LEFT JOIN eq_colecao col ON col.eqcol_codigo = gen.eqcol_codigo
+LEFT JOIN pg_usuario ucria ON ucria.pgfun_codigo = p.vdpdv_usuarioinsert
+LEFT JOIN pg_funcionario fcria ON fcria.pgfun_codigo = ucria.pgfun_codigo
+WHERE p.pgemp_codigo = ANY(%(empresas)s)
+  AND p.vdpdv_situacao = 'N'
+  AND p.vdtpo_codigo = ANY(%(tipos)s)
+  AND p.vdpdv_datahoraemissao::date BETWEEN %(de)s AND %(ate)s
+  /* Nota cancelada nao conta: o pedido volta a estar em aberto. */
+  AND NOT EXISTS (
+      SELECT 1 FROM vd_notafiscalsaida n
+      WHERE n.pgemp_codigo = p.pgemp_codigo AND n.pgfll_codigo = p.pgfll_codigo
+        AND n.vdpdv_codigo = p.vdpdv_codigo AND n.vdnfs_situacao <> 'C')
+"""
+
+_SQL_VINCULO = (
+    "\n  AND (p.pgven_codigo = ANY(%(vendedores)s)"
+    " OR p.pgcln_codigo = ANY(%(vendedores)s)"
+    " OR cln.pgview_vendedorresponsavel = ANY(%(vendedores)s))"
+)
+
+
+def pedidos_abertos(de: date, ate: date, vendedores: list[int] | None = None,
+                    empresas: list[int] | None = None,
+                    tipos_remessa: list[int] | None = None,
+                    tipos_venda: list[int] | None = None) -> pd.DataFrame:
+    """Uma linha por item de pedido aberto, com `tipo` = remessa | venda.
+
+    Só os tipos de pedido que mexem na mala (os mesmos padrões de `movimentos.py`) e sem
+    acessórios, que não entram na contagem. `de`/`ate` filtram a EMISSÃO do pedido: ele
+    não tem data de movimento, porque não movimentou nada no sistema ainda.
+    """
+    tremessa = set(movimentos.TIPOS_REMESSA if tipos_remessa is None else tipos_remessa)
+    tvenda = set(movimentos.TIPOS_VENDA if tipos_venda is None else tipos_venda)
+    params = {"empresas": list(empresas or db.EMPRESAS_PADRAO),
+              "tipos": sorted(tremessa | tvenda), "de": str(de), "ate": str(ate)}
+    sql = _SQL
+    if vendedores:
+        sql += _SQL_VINCULO
+        params["vendedores"] = [int(v) for v in vendedores]
+    sql += "\nORDER BY p.vdpdv_datahoraemissao, p.vdpdv_codigo"
+    conn = db.conectar()
+    try:
+        df = pd.read_sql_query(sql, conn, params=params)
+    finally:
+        conn.close()
+    if df.empty:
+        return df.assign(tipo=pd.Series(dtype=str), key=pd.Series(dtype=str))
+    df = df[~df["codigo_auxiliar"].astype(str).map(movimentos.eh_acessorio)].copy()
+    df["tipo"] = df["tipo_pedido_cod"].map(
+        lambda t: "remessa" if t in tremessa else "venda")
+    df["key"] = df["codigo_auxiliar"].map(movimentos.normalizar_codigo)
+    df["quantidade"] = pd.to_numeric(df["quantidade"], errors="coerce").fillna(0)
+    df["valor"] = pd.to_numeric(df["valor"], errors="coerce").fillna(0)
+    return df.reset_index(drop=True)

@@ -94,6 +94,21 @@ const OPERACOES: Record<string, { caminho: string; montar: (p: Params) => URLSea
     caminho: '/movimentos/notas',
     montar: montarMovimentos,
   },
+  // Pedidos de mala ainda sem nota: o que `movimentos` não enxerga.
+  'pedidos-abertos': {
+    caminho: '/pedidos/abertos',
+    montar: (p) => {
+      const q = new URLSearchParams();
+      q.set('de', exigirData(p.de, 'de'));
+      q.set('ate', exigirData(p.ate, 'ate'));
+      for (const v of listaInteiros(p.vendedores, 'vendedores')) q.append('vendedores', v);
+      for (const e of listaInteiros(p.empresas, 'empresas')) q.append('empresas', e);
+      for (const campo of ['tipos_venda', 'tipos_remessa'] as const) {
+        for (const t of listaInteiros(p[campo], campo)) q.append(campo, t);
+      }
+      return q;
+    },
+  },
   regras: {
     caminho: '/regras',
     montar: () => new URLSearchParams(),
