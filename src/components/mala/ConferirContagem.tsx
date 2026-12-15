@@ -123,7 +123,7 @@ import { FiltroCategorias } from '@/components/FiltroCategorias';
 
 type Modo = 'contagens' | 'movimento';
 /** Os pontos de partida prontos do passo 2. */
-type Partida = 'anterior' | 'inicio' | 'contagens' | 'personalizado';
+type Partida = 'anterior' | 'inicio' | 'venda' | 'contagens' | 'personalizado';
 /** A linha com as notas dela por extenso: é o que a busca por número de nota lê. */
 type LinhaTela = LinhaExibida & { notas?: string };
 type Recorte = 'diferencas' | 'remessa' | 'retorno' | 'tudo';
@@ -331,8 +331,22 @@ export function ConferirContagem({
   const comMovimento = modo === 'movimento' && temBase && !!atual;
   const consultaRegras = useErpRegrasQuery(comMovimento);
   const consultaPrimeira = useErpPrimeiraRemessaQuery(Number(codigo) || null);
-  /** "Desde o início": o dia da primeira remessa faturada para o representante. */
-  const primeiraRemessa = consultaPrimeira.data ?? null;
+  /** "Desde a 1ª remessa" e "Desde a 1ª venda": os dois começos do representante. */
+  const primeiraRemessa = consultaPrimeira.data?.remessa ?? null;
+  /**
+   * Venda de OUTRO a cliente da carteira dele. Desligado é a regra da mala (só o vendedor
+   * da nota, decisão do Erick em 15/12/2026); ligar serve para quem vendeu com o código de
+   * outro antes de ter o seu (Danilson: notas de abril/26 saíram com o código do Rodrigo).
+   */
+  const [vendaCarteira, setVendaCarteira] = useState(false);
+  const primeiraVenda =
+    (vendaCarteira ? consultaPrimeira.data?.vendaCarteira : consultaPrimeira.data?.venda) ?? null;
+  /**
+   * De qual começo parte a mala vazia. Há quem venda antes de receber remessa (Danilson
+   * vendeu em 05/06/26 e recebeu em 18/06/26): partir da remessa esconderia essa venda.
+   */
+  const [inicioPor, setInicioPor] = useState<'remessa' | 'venda'>('remessa');
+  const inicioEscolhido = inicioPor === 'venda' ? primeiraVenda : primeiraRemessa;
   /**
    * "Até hoje": as notas depois da contagem também entram. Serve para ver o que a mala
    * deveria ter AGORA; a contagem continua sendo a do dia dela.
@@ -350,10 +364,10 @@ export function ConferirContagem({
     const ate = ateHoje ? hoje : diaIso(atual.data_inventario);
     if (anterior) return janelaDeReconciliacao(diaIso(anterior.data_inventario), ate);
     if (partidaVazia)
-      // Mala vazia: desde a primeira remessa; sem ela (ERP fora), o ano da contagem.
-      return { de: primeiraRemessa ?? `${diaIso(atual.data_inventario).slice(0, 4)}-01-01`, ate };
+      // Mala vazia: desde o começo escolhido; sem ele (ERP fora), o ano da contagem.
+      return { de: inicioEscolhido ?? `${diaIso(atual.data_inventario).slice(0, 4)}-01-01`, ate };
     return null;
-  }, [anterior, atual, partidaVazia, primeiraRemessa, ateHoje, hoje]);
+  }, [anterior, atual, partidaVazia, inicioEscolhido, ateHoje, hoje]);
   /** Período digitado pelo gerente; `null` = o automático. Volta a ele ao trocar de contagem. */
   const [periodo, setPeriodo] = useState<{ de: string; ate: string } | null>(null);
   useEffect(() => setPeriodo(null), [idAnterior, idAtual, ateHoje]);
@@ -372,7 +386,9 @@ export function ConferirContagem({
         ? 'contagens'
         : 'personalizado'
       : partidaVazia && !periodo
-        ? 'inicio'
+        ? inicioPor === 'venda'
+          ? 'venda'
+          : 'inicio'
         : !!contagemAnterior && idAnterior === contagemAnterior.id && !periodo
           ? 'anterior'
           : 'personalizado';
@@ -385,7 +401,8 @@ export function ConferirContagem({
     if (p === 'personalizado') return;
     setPeriodo(null);
     setModo(p === 'contagens' ? 'contagens' : 'movimento');
-    setIdAnterior(p === 'inicio' ? MALA_VAZIA : (contagemAnterior?.id ?? ''));
+    if (p === 'inicio' || p === 'venda') setInicioPor(p === 'venda' ? 'venda' : 'remessa');
+    setIdAnterior(p === 'inicio' || p === 'venda' ? MALA_VAZIA : (contagemAnterior?.id ?? ''));
   };
   const primeiroNome = nome.split(' ')[0];
   const dataLonga = (iso: string) => diaLongo(`${iso}T12:00:00`);
@@ -405,6 +422,8 @@ export function ConferirContagem({
                 ? `Começa com a mala vazia em ${dataLonga(janela.de)}`
                 : `Começa no que ${primeiroNome} contou em ${anterior ? diaLongo(anterior.data_inventario) : ''}`
             }, soma o que recebeu, tira o que vendeu${
+              vendaCarteira ? ' (e o que outros venderam a clientes dele)' : ''
+            }${
               descontarRetorno ? ' e o que devolveu' : ' (as notas de retorno ficam fora)'
             } até ${dataLonga(janela.ate)}${
               periodo ? ` (notas de ${dataLonga(janela.de)} em diante)` : ''
@@ -416,8 +435,9 @@ export function ConferirContagem({
 
   /** Uma consulta só serve remessa, venda e retorno: aqui as janelas são a mesma. */
   const params = useMemo(() => {
-    return comMovimento ? paramsDaConferencia(codigo, janela, consultaRegras.data) : null;
-  }, [comMovimento, janela, consultaRegras.data, codigo]);
+    const p = comMovimento ? paramsDaConferencia(codigo, janela, consultaRegras.data) : null;
+    return p && vendaCarteira ? { ...p, venda_carteira: true } : p;
+  }, [comMovimento, janela, consultaRegras.data, codigo, vendaCarteira]);
 
   const consultaMov = useErpMovimentosQuery(params);
 
@@ -975,12 +995,32 @@ export function ConferirContagem({
               <Opcao
                 marcada={partida === 'inicio'}
                 onClick={() => escolherPartida('inicio')}
-                titulo="Desde o início"
+                titulo="Desde a 1ª remessa"
                 detalhe={
                   primeiraRemessa
-                    ? `Mala vazia na 1ª remessa, ${dataLonga(primeiraRemessa)}`
-                    : 'Mala vazia, somando todas as notas'
+                    ? `Mala vazia em ${dataLonga(primeiraRemessa)}${
+                        primeiraVenda && primeiraVenda < primeiraRemessa
+                          ? ` · não conta a venda de ${dataLonga(primeiraVenda)}, feita antes`
+                          : ''
+                      }`
+                    : 'Nunca recebeu remessa no Ciclone'
                 }
+                desabilitada={consultaPrimeira.isSuccess && !primeiraRemessa}
+              />
+              <Opcao
+                marcada={partida === 'venda'}
+                onClick={() => escolherPartida('venda')}
+                titulo="Desde a 1ª venda"
+                detalhe={
+                  primeiraVenda
+                    ? `Mala vazia em ${dataLonga(primeiraVenda)}${
+                        primeiraRemessa && primeiraRemessa < primeiraVenda
+                          ? ` · não conta a remessa de ${dataLonga(primeiraRemessa)}, feita antes`
+                          : ''
+                      }`
+                    : 'Nunca vendeu pela mala no Ciclone'
+                }
+                desabilitada={consultaPrimeira.isSuccess && !primeiraVenda}
               />
               {contagemAnterior && (
                 <Opcao
@@ -1013,6 +1053,23 @@ export function ConferirContagem({
                       onClick={() => setAteHoje(true)}
                       titulo="Até hoje"
                       detalhe="Inclui o que mudou depois"
+                    />
+                  </div>
+                  <p className="pt-1 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                    Vendas
+                  </p>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    <Opcao
+                      marcada={!vendaCarteira}
+                      onClick={() => setVendaCarteira(false)}
+                      titulo="Só as dele"
+                      detalhe="Notas em que ele é o vendedor"
+                    />
+                    <Opcao
+                      marcada={vendaCarteira}
+                      onClick={() => setVendaCarteira(true)}
+                      titulo="Também da carteira"
+                      detalhe="Soma a venda de outros a clientes dele"
                     />
                   </div>
                   <p className="pt-1 text-xs font-semibold uppercase tracking-wider text-muted-foreground">

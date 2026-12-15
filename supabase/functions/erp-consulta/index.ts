@@ -59,6 +59,8 @@ function montarMovimentos(p: Params) {
     else for (const o of ops) q.append('operacoes', o);
   }
   q.set('base_data', baseData(p.base_data));
+  // Venda de outros a clientes da carteira: opção da conferência, só liga com `true`.
+  if (p.venda_carteira === true) q.set('venda_carteira', 'true');
   return q;
 }
 
@@ -257,7 +259,8 @@ const OPERACOES: Record<string, { caminho: string; montar: (p: Params) => URLSea
   // Cada nota de venda e cada título recebido no período: o detalhe do faturamento.
   'focco-periodo': {
     caminho: '/focco/periodo',
-    montar: (p) => new URLSearchParams({ de: exigirData(p.de, 'de'), ate: exigirData(p.ate, 'ate') }),
+    montar: (p) =>
+      new URLSearchParams({ de: exigirData(p.de, 'de'), ate: exigirData(p.ate, 'ate') }),
   },
   estoque: {
     caminho: '/estoque',
@@ -487,7 +490,9 @@ serve(async (req: Request) => {
       let detalhe = 'Falha na consulta ao ERP.';
       try {
         detalhe = JSON.parse(texto).detail ?? detalhe;
-      } catch { /* corpo não-JSON: fica a mensagem genérica */ }
+      } catch {
+        /* corpo não-JSON: fica a mensagem genérica */
+      }
       return responder({ error: detalhe }, status);
     }
 

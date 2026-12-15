@@ -20,7 +20,10 @@ responsável e contavam nas DUAS malas. O Daniel recebia +1.058 un de venda de o
 (Mister Cláudio vendeu 394 un a clientes da carteira dele); o Amarildo, que vendeu 14,
 perdia 744 da mala. Na conferência isso aparecia como sobra falsa.
 
-A ferramenta Python não foi mudada: ela é desacoplada de propósito (decisão de 2026-08-05).
+A ferramenta Python recebeu a MESMA regra no mesmo dia, em `movimentos._agregar` (as duas
+cópias: Apenas_Para_Consulta e Projetos_Dev/.../consulta_pedidos). Este arquivo continua
+separado porque a ferramenta é desacoplada de propósito (decisão de 2026-08-05): mudar
+um lado não muda o outro.
 """
 
 import pandas as pd
@@ -39,16 +42,25 @@ def remessa_e_da_mala(df: pd.DataFrame, vendedor: int, tipos_remessa: set) -> pd
     return tipo.isin(tipos_remessa) & (destino == int(vendedor))
 
 
-def venda_e_da_mala(df: pd.DataFrame, vendedor: int, tipos_venda: set) -> pd.Series:
-    """Linha de venda que é desta mala: o representante é o vendedor da nota."""
+def venda_e_da_mala(df: pd.DataFrame, vendedor: int, tipos_venda: set,
+                    carteira: bool = False) -> pd.Series:
+    """Linha de venda que é desta mala: o representante é o vendedor da nota.
+
+    `carteira=True` soma também a venda feita POR OUTRO a cliente da carteira dele
+    (responsável pelo cliente). É opção da conferência, desligada: o Danilson tinha
+    vendas de abril/26 emitidas com o código do Rodrigo a clientes que hoje são dele.
+    """
     tipo = pd.to_numeric(df["tipo_pedido_cod"], errors="coerce")
-    quem = pd.to_numeric(df["vendedor_nota_cod"], errors="coerce")
-    return tipo.isin(tipos_venda) & (quem == int(vendedor))
+    quem = pd.to_numeric(df["vendedor_nota_cod"], errors="coerce") == int(vendedor)
+    if carteira:
+        quem |= pd.to_numeric(df["vendedor_resp_cliente_cod"], errors="coerce") == int(vendedor)
+    return tipo.isin(tipos_venda) & quem
 
 
 def movimentos_por_produto(vendedor, data_inicio, data_fim, empresas=None,
                            tipos_venda=None, tipos_remessa=None,
-                           operacoes=None, base_data="movimento") -> pd.DataFrame:
+                           operacoes=None, base_data="movimento",
+                           venda_carteira=False) -> pd.DataFrame:
     """[key, codigo_auxiliar, nome, remessa, venda], notas não canceladas, sem acessórios."""
     tvenda = set(movimentos.TIPOS_VENDA if tipos_venda is None else tipos_venda)
     tremessa = set(movimentos.TIPOS_REMESSA if tipos_remessa is None else tipos_remessa)
@@ -66,7 +78,7 @@ def movimentos_por_produto(vendedor, data_inicio, data_fim, empresas=None,
     df = df[~df["codigo_auxiliar"].map(movimentos.eh_acessorio)].copy()
     df["key"] = df["codigo_auxiliar"].map(movimentos.normalizar_codigo)
     df["quantidade"] = pd.to_numeric(df["quantidade"], errors="coerce").fillna(0)
-    df["_venda"] = df["quantidade"].where(venda_e_da_mala(df, vendedor, tvenda), 0)
+    df["_venda"] = df["quantidade"].where(venda_e_da_mala(df, vendedor, tvenda, venda_carteira), 0)
     df["_remessa"] = df["quantidade"].where(remessa_e_da_mala(df, vendedor, tremessa), 0)
     df = df[(df["_venda"] != 0) | (df["_remessa"] != 0)]
     if df.empty:

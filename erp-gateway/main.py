@@ -566,6 +566,9 @@ def movimentos_(
     operacoes: list[int] | None = Query(
         None, description="Operações fiscais a considerar. Omitido = todas."
     ),
+    venda_carteira: bool = Query(
+        False, description="Soma a venda de outros a clientes da carteira (ver mala.py)."
+    ),
 ):
     """Vendas, remessas e retornos agregados por código auxiliar, para a reconciliação.
 
@@ -590,6 +593,7 @@ def movimentos_(
                 tipos_remessa=tipos_remessa,
                 operacoes=operacoes,
                 base_data=base_data,
+                venda_carteira=venda_carteira,
             )
             retornos = focco.retornos(vendedor, de, ate, empresas)
         df = _juntar_retornos(df, retornos)
@@ -613,6 +617,7 @@ def movimentos_notas(
     tipos_venda: list[int] | None = Query(None),
     tipos_remessa: list[int] | None = Query(None),
     operacoes: list[int] | None = Query(None),
+    venda_carteira: bool = Query(False),
 ):
     """As notas por trás de cada número do `/movimentos`: mesmos parâmetros, mesmo recorte.
 
@@ -637,8 +642,13 @@ def movimentos_notas(
                 continue
             # O mesmo vínculo de mala.py: remessa pelo destinatário, venda pelo vendedor
             # da nota. Sem isto a lista de notas diria outra coisa que a conta.
-            dono = r["destinatario_cod"] if tipo == "remessa" else r["vendedor_nota_cod"]
-            if pd.isna(dono) or int(dono) != vendedor:
+            if tipo == "remessa":
+                donos = [r["destinatario_cod"]]
+            else:
+                donos = [r["vendedor_nota_cod"]]
+                if venda_carteira:
+                    donos.append(r["vendedor_resp_cliente_cod"])
+            if not any(not pd.isna(d) and int(d) == vendedor for d in donos):
                 continue
             chave = (movimentos.normalizar_codigo(r["codigo_auxiliar"]), tipo, int(r["empresa"]),
                      str(r["numero_nota"]), str(r["nota_movimento"])[:10])
@@ -691,14 +701,23 @@ def primeira_remessa_(
     vendedor: int = Query(...),
     empresas: list[int] | None = Query(None),
     tipos_remessa: list[int] | None = Query(None),
+    tipos_venda: list[int] | None = Query(None),
 ):
-    """O dia da primeira remessa do representante: o "desde o início" da conferência."""
+    """A primeira remessa e a primeira venda do representante: os "desde" da conferência.
+
+    `data` continua sendo a remessa, para quem já lia esta rota; a venda vem em `venda`.
+    """
     try:
         with _fila_erp("/primeira-remessa"):
             dia = pedidos_abertos.primeira_remessa(vendedor, empresas, tipos_remessa)
+            venda = pedidos_abertos.primeira_venda(vendedor, empresas, tipos_venda)
+            carteira = pedidos_abertos.primeira_venda(vendedor, empresas, tipos_venda,
+                                                      carteira=True)
     except Exception as exc:
         raise _erro_erp(exc)
-    return {"vendedor": vendedor, "data": dia.isoformat() if dia else None}
+    iso = lambda d: d.isoformat() if d else None  # noqa: E731
+    return {"vendedor": vendedor, "data": iso(dia), "venda": iso(venda),
+            "venda_carteira": iso(carteira)}
 
 
 @app.get("/saidas", dependencies=PROTEGIDO)

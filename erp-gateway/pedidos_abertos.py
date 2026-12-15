@@ -151,6 +151,43 @@ WHERE n.pgemp_codigo = ANY(%(empresas)s)
 """
 
 
+# A primeira VENDA de mala do representante: vendedor da nota, a regra de mala.py.
+# Ha quem venda antes de receber remessa (Danilson: venda 05/06/26, remessa 18/06/26).
+_SQL_PRIMEIRA_VENDA = """
+SELECT MIN(p.vdpdv_datahoraemissao)::date
+FROM vd_notafiscalsaida n
+JOIN vd_pedidovenda p
+      ON  n.pgemp_codigo = p.pgemp_codigo
+      AND n.pgfll_codigo = p.pgfll_codigo
+      AND n.vdpdv_codigo = p.vdpdv_codigo
+LEFT JOIN pg_view_relacionaclnforfun cln ON cln.pgview_codigo = n.pgcln_codigo
+WHERE n.pgemp_codigo = ANY(%(empresas)s)
+  AND p.vdtpo_codigo = ANY(%(tipos)s)
+  AND n.vdnfs_situacao <> 'C'
+  AND (n.pgven_codigo = %(vendedor)s
+       OR (%(carteira)s AND cln.pgview_vendedorresponsavel = %(vendedor)s))
+"""
+
+
+def primeira_venda(vendedor: int, empresas: list[int] | None = None,
+                   tipos_venda: list[int] | None = None, carteira: bool = False) -> date | None:
+    """Dia da primeira venda de mala faturada pelo representante; None se nunca vendeu.
+
+    `carteira=True` conta também a venda de outro a cliente da carteira dele.
+    """
+    tipos = sorted(movimentos.TIPOS_VENDA if tipos_venda is None else tipos_venda)
+    conn = db.conectar()
+    try:
+        with conn.cursor() as cur:
+            cur.execute(_SQL_PRIMEIRA_VENDA, {
+                "empresas": list(empresas or db.EMPRESAS_PADRAO), "tipos": tipos,
+                "vendedor": int(vendedor), "carteira": bool(carteira)})
+            linha = cur.fetchone()
+    finally:
+        conn.close()
+    return linha[0] if linha else None
+
+
 def primeira_remessa(vendedor: int, empresas: list[int] | None = None,
                      tipos_remessa: list[int] | None = None) -> date | None:
     """Dia da primeira remessa faturada para o representante; None se nunca recebeu."""

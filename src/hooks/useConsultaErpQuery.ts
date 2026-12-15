@@ -127,6 +127,11 @@ export interface ParametrosMovimentos {
    * janela quando pedido e nota caem em meses diferentes.
    */
   base_data?: 'movimento' | 'emissao';
+  /**
+   * Soma à venda também a feita POR OUTRO a cliente da carteira do representante.
+   * Desligado = só o vendedor da nota, a regra da mala.
+   */
+  venda_carteira?: boolean;
 }
 
 export interface ItemCodigo {
@@ -327,16 +332,29 @@ export function useErpPedidosAbertosQuery(parametros: ParametrosPedidosAbertos |
   });
 }
 
-/** O dia da primeira remessa faturada do representante: o "desde o início" da conferência. */
+/** Os começos do representante: 1ª remessa recebida e 1ª venda feita (ISO, ou null). */
+export interface PrimeirosMovimentos {
+  remessa: string | null;
+  venda: string | null;
+  /** A 1ª venda contando também a de outros a clientes da carteira dele. */
+  vendaCarteira: string | null;
+}
+
+/** A 1ª remessa e a 1ª venda faturadas do representante: os "desde" da conferência. */
 export function useErpPrimeiraRemessaQuery(vendedor: number | null) {
-  return useQuery<string | null, ErroErp>({
-    queryKey: ['erp', 'primeira-remessa', vendedor],
+  return useQuery<PrimeirosMovimentos, ErroErp>({
+    // Chave nova: a antiga guardava só a data da remessa, com `staleTime: Infinity`.
+    queryKey: ['erp', 'primeiros-movimentos', vendedor],
     queryFn: async () => {
-      const r = await chamarErp<{ data: string | null }>('primeira-remessa', { vendedor });
-      return r.data;
+      const r = await chamarErp<{
+        data: string | null;
+        venda?: string | null;
+        venda_carteira?: string | null;
+      }>('primeira-remessa', { vendedor });
+      return { remessa: r.data, venda: r.venda ?? null, vendaCarteira: r.venda_carteira ?? null };
     },
     enabled: vendedor !== null && Number.isFinite(vendedor),
-    // A primeira remessa não muda: uma consulta por sessão basta.
+    // Os começos não mudam: uma consulta por sessão basta.
     staleTime: Infinity,
     retry: repetirSeTransitorio,
     retryDelay: esperaEntreTentativas,
