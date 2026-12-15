@@ -27,6 +27,7 @@ import {
   Check,
   CheckCircle2,
   Download,
+  Info,
   Loader2,
   MoreHorizontal,
   RotateCcw,
@@ -337,6 +338,11 @@ export function ConferirContagem({
    * deveria ter AGORA; a contagem continua sendo a do dia dela.
    */
   const [ateHoje, setAteHoje] = useState(false);
+  /**
+   * Notas de retorno na conta. O padrão é descontar (decisão do Erick, 10/12/2026); tirar
+   * serve para comparar com a conta antiga, de quando a nota de retorno não existia.
+   */
+  const [descontarRetorno, setDescontarRetorno] = useState(true);
   const hoje = format(new Date(), 'yyyy-MM-dd');
   /** Período automático: do dia seguinte à contagem de partida até a contagem final (ou hoje). */
   const janelaAuto = useMemo(() => {
@@ -398,7 +404,9 @@ export function ConferirContagem({
               partidaVazia
                 ? `Começa com a mala vazia em ${dataLonga(janela.de)}`
                 : `Começa no que ${primeiroNome} contou em ${anterior ? diaLongo(anterior.data_inventario) : ''}`
-            }, soma o que recebeu, tira o que vendeu e o que devolveu até ${dataLonga(janela.ate)}${
+            }, soma o que recebeu, tira o que vendeu${
+              descontarRetorno ? ' e o que devolveu' : ' (as notas de retorno ficam fora)'
+            } até ${dataLonga(janela.ate)}${
               periodo ? ` (notas de ${dataLonga(janela.de)} em diante)` : ''
             } e compara com o que contou em ${diaLongo(atual.data_inventario)}.${
               ateHoje
@@ -447,20 +455,22 @@ export function ConferirContagem({
       comMovimento && consultaMov.data
         ? new Map(
             somarPedidosAosMovimentos(consultaMov.data, itensAbertos, considerados).map(
-              (m) => [m.key, m] as const
+              (m) => [m.key, descontarRetorno ? m : { ...m, retorno: 0 }] as const
             )
           )
         : SEM_MAPA,
-    [comMovimento, consultaMov.data, itensAbertos, considerados]
+    [comMovimento, consultaMov.data, itensAbertos, considerados, descontarRetorno]
   );
 
   /** Não trava a conferência: sem os números das notas, a conta é a mesma. */
   const consultaNotas = useErpNotasQuery(params);
   const notasDoPeriodo = useMemo(() => {
-    const notas = (params && consultaNotas.data) || SEM_NOTAS;
+    const todasNotas = (params && consultaNotas.data) || SEM_NOTAS;
+    // Retorno fora da conta: as notas dele também saem, senão a lista diria outra coisa.
+    const notas = descontarRetorno ? todasNotas : todasNotas.filter((n) => n.tipo !== 'retorno');
     const pedidos = pedidosComoNotas(itensAbertos, considerados);
     return pedidos.length ? [...notas, ...pedidos] : notas;
-  }, [params, consultaNotas.data, itensAbertos, considerados]);
+  }, [params, consultaNotas.data, itensAbertos, considerados, descontarRetorno]);
   const notasPorChave = useMemo(() => {
     const por = new Map<string, NotaDoMovimento[]>();
     for (const n of notasDoPeriodo) por.set(n.key, [...(por.get(n.key) ?? []), n]);
@@ -925,94 +935,111 @@ export function ConferirContagem({
       {/* O que comparar, numa faixa só: a contagem (a fita, de onde o gerente escolhe), contra
           o quê e de quando a quando contam as notas. A explicação longa mora no ⓘ. */}
       <Card>
-        <CardContent className="space-y-3 p-4">
-          <div className="space-y-1.5">
-            <p className="flex items-center gap-2 text-sm font-semibold">
-              <NumeroPasso>1</NumeroPasso>
-              Qual contagem conferir
-              <span className="font-normal text-muted-foreground">
-                · {fmt(contagens.length)} de {nome.split(' ')[0]}
-              </span>
-            </p>
-            <ul className="flex gap-2 overflow-x-auto pb-1">
-              {contagens.map((c) => {
-                const aberta = c.id === idAtual;
-                return (
-                  <li key={c.id} className="shrink-0">
-                    <button
-                      type="button"
-                      onClick={() => !aberta && trocarAtual(c.id)}
+        <CardContent className="space-y-4 p-4 md:p-5">
+          {/* Três perguntas lado a lado, cada resposta um cartãozinho que diz o que faz:
+              escolher é ler a frase, não decifrar um botão. */}
+          <div className="grid gap-4 lg:grid-cols-3 lg:gap-0 lg:divide-x">
+            <Coluna numero={1} titulo="Qual contagem conferir" primeira>
+              <div className="max-h-64 space-y-1.5 overflow-y-auto pr-1">
+                {contagens.map((c) => {
+                  const aberta = c.id === idAtual;
+                  return (
+                    <Opcao
+                      key={c.id}
+                      marcada={aberta}
                       // Com correção não salva, trocar perderia a digitação em silêncio.
-                      disabled={totalEdicoes > 0 && !aberta}
-                      aria-pressed={aberta}
-                      className={`flex flex-col items-start gap-1 rounded-xl border px-3 py-2 text-left transition-colors hover:border-primary/50 disabled:pointer-events-none disabled:opacity-50 ${
-                        aberta ? 'border-2 border-primary bg-primary/5' : 'border-border/80 bg-card'
-                      }`}
-                    >
-                      <span className="font-semibold tabular-nums">
-                        {diaLongo(c.data_inventario)}
-                      </span>
-                      <StatusInventarioBadge status={c.status} />
-                    </button>
-                  </li>
-                );
-              })}
-            </ul>
-            {totalEdicoes > 0 && (
-              <p className="text-xs text-warning-strong">
-                Salve ou desfaça as correções para trocar de contagem.
-              </p>
-            )}
-          </div>
+                      desabilitada={totalEdicoes > 0 && !aberta}
+                      onClick={() => !aberta && trocarAtual(c.id)}
+                      titulo={diaLongo(c.data_inventario)}
+                      extra={<StatusInventarioBadge status={c.status} />}
+                    />
+                  );
+                })}
+              </div>
+              {totalEdicoes > 0 && (
+                <p className="text-xs text-warning-strong">
+                  Salve ou desfaça as correções para trocar de contagem.
+                </p>
+              )}
+            </Coluna>
 
-          {/* Passo 2: de onde a conta parte. Botões prontos para os casos de sempre; as
-              datas à mão ficam em "Personalizar". */}
-          <Passo numero={2} titulo="Desde quando">
-            <Segmentado<Partida>
-              nome="Desde quando"
-              valor={partida}
-              onValor={escolherPartida}
-              opcoes={[
-                ...(contagemAnterior
-                  ? [
-                      {
-                        valor: 'anterior' as const,
-                        rotulo: `Contagem anterior · ${diaCurto(contagemAnterior.data_inventario)}`,
-                      },
-                    ]
-                  : []),
-                {
-                  valor: 'inicio',
-                  rotulo: primeiraRemessa
-                    ? `Desde o início · 1ª remessa ${diaLongo(`${primeiraRemessa}T12:00:00`)}`
-                    : 'Desde o início (mala vazia)',
-                },
-                ...(contagemAnterior
-                  ? [{ valor: 'contagens' as const, rotulo: 'Só uma contagem × outra' }]
-                  : []),
-                { valor: 'personalizado', rotulo: 'Personalizar' },
-              ]}
-            />
-          </Passo>
-
-          {modo === 'movimento' && (
-            <Passo numero={3} titulo="Até quando">
-              <Segmentado<'contagem' | 'hoje'>
-                nome="Até quando"
-                valor={ateHoje ? 'hoje' : 'contagem'}
-                onValor={(v) => setAteHoje(v === 'hoje')}
-                opcoes={[
-                  {
-                    valor: 'contagem',
-                    rotulo: atual
-                      ? `Até a contagem · ${diaCurto(atual.data_inventario)}`
-                      : 'Até a contagem',
-                  },
-                  { valor: 'hoje', rotulo: 'Até hoje' },
-                ]}
+            <Coluna numero={2} titulo="Desde quando">
+              {contagemAnterior && (
+                <Opcao
+                  marcada={partida === 'anterior'}
+                  onClick={() => escolherPartida('anterior')}
+                  titulo="Da contagem anterior"
+                  detalhe={`Parte do que contou em ${diaLongo(contagemAnterior.data_inventario)}`}
+                />
+              )}
+              <Opcao
+                marcada={partida === 'inicio'}
+                onClick={() => escolherPartida('inicio')}
+                titulo="Desde o início"
+                detalhe={
+                  primeiraRemessa
+                    ? `Mala vazia na 1ª remessa, ${dataLonga(primeiraRemessa)}`
+                    : 'Mala vazia, somando todas as notas'
+                }
               />
-            </Passo>
-          )}
+              {contagemAnterior && (
+                <Opcao
+                  marcada={partida === 'contagens'}
+                  onClick={() => escolherPartida('contagens')}
+                  titulo="Só as duas contagens"
+                  detalhe="Uma contagem contra a outra, sem notas"
+                />
+              )}
+              <Opcao
+                marcada={partida === 'personalizado'}
+                onClick={() => escolherPartida('personalizado')}
+                titulo="Personalizar"
+                detalhe="Escolher a contagem de partida e as datas"
+              />
+            </Coluna>
+
+            <Coluna numero={3} titulo="Até quando e o que conta">
+              {modo === 'movimento' ? (
+                <>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    <Opcao
+                      marcada={!ateHoje}
+                      onClick={() => setAteHoje(false)}
+                      titulo="Até a contagem"
+                      detalhe={atual ? diaLongo(atual.data_inventario) : undefined}
+                    />
+                    <Opcao
+                      marcada={ateHoje}
+                      onClick={() => setAteHoje(true)}
+                      titulo="Até hoje"
+                      detalhe="Inclui o que mudou depois"
+                    />
+                  </div>
+                  <p className="pt-1 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                    Notas de retorno
+                  </p>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    <Opcao
+                      marcada={descontarRetorno}
+                      onClick={() => setDescontarRetorno(true)}
+                      titulo="Descontar"
+                      detalhe="O que voltou ao depósito sai da mala"
+                    />
+                    <Opcao
+                      marcada={!descontarRetorno}
+                      onClick={() => setDescontarRetorno(false)}
+                      titulo="Não descontar"
+                      detalhe="O retorno fica fora da conta"
+                    />
+                  </div>
+                </>
+              ) : (
+                <p className="rounded-xl bg-muted p-3 text-sm text-muted-foreground">
+                  Comparando só as contagens: não há notas, nem período.
+                </p>
+              )}
+            </Coluna>
+          </div>
 
           {partida === 'personalizado' && (
             <div className="flex flex-wrap items-end gap-x-4 gap-y-3 rounded-xl bg-muted/50 p-3">
@@ -1070,13 +1097,14 @@ export function ConferirContagem({
           {/* A conta em português, sempre à mostra: o gerente lê o que está sendo comparado
               antes de olhar qualquer número. */}
           <p
-            className={`rounded-xl p-3 text-sm ${
+            className={`flex items-start gap-2 rounded-xl p-3 text-sm ${
               modo === 'movimento' && periodoInvalido
                 ? 'bg-destructive-subtle text-destructive-strong'
                 : 'bg-info-subtle text-info-strong'
             }`}
           >
-            {explicacao}
+            <Info className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+            <span>{explicacao}</span>
           </p>
         </CardContent>
       </Card>
@@ -1188,7 +1216,7 @@ export function ConferirContagem({
       <Card>
         <CardContent className="space-y-3 p-4">
           <p className="flex items-center gap-2 text-sm font-semibold">
-            <NumeroPasso>{modo === 'movimento' ? 4 : 3}</NumeroPasso>
+            <NumeroPasso>4</NumeroPasso>
             Como ver
             <span className="font-normal text-muted-foreground">
               · Sintético = a conta resumida, linha por linha · Analítico = peça por peça
@@ -1421,6 +1449,7 @@ export function ConferirContagem({
                   rotuloAnterior={rotuloAnterior}
                   rotuloAtual={rotuloAtual}
                   partidaVazia={partidaVazia}
+                  retornoForaDaConta={!descontarRetorno}
                   tipo={tipoFluxo}
                   marcaAtiva={marca}
                   onMarca={(m) =>
@@ -1807,24 +1836,76 @@ function NumeroPasso({ children }: { children: React.ReactNode }) {
   );
 }
 
-/** Um passo do cartão de cima: número, pergunta e os botões de resposta. */
-function Passo({
+/** Uma pergunta do cartão de cima, em coluna; no celular elas se empilham. */
+function Coluna({
   numero,
   titulo,
+  primeira,
   children,
 }: {
   numero: number;
   titulo: string;
+  primeira?: boolean;
   children: React.ReactNode;
 }) {
   return (
-    <div className="space-y-1.5 border-t pt-3">
+    <section
+      aria-label={titulo}
+      className={`space-y-2 ${primeira ? 'lg:pr-4' : 'border-t pt-4 lg:border-t-0 lg:px-4 lg:pt-0'}`}
+    >
       <p className="flex items-center gap-2 text-sm font-semibold">
         <NumeroPasso>{numero}</NumeroPasso>
         {titulo}
       </p>
       {children}
-    </div>
+    </section>
+  );
+}
+
+/** Uma resposta: título e uma linha do que ela faz, com o círculo de "escolhida". */
+function Opcao({
+  marcada,
+  onClick,
+  titulo,
+  detalhe,
+  extra,
+  desabilitada,
+}: {
+  marcada: boolean;
+  onClick: () => void;
+  titulo: string;
+  detalhe?: string;
+  extra?: React.ReactNode;
+  desabilitada?: boolean;
+}) {
+  return (
+    <button
+      type="button"
+      aria-pressed={marcada}
+      disabled={desabilitada}
+      onClick={onClick}
+      className={`flex w-full items-start gap-2.5 rounded-xl border px-3 py-2 text-left transition-colors disabled:pointer-events-none disabled:opacity-50 ${
+        marcada
+          ? 'border-primary bg-primary/5'
+          : 'border-border/80 hover:border-primary/40 hover:bg-accent/60'
+      }`}
+    >
+      <span
+        className={`mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded-full border-2 ${
+          marcada ? 'border-primary' : 'border-muted-foreground/40'
+        }`}
+        aria-hidden="true"
+      >
+        {marcada && <span className="h-2 w-2 rounded-full bg-primary" />}
+      </span>
+      <span className="min-w-0 flex-1">
+        <span className="flex flex-wrap items-center gap-2">
+          <span className="text-sm font-semibold tabular-nums">{titulo}</span>
+          {extra}
+        </span>
+        {detalhe && <span className="block text-xs text-muted-foreground">{detalhe}</span>}
+      </span>
+    </button>
   );
 }
 

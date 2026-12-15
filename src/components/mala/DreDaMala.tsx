@@ -76,6 +76,7 @@ export function DreDaMala({
   rotuloAnterior,
   rotuloAtual,
   partidaVazia,
+  retornoForaDaConta = false,
   tipo,
   marcaAtiva,
   onMarca,
@@ -88,6 +89,8 @@ export function DreDaMala({
   rotuloAnterior: string;
   rotuloAtual: string;
   partidaVazia: boolean;
+  /** "Notas de retorno: não descontar": a linha fica, zerada e avisando. */
+  retornoForaDaConta?: boolean;
   /** Filtro "Movimento" da página: deixa só aquela linha aberta. */
   tipo: FiltroTipo;
   marcaAtiva: string | null;
@@ -263,16 +266,25 @@ export function DreDaMala({
             {comMovimento &&
               TIPOS.map((t) => (
                 <Fragment key={t}>
-                  <Linha
-                    ctx={ctx}
-                    sinal={t === 'remessa' ? '(+)' : '(−)'}
-                    rotulo={`${ROTULO_FLUXO[t]} · ${fmt(docsDe(t).length)} ${
-                      docsDe(t).length === 1 ? 'documento' : 'documentos'
-                    }`}
-                    valores={v[t]}
-                    expansivel={t}
-                  />
-                  {aberta(t) && documentosDe(t)}
+                  {t === 'retorno' && retornoForaDaConta ? (
+                    <Linha
+                      ctx={ctx}
+                      sinal=""
+                      rotulo="Retorno · fora da conta (escolhido no passo 3)"
+                      valores={v.retorno}
+                    />
+                  ) : (
+                    <Linha
+                      ctx={ctx}
+                      sinal={t === 'remessa' ? '(+)' : '(−)'}
+                      rotulo={`${ROTULO_FLUXO[t]} · ${fmt(docsDe(t).length)} ${
+                        docsDe(t).length === 1 ? 'documento' : 'documentos'
+                      }`}
+                      valores={v[t]}
+                      expansivel={t}
+                    />
+                  )}
+                  {aberta(t) && !(t === 'retorno' && retornoForaDaConta) && documentosDe(t)}
                 </Fragment>
               ))}
             {comMovimento && (

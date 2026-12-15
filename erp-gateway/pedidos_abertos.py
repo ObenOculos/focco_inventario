@@ -87,10 +87,13 @@ WHERE p.pgemp_codigo = ANY(%(empresas)s)
         AND n.vdpdv_codigo = p.vdpdv_codigo AND n.vdnfs_situacao <> 'C')
 """
 
+# Remessa: o representante e o DESTINATARIO, so ele (ver mala.py: o responsavel pelo
+# cliente puxava remessas de outros representantes). Venda: qualquer um dos tres.
 _SQL_VINCULO = (
-    "\n  AND (p.pgven_codigo = ANY(%(vendedores)s)"
+    "\n  AND ((p.vdtpo_codigo = ANY(%(tipos_remessa)s) AND p.pgcln_codigo = ANY(%(vendedores)s))"
+    " OR (p.vdtpo_codigo <> ALL(%(tipos_remessa)s) AND (p.pgven_codigo = ANY(%(vendedores)s)"
     " OR p.pgcln_codigo = ANY(%(vendedores)s)"
-    " OR cln.pgview_vendedorresponsavel = ANY(%(vendedores)s))"
+    " OR cln.pgview_vendedorresponsavel = ANY(%(vendedores)s))))"
 )
 
 
@@ -112,6 +115,7 @@ def pedidos_abertos(de: date, ate: date, vendedores: list[int] | None = None,
     if vendedores:
         sql += _SQL_VINCULO
         params["vendedores"] = [int(v) for v in vendedores]
+        params["tipos_remessa"] = sorted(tremessa)
     sql += "\nORDER BY p.vdpdv_datahoraemissao, p.vdpdv_codigo"
     conn = db.conectar()
     try:
@@ -138,12 +142,11 @@ JOIN vd_pedidovenda p
       ON  n.pgemp_codigo = p.pgemp_codigo
       AND n.pgfll_codigo = p.pgfll_codigo
       AND n.vdpdv_codigo = p.vdpdv_codigo
-LEFT JOIN pg_view_relacionaclnforfun cln ON cln.pgview_codigo = n.pgcln_codigo
 WHERE n.pgemp_codigo = ANY(%(empresas)s)
   AND p.vdtpo_codigo = ANY(%(tipos)s)
   AND n.vdnfs_situacao <> 'C'
-  AND (n.pgven_codigo = %(vendedor)s OR n.pgcln_codigo = %(vendedor)s
-       OR cln.pgview_vendedorresponsavel = %(vendedor)s)
+  /* So o destinatario: o responsavel pelo cliente puxava remessa de outro representante. */
+  AND n.pgcln_codigo = %(vendedor)s
 """
 
 

@@ -92,6 +92,7 @@ import focco_mes  # noqa: E402
 import oticas  # noqa: E402
 import oticas_vendas  # noqa: E402
 import panorama  # noqa: E402
+import mala  # noqa: E402
 import pedidos_abertos  # noqa: E402
 import power  # noqa: E402
 
@@ -579,7 +580,8 @@ def movimentos_(
         raise HTTPException(422, "A data inicial não pode ser posterior à final.")
     try:
         with _fila_erp("/movimentos"):
-            df = movimentos.movimentos_por_produto(
+            # `mala`, e não `movimentos`: na remessa só vale o destinatário (ver mala.py).
+            df = mala.movimentos_por_produto(
                 vendedor,
                 str(de),
                 str(ate),
@@ -632,6 +634,10 @@ def movimentos_notas(
             if (tipo is None or r["nota_situacao_cod"] == "C"
                     or (operacoes is not None and r["operacao_cod"] not in operacoes)
                     or movimentos.eh_acessorio(r["codigo_auxiliar"])):
+                continue
+            # Remessa é da mala só se ela for o destino da nota: a mesma regra de mala.py.
+            if tipo == "remessa" and (pd.isna(r["destinatario_cod"])
+                                      or int(r["destinatario_cod"]) != vendedor):
                 continue
             chave = (movimentos.normalizar_codigo(r["codigo_auxiliar"]), tipo, int(r["empresa"]),
                      str(r["numero_nota"]), str(r["nota_movimento"])[:10])
