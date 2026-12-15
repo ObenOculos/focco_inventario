@@ -39,6 +39,59 @@ export type Database = {
   }
   public: {
     Tables: {
+      atividades_ti: {
+        Row: {
+          concluida_em: string | null
+          contexto: Json | null
+          created_at: string
+          criado_por: string
+          descricao: string
+          id: string
+          origem: string
+          resposta: string | null
+          situacao: string
+          tela: string | null
+          titulo: string
+          updated_at: string
+        }
+        Insert: {
+          concluida_em?: string | null
+          contexto?: Json | null
+          created_at?: string
+          criado_por?: string
+          descricao?: string
+          id?: string
+          origem?: string
+          resposta?: string | null
+          situacao?: string
+          tela?: string | null
+          titulo: string
+          updated_at?: string
+        }
+        Update: {
+          concluida_em?: string | null
+          contexto?: Json | null
+          created_at?: string
+          criado_por?: string
+          descricao?: string
+          id?: string
+          origem?: string
+          resposta?: string | null
+          situacao?: string
+          tela?: string | null
+          titulo?: string
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "atividades_ti_criado_por_fkey"
+            columns: ["criado_por"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       codigos_correcao: {
         Row: {
           cod_auxiliar_correto: string

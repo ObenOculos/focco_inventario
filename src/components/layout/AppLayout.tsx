@@ -15,6 +15,7 @@ import {
   Settings,
   PanelLeftClose,
   PanelLeftOpen,
+  ListTodo,
   type LucideIcon,
 } from 'lucide-react';
 
@@ -91,6 +92,8 @@ const GERENTE_LINKS: NavLink[] = [
   { to: '/central', icon: Warehouse, label: 'Visão geral' },
   { to: '/panorama', icon: ChartColumn, label: 'Detalhamento' },
   { to: '/contagens', icon: ClipboardCheck, label: 'Contagens' },
+  // Pedidos do gestor para a TI (14/12/2026): onde cai o que o chat não sabe fazer.
+  { to: '/atividades-ti', icon: ListTodo, label: 'Atividades da TI' },
   { to: '/configuracoes', icon: Settings, label: 'Configurações' },
 ];
 
@@ -400,7 +403,9 @@ export function AppLayout({ children, semBarraInferior = false }: AppLayoutProps
           className={`min-w-0 flex-1 overflow-x-hidden p-4 md:p-6 md:pb-6 md:pl-6 ${
             // A folga de 5rem só existe para a barra inferior não cobrir o conteúdo. Sem
             // barra, ela viraria rolagem sobrando no fim de toda página.
-            semBarraInferior ? 'pb-[env(safe-area-inset-bottom)]' : 'pb-[calc(5rem+env(safe-area-inset-bottom))]'
+            semBarraInferior
+              ? 'pb-[env(safe-area-inset-bottom)]'
+              : 'pb-[calc(5rem+env(safe-area-inset-bottom))]'
           }`}
         >
           {children}

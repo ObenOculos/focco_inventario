@@ -22,6 +22,7 @@ const ConsultaErp = lazy(() => import('./pages/ConsultaErp'));
 const Panorama = lazy(() => import('./pages/Panorama'));
 const CentralEstoque = lazy(() => import('./pages/CentralEstoque'));
 const ExportarXml = lazy(() => import('./pages/ExportarXml'));
+const AtividadesTi = lazy(() => import('./pages/AtividadesTi'));
 const NotFound = lazy(() => import('./pages/NotFound'));
 
 const HomeRedirect = () => {
@@ -133,6 +134,14 @@ const router = createBrowserRouter(
           element: (
             <ProtectedRoute allowedRoles={['gerente']}>
               <Contagens />
+            </ProtectedRoute>
+          ),
+        },
+        {
+          path: '/atividades-ti',
+          element: (
+            <ProtectedRoute allowedRoles={['gerente']}>
+              <AtividadesTi />
             </ProtectedRoute>
           ),
         },
