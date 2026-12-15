@@ -679,6 +679,21 @@ def pedidos_abertos_(
     return {"total": len(df), "dados": _para_json(df)}
 
 
+@app.get("/primeira-remessa", dependencies=PROTEGIDO)
+def primeira_remessa_(
+    vendedor: int = Query(...),
+    empresas: list[int] | None = Query(None),
+    tipos_remessa: list[int] | None = Query(None),
+):
+    """O dia da primeira remessa do representante: o "desde o início" da conferência."""
+    try:
+        with _fila_erp("/primeira-remessa"):
+            dia = pedidos_abertos.primeira_remessa(vendedor, empresas, tipos_remessa)
+    except Exception as exc:
+        raise _erro_erp(exc)
+    return {"vendedor": vendedor, "data": dia.isoformat() if dia else None}
+
+
 @app.get("/saidas", dependencies=PROTEGIDO)
 def saidas(
     de: date = Query(..., description="Data inicial (AAAA-MM-DD)"),

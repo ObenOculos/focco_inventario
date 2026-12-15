@@ -109,6 +109,17 @@ const OPERACOES: Record<string, { caminho: string; montar: (p: Params) => URLSea
       return q;
     },
   },
+  // O dia da primeira remessa do representante: o "desde o início" da conferência.
+  'primeira-remessa': {
+    caminho: '/primeira-remessa',
+    montar: (p) => {
+      const q = new URLSearchParams();
+      q.set('vendedor', String(exigirInteiro(p.vendedor, 'vendedor')));
+      for (const e of listaInteiros(p.empresas, 'empresas')) q.append('empresas', e);
+      for (const t of listaInteiros(p.tipos_remessa, 'tipos_remessa')) q.append('tipos_remessa', t);
+      return q;
+    },
+  },
   regras: {
     caminho: '/regras',
     montar: () => new URLSearchParams(),

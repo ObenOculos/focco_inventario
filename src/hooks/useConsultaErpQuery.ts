@@ -326,3 +326,19 @@ export function useErpPedidosAbertosQuery(parametros: ParametrosPedidosAbertos |
     retryDelay: esperaEntreTentativas,
   });
 }
+
+/** O dia da primeira remessa faturada do representante: o "desde o início" da conferência. */
+export function useErpPrimeiraRemessaQuery(vendedor: number | null) {
+  return useQuery<string | null, ErroErp>({
+    queryKey: ['erp', 'primeira-remessa', vendedor],
+    queryFn: async () => {
+      const r = await chamarErp<{ data: string | null }>('primeira-remessa', { vendedor });
+      return r.data;
+    },
+    enabled: vendedor !== null && Number.isFinite(vendedor),
+    // A primeira remessa não muda: uma consulta por sessão basta.
+    staleTime: Infinity,
+    retry: repetirSeTransitorio,
+    retryDelay: esperaEntreTentativas,
+  });
+}

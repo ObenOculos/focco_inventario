@@ -127,3 +127,37 @@ def pedidos_abertos(de: date, ate: date, vendedores: list[int] | None = None,
     df["quantidade"] = pd.to_numeric(df["quantidade"], errors="coerce").fillna(0)
     df["valor"] = pd.to_numeric(df["valor"], errors="coerce").fillna(0)
     return df.reset_index(drop=True)
+
+
+# A primeira remessa do representante: o "desde o inicio" da conferencia da mala.
+# Pela EMISSAO do pedido, a mesma data que a conferencia usa para recortar as notas.
+_SQL_PRIMEIRA_REMESSA = """
+SELECT MIN(p.vdpdv_datahoraemissao)::date
+FROM vd_notafiscalsaida n
+JOIN vd_pedidovenda p
+      ON  n.pgemp_codigo = p.pgemp_codigo
+      AND n.pgfll_codigo = p.pgfll_codigo
+      AND n.vdpdv_codigo = p.vdpdv_codigo
+LEFT JOIN pg_view_relacionaclnforfun cln ON cln.pgview_codigo = n.pgcln_codigo
+WHERE n.pgemp_codigo = ANY(%(empresas)s)
+  AND p.vdtpo_codigo = ANY(%(tipos)s)
+  AND n.vdnfs_situacao <> 'C'
+  AND (n.pgven_codigo = %(vendedor)s OR n.pgcln_codigo = %(vendedor)s
+       OR cln.pgview_vendedorresponsavel = %(vendedor)s)
+"""
+
+
+def primeira_remessa(vendedor: int, empresas: list[int] | None = None,
+                     tipos_remessa: list[int] | None = None) -> date | None:
+    """Dia da primeira remessa faturada para o representante; None se nunca recebeu."""
+    tipos = sorted(movimentos.TIPOS_REMESSA if tipos_remessa is None else tipos_remessa)
+    conn = db.conectar()
+    try:
+        with conn.cursor() as cur:
+            cur.execute(_SQL_PRIMEIRA_REMESSA, {
+                "empresas": list(empresas or db.EMPRESAS_PADRAO), "tipos": tipos,
+                "vendedor": int(vendedor)})
+            linha = cur.fetchone()
+    finally:
+        conn.close()
+    return linha[0] if linha else None
