@@ -1265,9 +1265,19 @@ export function ConferirContagem({
           )}
           {movimentoNaTela && janela && (
             <p className="text-xs text-muted-foreground">
-              Notas de {format(new Date(`${janela.de}T12:00:00`), 'dd/MM')} a{' '}
-              {format(new Date(`${janela.ate}T12:00:00`), 'dd/MM')}. A conta linha por linha está na
-              leitura Sintético, logo abaixo.
+              {/* Com o ano quando o período cruza a virada: "24/01 a 02/12" de anos diferentes
+                  parece um período de onze meses. */}
+              Notas de{' '}
+              {format(
+                new Date(`${janela.de}T12:00:00`),
+                janela.de.slice(0, 4) === janela.ate.slice(0, 4) ? 'dd/MM' : 'dd/MM/yy'
+              )}{' '}
+              a{' '}
+              {format(
+                new Date(`${janela.ate}T12:00:00`),
+                janela.de.slice(0, 4) === janela.ate.slice(0, 4) ? 'dd/MM' : 'dd/MM/yy'
+              )}
+              . A conta linha por linha está na leitura Sintético, logo abaixo.
             </p>
           )}
           <div className="grid grid-cols-2 gap-x-4 gap-y-5 xl:grid-cols-4">

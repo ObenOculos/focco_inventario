@@ -33,3 +33,12 @@ export function juntarPorNota(itens: readonly NotaDoMovimento[]): NotaDoMoviment
     (a, b) => b.data.localeCompare(a.data) || b.nota.localeCompare(a.nota, 'pt-BR', { numeric: true })
   );
 }
+
+/**
+ * `24/01/22`: com o ano, para listas que podem cruzar anos ("desde o início" vai a 2021).
+ * O `diaDaNota` sem ano fica para o que é sempre de um período curto.
+ */
+export const diaComAno = (iso: string) => {
+  const [a, m, d] = iso.slice(0, 10).split('-');
+  return `${d}/${m}/${a.slice(2)}`;
+};

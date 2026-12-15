@@ -17,7 +17,7 @@ import { Pagination } from '@/components/Pagination';
 import { usePagination } from '@/hooks/usePagination';
 import type { NotaDoMovimento } from '@/hooks/useConsultaErpQuery';
 import { normalizarCodigoErp } from '@/lib/codigoErp';
-import { diaDaNota } from '@/lib/notasMala';
+import { diaComAno } from '@/lib/notasMala';
 import { alternarOrdem, type Ordenacao } from '@/lib/ordenacao';
 import { ROTULO_FLUXO, type FiltroTipo, type TipoFluxo } from '@/lib/fluxoMala';
 
@@ -158,7 +158,7 @@ export function MovimentoPecaAPeca({
     try {
       const XLSX = await import('xlsx');
       const planilha = paginacao.filteredData.map((l) => ({
-        Data: diaDaNota(l.data),
+        Data: diaComAno(l.data),
         Tipo: ROTULO[l.tipo],
         Documento: l.documento,
         Loja: l.loja,
@@ -228,7 +228,7 @@ export function MovimentoPecaAPeca({
           <TableBody>
             {paginacao.paginatedData.map((l) => (
               <TableRow key={l.id}>
-                <TableCell className="tabular-nums">{diaDaNota(l.data)}</TableCell>
+                <TableCell className="tabular-nums">{diaComAno(l.data)}</TableCell>
                 <TableCell>
                   <Badge variant={VARIANTE[l.tipo]}>{ROTULO[l.tipo]}</Badge>
                 </TableCell>

@@ -12,7 +12,7 @@ import type { NotaDoMovimento } from '@/hooks/useConsultaErpQuery';
 import { categoriaDa, SEM_CATEGORIA, type ComCategorias } from '@/lib/categoriasProduto';
 import { normalizarCodigoErp } from '@/lib/codigoErp';
 import { ROTULO_FLUXO, type FiltroTipo, type TipoFluxo } from '@/lib/fluxoMala';
-import { diaDaNota } from '@/lib/notasMala';
+import { diaComAno } from '@/lib/notasMala';
 
 /**
  * A conta da mala como uma DRE: uma linha por passo, com o sinal na frente, o total e uma
@@ -199,7 +199,7 @@ export function DreDaMala({
           <span className="tabular-nums">
             <span className="font-medium text-foreground hover:underline">{documento(x.nota)}</span>
             {' · '}
-            {diaDaNota(x.data)} · Loja {x.loja}
+            {diaComAno(x.data)} · Loja {x.loja}
           </span>
         }
       />
@@ -208,11 +208,14 @@ export function DreDaMala({
 
   const pctBateu: Valores = {
     total: v.pecas.total ? Math.round((v.bateu.total / v.pecas.total) * 100) : 0,
+    // Só as marcas com peça: nelas 0% é resposta ("nada bateu"), não ausência.
     marca: new Map(
-      marcas.map((m) => {
-        const p = v.pecas.marca.get(m) ?? 0;
-        return [m, p ? Math.round(((v.bateu.marca.get(m) ?? 0) / p) * 100) : 0];
-      })
+      marcas
+        .filter((m) => (v.pecas.marca.get(m) ?? 0) > 0)
+        .map((m) => [
+          m,
+          Math.round(((v.bateu.marca.get(m) ?? 0) / (v.pecas.marca.get(m) ?? 1)) * 100),
+        ])
     ),
   };
 
@@ -310,6 +313,7 @@ export function DreDaMala({
               rotulo={`Bateu · ${fmt(v.bateu.total)} de ${fmt(v.pecas.total)} peças`}
               valores={pctBateu}
               formato={(n) => `${n}%`}
+              zeroVale
             />
           </TableBody>
         </Table>
@@ -339,25 +343,29 @@ function Valores({
   valores: x,
   formato = fmt,
   tom,
+  zeroVale = false,
 }: {
   ctx: Ctx;
   valores: Valores;
   formato?: (n: number) => string;
   tom?: (n: number) => string;
+  /** Zero é um valor (0% bateu); "—" só para a marca que não tem o número. */
+  zeroVale?: boolean;
 }) {
   return (
     <>
       <TableCell className={`${CELULA} ${tom?.(x.total) ?? ''}`}>{formato(x.total)}</TableCell>
       {ctx.marcas.map((m) => {
         const n = x.marca.get(m) ?? 0;
+        const vazio = zeroVale ? !x.marca.has(m) : n === 0;
         return (
           <TableCell
             key={m}
-            className={`${CELULA} ${n === 0 ? 'text-muted-foreground/60' : (tom?.(n) ?? '')} ${
+            className={`${CELULA} ${vazio ? 'text-muted-foreground/60' : (tom?.(n) ?? '')} ${
               ctx.marcaAtiva === m ? 'bg-primary/5' : ''
             }`}
           >
-            {n === 0 ? '—' : formato(n)}
+            {vazio ? '—' : formato(n)}
           </TableCell>
         );
       })}
@@ -375,8 +383,10 @@ function Linha({
   expansivel,
   formato,
   tom,
+  zeroVale,
 }: {
   ctx: Ctx;
+  zeroVale?: boolean;
   sinal: string;
   rotulo: string;
   valores: Valores;
@@ -407,7 +417,7 @@ function Linha({
           <span className="pl-5">{rotulo}</span>
         )}
       </TableCell>
-      <Valores ctx={ctx} valores={valores} formato={formato} tom={tom} />
+      <Valores ctx={ctx} valores={valores} formato={formato} tom={tom} zeroVale={zeroVale} />
     </TableRow>
   );
 }
