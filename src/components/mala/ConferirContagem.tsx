@@ -126,7 +126,7 @@ import { normalizarGrafia } from '@/lib/codigoAuxiliar';
 import { chavePedido, usePedidosConsideradosQuery } from '@/hooks/usePedidosConsiderados';
 import { agruparPedidos, pedidosComoNotas, somarPedidosAosMovimentos } from '@/lib/pedidosAbertos';
 import { diaDaNota, juntarPorNota, textoDasNotas } from '@/lib/notasMala';
-import { pecas } from '@/lib/reposicaoMala';
+import { pecas, pecasEUnidades } from '@/lib/reposicaoMala';
 import {
   casaComSelecao,
   SELECAO_VAZIA,
@@ -288,6 +288,8 @@ export function ConferirContagem({
   const [situacoes, setSituacoes] = useState<readonly Situacao[]>(SITUACAO_PADRAO);
   /** "Mudar a conta" aberto: as premissas recolhidas por padrão. */
   const [ajustando, setAjustando] = useState(false);
+  /** A confirmação do "usar o que deveria ter" em massa, aberta. */
+  const [confirmandoMassa, setConfirmandoMassa] = useState(false);
   /** A peça com a janela de detalhe aberta. */
   const [pecaAberta, setPecaAberta] = useState<LinhaTela | null>(null);
   /** A nota aberta no espelho (clique numa nota da conta). */
@@ -838,6 +840,50 @@ export function ConferirContagem({
       valor,
     };
   }, [paginacao.filteredData, edicoes]);
+  /**
+   * O "usar N" de cada linha, de uma vez, nas peças à mostra (todas as páginas, com busca,
+   * situação, nota e categoria). Fica de fora o que o gerente já decidiu à mão: a peça com
+   * número digitado e a peça adicionada — o +1 dela voltaria a zero, desfazendo o bipe.
+   * Falta e sobra vêm separadas porque significam coisas opostas: aceitar a falta afirma
+   * que a peça está na mala, e é aí que um sumiço de verdade pode ser escondido.
+   */
+  const emMassa = useMemo(() => {
+    const linhas: { codigo: string; alvo: number }[] = [];
+    const falta = { pecas: 0, unidades: 0, valor: 0 };
+    const sobra = { pecas: 0, unidades: 0 };
+    for (const l of paginacao.filteredData) {
+      if (edicoes[l.codigo_auxiliar] !== undefined) continue;
+      if (codigosAdicionados.has(l.codigo_auxiliar)) continue;
+      const alvo = Math.max(0, l.esperado);
+      const dif = l.quantidade_b - alvo;
+      if (dif === 0) continue;
+      linhas.push({ codigo: l.codigo_auxiliar, alvo });
+      if (dif < 0) {
+        falta.pecas += 1;
+        falta.unidades -= dif;
+        falta.valor -= dif * l.valor_unitario;
+      } else {
+        sobra.pecas += 1;
+        sobra.unidades += dif;
+      }
+    }
+    return { linhas, falta, sobra };
+  }, [paginacao.filteredData, edicoes, codigosAdicionados]);
+  const aplicarEmMassa = () => {
+    const antes = edicoes;
+    const n = emMassa.linhas.length;
+    setEdicoes((prev) => {
+      const novo = { ...prev };
+      for (const { codigo, alvo } of emMassa.linhas) novo[codigo] = alvo;
+      return novo;
+    });
+    setConfirmandoMassa(false);
+    // Desfaz só este lote: o "Desfazer correções" de cima levaria junto o que foi digitado.
+    toast.success(`${pecas(n)} corrigidas. Salve para gravar.`, {
+      action: { label: 'Desfazer', onClick: () => setEdicoes(antes) },
+    });
+  };
+
   const situacaoPadrao =
     situacoesAtivas.length === SITUACAO_PADRAO.length &&
     SITUACAO_PADRAO.every((x) => situacoesAtivas.includes(x));
@@ -1801,12 +1847,27 @@ export function ConferirContagem({
                       </span>
                     )}
                   </span>
-                  {filtroMexido && (
-                    <Button variant="ghost" size="sm" onClick={limparFiltros}>
-                      <X className="mr-1.5 h-3.5 w-3.5" aria-hidden="true" />
-                      Limpar filtros
-                    </Button>
-                  )}
+                  <div className="flex flex-wrap items-center gap-2">
+                    {filtroMexido && (
+                      <Button variant="ghost" size="sm" onClick={limparFiltros}>
+                        <X className="mr-1.5 h-3.5 w-3.5" aria-hidden="true" />
+                        Limpar filtros
+                      </Button>
+                    )}
+                    {/* Só com movimento na tela: sem ele, "deveria ter" é só a contagem
+                        anterior, e copiá-la em massa apagaria a contagem nova. */}
+                    {editavel && movimentoNaTela && emMassa.linhas.length > 0 && (
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        onClick={() => setConfirmandoMassa(true)}
+                        disabled={ocupado}
+                      >
+                        <Check className="mr-1.5 h-3.5 w-3.5" aria-hidden="true" />
+                        Usar o que deveria ter ({fmt(emMassa.linhas.length)})
+                      </Button>
+                    )}
+                  </div>
                 </div>
               )}
             </div>
@@ -1983,6 +2044,47 @@ export function ConferirContagem({
               rotuloAtual={rotuloAtual}
             />
           )}
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={confirmandoMassa} onOpenChange={setConfirmandoMassa}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Usar o que deveria ter nas peças à mostra?</DialogTitle>
+            <DialogDescription>
+              O "Contou" de {pecas(emMassa.linhas.length)} vira o "Deveria ter". Peça que você já
+              corrigiu à mão fica como está. Nada é gravado até salvar.
+            </DialogDescription>
+          </DialogHeader>
+          <ul className="space-y-2 text-sm tabular-nums">
+            {emMassa.falta.pecas > 0 && (
+              <li className="rounded-xl bg-destructive-subtle p-3">
+                <p className="font-semibold text-destructive-strong">
+                  Aceitar a falta: {pecasEUnidades(emMassa.falta.pecas, emMassa.falta.unidades)}
+                </p>
+                <p className="text-muted-foreground">
+                  {reais(emMassa.falta.valor)} deixam de aparecer como falta. Faça isso só se a
+                  peça está mesmo na mala e não foi bipada.
+                </p>
+              </li>
+            )}
+            {emMassa.sobra.pecas > 0 && (
+              <li className="rounded-xl bg-warning-subtle p-3">
+                <p className="font-semibold text-warning-strong">
+                  Tirar a sobra: {pecasEUnidades(emMassa.sobra.pecas, emMassa.sobra.unidades)}
+                </p>
+                <p className="text-muted-foreground">
+                  A contagem baixa para o que a conta diz que a mala tem.
+                </p>
+              </li>
+            )}
+          </ul>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setConfirmandoMassa(false)}>
+              Cancelar
+            </Button>
+            <Button onClick={aplicarEmMassa}>Corrigir {pecas(emMassa.linhas.length)}</Button>
+          </DialogFooter>
         </DialogContent>
       </Dialog>
 
