@@ -214,6 +214,14 @@ deploy da Vercel (tela) e `supabase functions deploy mcp-optistock` (só com ped
 - `supabase/config.toml`: `[functions.mcp-optistock] verify_jwt = false`, com a autorização
   feita no corpo, como na `erp-consulta`.
 
+**NO AR em 18/12/2026 (commit e784715).** Painel de produção: Site URL
+`https://focco-inventario.vercel.app`, Redirect `https://focco-inventario.vercel.app/**`, OAuth
+Server ligado com `/oauth/autorizar` e registro dinâmico (o Supabase de produção anuncia
+`offline_access`). Função `mcp-optistock` publicada (bundle de 4,3 MB, carrega `src/lib`);
+metadados e 401 conferidos. Tela publicada na Vercel. Painel "Perguntar" do chat antigo
+fica FORA do `AppLayout` (código guardado). Endereço do conector:
+`https://evsneoercdzzwxmhuxid.supabase.co/functions/v1/mcp-optistock`
+
 ### Etapa 3: as demais consultas (cerca de 1 a 2 dias)
 - Reaproveitar as chamadas ao gateway que a `erp-consulta` já faz, com os mesmos padrões e regras.
 - Revisar as descrições das consultas com perguntas reais do Fábio.
