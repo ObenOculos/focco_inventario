@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '@/contexts/AuthContext';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -26,12 +26,17 @@ export default function Auth() {
   const [loading, setLoading] = useState(false);
   const { signIn, signUp, user } = useAuth();
   const navigate = useNavigate();
+  const location = useLocation();
+  // Quem mandou para o login e quer a pessoa de volta (hoje, só a autorização do ChatGPT em
+  // /oauth/autorizar, que perderia o pedido se caísse na Central). Só caminho interno.
+  const voltarPara = (location.state as { voltarPara?: string } | null)?.voltarPara;
+  const destino = voltarPara?.startsWith('/') && !voltarPara.startsWith('//') ? voltarPara : '/central';
 
   useEffect(() => {
     if (user) {
-      navigate('/central');
+      navigate(destino, { replace: true });
     }
-  }, [user, navigate]);
+  }, [user, navigate, destino]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -49,7 +54,7 @@ export default function Auth() {
           }
         } else {
           toast.success('Login realizado com sucesso!');
-          navigate('/central');
+          navigate(destino, { replace: true });
         }
       } else {
         const validated = signupSchema.parse({ email, password, nome });

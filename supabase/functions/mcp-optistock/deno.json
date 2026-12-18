@@ -1,0 +1,21 @@
+{
+  "imports": {
+    "@/hooks/usePanoramaQuery": "./so-tipos.ts",
+    "@/hooks/useFoccoPecasQuery": "./so-tipos.ts",
+    "@/hooks/useOticasEstoqueQuery": "./so-tipos.ts",
+    "@/hooks/usePowerEstoqueQuery": "./so-tipos.ts",
+    "@/hooks/useVendedoresQuery": "./so-tipos.ts",
+    "@/hooks/useDashboardQuery": "./so-tipos.ts",
+    "@/integrations/supabase/client": "./so-tipos.ts",
+    "jszip": "./so-tipos.ts",
+    "@/lib/centralEstoque": "../../../src/lib/centralEstoque.ts",
+    "@/lib/reposicaoMala": "../../../src/lib/reposicaoMala.ts",
+    "@/lib/gerarXmlCiclone": "../../../src/lib/gerarXmlCiclone.ts",
+    "@/lib/codigoAuxiliar": "../../../src/lib/codigoAuxiliar.ts",
+    "@/lib/categoriasProduto": "../../../src/lib/categoriasProduto.ts",
+    "@/lib/pecasFocco": "../../../src/lib/pecasFocco.ts",
+    "@/lib/estoqueOticas": "../../../src/lib/estoqueOticas.ts",
+    "date-fns": "npm:date-fns@3",
+    "@/lib/resumoGrupo": "../../../src/lib/resumoGrupo.ts"
+  }
+}

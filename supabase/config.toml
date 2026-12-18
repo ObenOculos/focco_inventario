@@ -70,3 +70,26 @@ verify_jwt = false
 # não é "tem token?", é "é gerente?".
 [functions.erp-consulta]
 verify_jwt = false
+
+# Mesmo motivo da erp-consulta: a função precisa do `user.id` para exigir gerente.
+[functions.chat-gestor]
+verify_jwt = false
+
+# Conector MCP do ChatGPT do Fábio (PLANO_CONECTOR_MCP.md). verify_jwt = false porque o
+# ChatGPT precisa receber o 401 com WWW-Authenticate da própria função para abrir o login;
+# a função valida o token e exige gerente no corpo, como a erp-consulta.
+[functions.mcp-optistock]
+verify_jwt = false
+
+# Servidor OAuth 2.1 do Supabase, para o ChatGPT do Fábio entrar no conector MCP
+# (PLANO_CONECTOR_MCP.md, Etapa 2). Vale só para o Supabase LOCAL: em produção a mesma
+# configuração é ligada no painel (Authentication → OAuth Server).
+# ⚠️ Nunca rodar `supabase config push` com este arquivo: o site_url local (porta 3000 do
+# Vite) iria por cima do endereço de produção.
+[auth]
+site_url = "http://localhost:3000"
+
+[auth.oauth_server]
+enabled = true
+authorization_url_path = "/oauth/autorizar"
+allow_dynamic_registration = true

@@ -336,7 +336,7 @@ function Conversa({ contexto }: { contexto: AtividadeTi['contexto'] }) {
       <div className="max-h-60 space-y-2 overflow-y-auto rounded-xl bg-muted p-3 text-sm">
         {conversa.map((m, i) => (
           <p key={i}>
-            <span className="font-semibold">{m.papel === 'assistente' ? 'Chat' : 'Pedido'}:</span>{' '}
+            <span className="font-semibold">{m.papel === 'assistente' ? 'Chat' : 'Gestor'}:</span>{' '}
             {m.texto}
           </p>
         ))}

@@ -2,6 +2,7 @@ import { Toaster as Sonner } from '@/components/ui/sonner';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { createBrowserRouter, RouterProvider, Navigate, Outlet } from 'react-router-dom';
 import { AuthProvider, useAuth } from '@/contexts/AuthContext';
+import { ChatGestorProvider } from '@/contexts/ChatGestorContext';
 import { ProtectedRoute } from '@/components/ProtectedRoute';
 import { PageLoader } from '@/components/PageLoader';
 import { lazy, Suspense } from 'react';
@@ -24,6 +25,7 @@ const CentralEstoque = lazy(() => import('./pages/CentralEstoque'));
 const ExportarXml = lazy(() => import('./pages/ExportarXml'));
 const AtividadesTi = lazy(() => import('./pages/AtividadesTi'));
 const PedidosAbertos = lazy(() => import('./pages/PedidosAbertos'));
+const OAuthAutorizar = lazy(() => import('./pages/OAuthAutorizar'));
 const NotFound = lazy(() => import('./pages/NotFound'));
 
 const HomeRedirect = () => {
@@ -60,6 +62,8 @@ const router = createBrowserRouter(
       children: [
         { path: '/', element: <HomeRedirect /> },
         { path: '/auth', element: <Auth /> },
+        // Autorização do ChatGPT (conector MCP). A página cuida do login e do papel sozinha.
+        { path: '/oauth/autorizar', element: <OAuthAutorizar /> },
         {
           path: '/dashboard',
           element: (
@@ -232,7 +236,10 @@ const App = () => (
   <AuthProvider>
     <TooltipProvider>
       <Sonner />
-      <RouterProvider router={router} />
+      {/* Acima do roteador: a conversa do chat do gestor sobrevive à troca de tela. */}
+      <ChatGestorProvider>
+        <RouterProvider router={router} />
+      </ChatGestorProvider>
     </TooltipProvider>
   </AuthProvider>
 );

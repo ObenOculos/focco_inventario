@@ -1,4 +1,5 @@
 import { useMemo, type ReactNode } from 'react';
+import { useContextoDaTela } from '@/contexts/ChatGestorContext';
 import { AlertTriangle, ChevronRight } from 'lucide-react';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Pendencia } from '@/components/central/estoqueGrupoUi';
@@ -12,14 +13,16 @@ import { useOticasEstoqueQuery } from '@/hooks/useOticasEstoqueQuery';
 import { usePowerEstoqueQuery } from '@/hooks/usePowerEstoqueQuery';
 import { useInventariosAguardandoQuery } from '@/hooks/useDashboardQuery';
 import { useVendedoresQuery } from '@/hooks/useVendedoresQuery';
+import { DIAS_VENCIDA } from '@/lib/centralEstoque';
 import {
-  DIAS_VENCIDA,
-  montarCentral,
-  resumirEstoqueFocco,
-  somarContagens,
-} from '@/lib/centralEstoque';
-import { faltasDasOticas } from '@/lib/estoqueOticas';
-import { resumirPeca } from '@/lib/pecasFocco';
+  pendenciasDoGrupo,
+  resumoFocco,
+  resumoOticas,
+  resumoPower,
+  tabelaDoGrupo,
+  type Fonte,
+  type Resumo,
+} from '@/lib/resumoGrupo';
 import { fmt, fmtReais } from '@/lib/formatoEstoque';
 
 /**
@@ -44,34 +47,6 @@ type Empresa = 'focco' | 'power' | 'oticas';
  */
 const HORAS_DADO_VELHO = 30;
 
-interface Fonte {
-  nome: string;
-  /** Quando o dado foi tirado (o Ciclone: quando foi consultado). */
-  quando: Date;
-  /** O Ciclone é consulta na hora: mostra o horário, não o dia. */
-  aoVivo: boolean;
-}
-
-interface Resumo {
-  quantidade: number;
-  unidade: string;
-  custo: number;
-  vendeu: number | null;
-  /** Dias de venda que a `vendeu` cobre (30, ou o período da exportação do SSótica). */
-  diasDeVenda: number;
-  falta: number | null;
-  /** Peças = produtos distintos com saldo (na Focco, referência + cor). `null` = a fonte não diz. */
-  pecas: number | null;
-  /** Estoque a preço de venda. Só a Focco tem preço de tabela; as outras fontes, só custo. */
-  venda: number | null;
-  /** Do que é a falta: "cores", "graus", "peças". */
-  faltaDe: string;
-  fonte: Fonte | null;
-}
-
-/** A data do gateway vem sem fuso ("2026-12-14T03:10"): o `Date` lê como hora local, que é a certa. */
-const lerData = (iso: string | null | undefined) => (iso ? new Date(iso) : null);
-
 export function ResumoGeral({
   onAbrir,
 }: {
@@ -88,95 +63,45 @@ export function ResumoGeral({
   const contados = useEstoqueInventariadoQuery(true);
   const fila = useInventariosAguardandoQuery(true);
 
-  const focco = useMemo<Resumo | null>(() => {
-    if (!interno.data || !externo.data) return null;
-    const e = resumirEstoqueFocco(interno.data, externo.data);
-    const linhas = pecas.data?.pecas.map(resumirPeca);
-    // Peça = referência + cor: a lista vem por cor e tamanho, então junta por cor.
-    const pecasComSaldo = pecas.data
-      ? pecas.data.pecas.reduce((t, p) => {
-          const porCor = new Map<string, number>();
-          for (const c of p.cores) porCor.set(c[0], (porCor.get(c[0]) ?? 0) + c[2] + c[3] + c[4]);
-          return t + [...porCor.values()].filter((q) => q > 0).length;
-        }, 0)
-      : null;
-    return {
-      quantidade: e.total,
-      unidade: 'unidades',
-      pecas: pecasComSaldo,
-      venda: e.venda,
-      custo: e.custo,
-      vendeu: linhas ? linhas.reduce((s, l) => s + l.vendeu30, 0) : null,
-      diasDeVenda: pecas.data?.dias_de_venda ?? 30,
-      falta: linhas ? linhas.reduce((s, l) => s + l.zeradas, 0) : null,
-      faltaDe: 'cores',
-      fonte: { nome: 'Ciclone', quando: new Date(interno.dataUpdatedAt), aoVivo: true },
-    };
-  }, [interno.data, interno.dataUpdatedAt, externo.data, pecas.data]);
-
-  const lentes = useMemo<Resumo | null>(() => {
-    const p = power.data;
-    if (!p) return null;
-    const quando = lerData(p.gerado_em);
-    return {
-      quantidade: p.unidades,
-      unidade: 'unidades',
-      // O relatório do Microbit não traz a contagem de graus com saldo nem o preço de venda.
-      pecas: null,
-      venda: null,
-      custo: p.custo,
-      // Janela sem o relatório de um dos meses dá venda menor e um estoque que "dura" mais
-      // do que dura: melhor não mostrar.
-      vendeu: p.venda.completa ? p.venda.lentes.reduce((s, l) => s + l.vendeu30, 0) : null,
-      diasDeVenda: 30,
-      falta: p.venda.lentes.reduce((s, l) => s + l.zerados, 0),
-      faltaDe: 'graus',
-      fonte: quando ? { nome: 'Microbit', quando, aoVivo: false } : null,
-    };
-  }, [power.data]);
-
-  const lojas = useMemo<Resumo | null>(() => {
-    const o = oticas.data;
-    if (!o) return null;
-    const quando = lerData(o.foto);
-    const periodo = o.periodo_venda;
-    return {
-      quantidade: o.unidades,
-      unidade: 'unidades',
-      pecas: o.produtos.filter((p) => p.unidades > 0).length,
-      venda: null,
-      custo: o.custo,
-      // Sem período de venda o SSótica só diz "já vendeu um dia", que não é venda do mês.
-      vendeu: periodo
-        ? o.produtos.reduce(
-            (s, p) => s + Object.values(p.lojas).reduce((t, l) => t + l.venda, 0),
-            0
-          )
+  // As contas moram em `resumoGrupo.ts`, que o conector MCP também usa: o número que o
+  // ChatGPT do Fábio cita tem de ser o mesmo destes cartões.
+  const focco = useMemo<Resumo | null>(
+    () =>
+      interno.data && externo.data
+        ? resumoFocco(interno.data, externo.data, pecas.data, new Date(interno.dataUpdatedAt))
         : null,
-      diasDeVenda: periodo
-        ? Math.round((Date.parse(periodo.ate) - Date.parse(periodo.de)) / 86_400_000) + 1
-        : 30,
-      falta: faltasDasOticas(o).length,
-      faltaDe: 'peças',
-      fonte: quando ? { nome: 'SSótica', quando, aoVivo: false } : null,
-    };
-  }, [oticas.data]);
-
-  const pendencias = useMemo(() => {
-    const central =
-      vendedores.data && contados.data && fila.data
-        ? montarCentral(vendedores.data, somarContagens(contados.data), fila.data)
-        : null;
-    return {
-      contar: central ? central.malas.filter((m) => m.passo === 'contar').length : null,
-      aprovar: central ? central.malas.filter((m) => m.passo === 'aprovar').length : null,
-      zerados: lentes ? lentes.falta : null,
-      trocar: oticas.data ? faltasDasOticas(oticas.data).filter((f) => f.outra).length : null,
-    };
-  }, [vendedores.data, contados.data, fila.data, lentes, oticas.data]);
+    [interno.data, interno.dataUpdatedAt, externo.data, pecas.data]
+  );
+  const lentes = useMemo(() => (power.data ? resumoPower(power.data) : null), [power.data]);
+  const lojas = useMemo(() => (oticas.data ? resumoOticas(oticas.data) : null), [oticas.data]);
+  const pendencias = useMemo(
+    () =>
+      pendenciasDoGrupo({
+        vendedores: vendedores.data,
+        contados: contados.data,
+        fila: fila.data,
+        power: lentes,
+        oticas: oticas.data,
+      }),
+    [vendedores.data, contados.data, fila.data, lentes, oticas.data]
+  );
 
   const focoFalhou = interno.isError || externo.isError;
   const malasFalharam = vendedores.isError || contados.isError || fila.isError;
+
+  // O que o chat do gestor enxerga nesta aba: os mesmos números dos cartões e do "Precisa de
+  // você". Fonte que falhou ou ainda carrega vai como `null`, e o chat diz que não tem o dado.
+  const tabela = tabelaDoGrupo({ focco, power: lentes, oticas: lojas }, pendencias, {
+    focco: focoFalhou,
+    power: power.isError,
+    oticas: oticas.isError,
+  });
+  useContextoDaTela({
+    tela: 'Central › Geral',
+    tabelas: [{ titulo: tabela.titulo, colunas: tabela.colunas, linhas: tabela.linhas }],
+    indicadores: tabela.indicadores,
+    observacoes: tabela.observacoes,
+  });
 
   return (
     <>
