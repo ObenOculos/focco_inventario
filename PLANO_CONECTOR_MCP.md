@@ -222,6 +222,11 @@ metadados e 401 conferidos. Tela publicada na Vercel. Painel "Perguntar" do chat
 fica FORA do `AppLayout` (código guardado). Endereço do conector:
 `https://evsneoercdzzwxmhuxid.supabase.co/functions/v1/mcp-optistock`
 
+**CONECTADO em 18/12/2026.** A 1ª tentativa deu 500 em `/auth/v1/oauth/token`: o ChatGPT
+pede `openid` e o Supabase não emite ID token com a chave HS256. Corrigido no painel (JWT Keys →
+Migrate JWT secret → Rotate para ECC P-256). A HS256 ficou como "Previous key": **não revogar**,
+a anon key do app é um JWT HS256.
+
 ### Etapa 3: as demais consultas (cerca de 1 a 2 dias)
 - Reaproveitar as chamadas ao gateway que a `erp-consulta` já faz, com os mesmos padrões e regras.
 - Revisar as descrições das consultas com perguntas reais do Fábio.
