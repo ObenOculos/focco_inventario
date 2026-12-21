@@ -47,3 +47,4 @@ deno.lock
 /*.pdf
 /METAS_*.md
 /PLANO_ESTOQUE_GRUPO.md
+/PLANO_PAINEL_ESTOQUE.md
