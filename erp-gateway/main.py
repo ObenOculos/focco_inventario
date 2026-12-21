@@ -1043,6 +1043,15 @@ def oticas_estoque():
         raise HTTPException(500, f"Não consegui ler as planilhas das Óticas: {exc}")
     if dados is None:
         raise HTTPException(404, "Nenhuma exportação de produtos do SSótica encontrada.")
+    # Quando o erro de saldo entrou: o mês do lançamento absurdo, da exportação mensal.
+    # Opcional: sem o histórico mensal, a lista sai como antes.
+    try:
+        absurdos = oticas_movimento.lancamentos_absurdos()
+        for x in dados.get("a_conferir", []):
+            if x["motivo"] == "saldo":
+                x["lancamentos"] = absurdos.get((x["loja"], x["produto"]), [])
+    except Exception:
+        log.exception("Falha cruzando o movimento mensal com os cadastros a conferir")
     # A venda vem de outra pasta (a do DRE) e vai junto: a Edge Function tem lista fixa de
     # rotas, e esta já passa. Falhar aqui não pode derrubar o estoque.
     try:

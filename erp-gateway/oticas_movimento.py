@@ -106,3 +106,16 @@ def movimento() -> dict | None:
                        for k in ("entrou", "saiu", "custo_entrou", "custo_saiu")}),
         })
     return {"meses": saida, "lojas": sorted({l["loja"] for m in saida for l in m["lojas"]})}
+
+
+def lancamentos_absurdos() -> dict[tuple[str, str], list[dict]]:
+    """(loja, produto) -> meses com lançamento absurdo, para "Cadastros a conferir" dizer
+    QUANDO o erro entrou. Mesma regra que tira o lançamento do movimento mensal."""
+    dados = movimento()
+    saida: dict[tuple[str, str], list[dict]] = defaultdict(list)
+    for m in (dados or {}).get("meses", []):
+        for l in m["lojas"]:
+            for x in l["fora_da_soma"]:
+                saida[(l["loja"], x["produto"])].append(
+                    {"mes": m["mes"], "entrou": x["entrou"], "saiu": x["saiu"]})
+    return saida

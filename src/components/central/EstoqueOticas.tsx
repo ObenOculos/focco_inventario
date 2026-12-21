@@ -326,28 +326,82 @@ function Faltas({
   );
 }
 
-const porque = (x: SaldoAConferir) =>
-  x.motivo === 'saldo'
-    ? `Saldo de ${fmt(x.saldo)}: comprou ${fmt(x.comprou)}, vendeu ${fmt(x.vendeu)}`
-    : x.motivo === 'custo'
-      ? `Custo de ${x.custo.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })} cada`
-      : `Saldo negativo: ${fmt(x.saldo)}`;
+const MESES = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez'];
+const fmtMes = (aaaaMm: string) => `${MESES[Number(aaaaMm.slice(5, 7)) - 1]}/${aaaaMm.slice(0, 4)}`;
+
+/**
+ * Cada item diz o que está errado, de onde veio e o que isso tira do painel (Erick,
+ * 21/12/2026: "deixe claro o contexto"). Antes era só "Saldo de 3.952: comprou 3.929,
+ * vendeu 3", que não dizia por que estava ali nem o que fazer.
+ */
+const CONTEXTO: Record<
+  SaldoAConferir['motivo'],
+  { rotulo: string; efeito: (x: SaldoAConferir) => string; explicar: (x: SaldoAConferir) => string }
+> = {
+  saldo: {
+    rotulo: 'Saldo alto demais',
+    explicar: (x) => {
+      const l = x.lancamentos?.[0];
+      const quando = l
+        ? ` Entraram ${fmt(l.entrou)} de uma vez em ${fmtMes(l.mes)}: parece erro de digitação.`
+        : ' Provável erro de digitação.';
+      return `${fmt(x.saldo)} em estoque e só ${fmt(x.vendeu)} vendidas em toda a história.${quando}`;
+    },
+    efeito: (x) =>
+      x.lancamentos?.length
+        ? 'Fora do total de unidades e do movimento mensal.'
+        : 'Fora do total de unidades.',
+  },
+  custo: {
+    rotulo: 'Custo absurdo',
+    explicar: (x) =>
+      `Custo de ${fmtReais(x.custo)} por unidade no cadastro; o normal fica abaixo de R$ 300.`,
+    efeito: (x) => `As ${fmt(x.saldo)} unidades contam no estoque, mas ficam fora do valor a custo.`,
+  },
+  negativo: {
+    rotulo: 'Saldo negativo',
+    explicar: (x) =>
+      `Saldo de ${fmt(x.saldo)}: saiu mais do que entrou no sistema (entrada não lançada ou venda no produto errado).`,
+    efeito: () => 'Fora do total; conta à parte como negativo.',
+  },
+};
+
+const ORDEM_MOTIVO: SaldoAConferir['motivo'][] = ['saldo', 'custo', 'negativo'];
 
 function AConferir({ itens }: { itens: SaldoAConferir[] }) {
+  const ordenados = [...itens].sort(
+    (a, b) => ORDEM_MOTIVO.indexOf(a.motivo) - ORDEM_MOTIVO.indexOf(b.motivo)
+  );
   return (
-    <ul className="space-y-1.5 rounded-2xl border bg-card p-4">
-      {itens.map((x) => (
-        <li
-          key={`${x.loja}|${x.produto}|${x.motivo}`}
-          className="rounded-xl border border-border/80 px-3 py-2.5"
-        >
-          <p className="truncate font-semibold">{x.produto}</p>
-          <p className="text-sm tabular-nums text-muted-foreground">
-            {x.loja} · {porque(x)}
-          </p>
-        </li>
-      ))}
-    </ul>
+    <div className="space-y-3 rounded-2xl border bg-card p-4">
+      <p className="text-sm text-muted-foreground">
+        Cadastros do SSótica com número que não fecha. Para o painel e o ChatGPT não somarem erro,
+        eles ficam fora dos totais até serem corrigidos{' '}
+        <b className="text-foreground">no próprio SSótica</b> (na loja indicada). A correção
+        aparece aqui na manhã seguinte.
+      </p>
+      <ul className="space-y-1.5">
+        {ordenados.map((x) => {
+          const c = CONTEXTO[x.motivo];
+          return (
+            <li
+              key={`${x.loja}|${x.produto}|${x.motivo}`}
+              className="space-y-1 rounded-xl border border-border/80 px-3 py-2.5"
+            >
+              <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                <span className="rounded-lg bg-warning-subtle px-2 py-0.5 text-xs font-semibold text-warning-strong">
+                  {c.rotulo}
+                </span>
+                <span className="text-sm font-semibold text-muted-foreground">{x.loja}</span>
+              </div>
+              <p className="font-semibold">{x.produto}</p>
+              <p className="text-sm tabular-nums text-muted-foreground">{c.explicar(x)}</p>
+              <p className="text-xs text-muted-foreground">{c.efeito(x)}</p>
+            </li>
+          );
+        })}
+      </ul>
+    </div>
   );
 }
 

@@ -50,6 +50,9 @@ export interface SaldoAConferir {
   vendeu: number;
   comprou: number;
   custo: number;
+  /** Só em `saldo`: meses (AAAA-MM) em que o produto entrou ou saiu às centenas de uma vez —
+   * quando o erro foi digitado. Vazio se foi antes do histórico mensal (12 meses). */
+  lancamentos?: { mes: string; entrou: number; saiu: number }[];
 }
 
 export interface EstoqueOticas {
