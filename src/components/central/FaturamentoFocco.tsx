@@ -84,8 +84,17 @@ const TODOS = 'todos';
 /** O gateway recusa mais que isso: é o teto de uma consulta que ainda volta rápido. */
 const MAX_DIAS = 400;
 
-export function FaturamentoFocco() {
-  const [periodo, setPeriodo] = useState<Periodo>(() => periodoDoAtalho('mes-passado'));
+/**
+ * O período vem de fora desde 21/12/2026: a aba Vendas tem UM período no topo, que vale para
+ * as três empresas (antes cada uma tinha o seu e não dava para comparar).
+ */
+export function FaturamentoFocco({
+  periodo,
+  onPeriodo: setPeriodo,
+}: {
+  periodo: Periodo;
+  onPeriodo: (p: Periodo) => void;
+}) {
   const [representante, setRepresentante] = useState<number | null>(null);
   const [detalhe, setDetalhe] = useState<Detalhe | null>(null);
   const [explicar, setExplicar] = useState(false);
@@ -125,8 +134,6 @@ export function FaturamentoFocco() {
     <section aria-label="Faturamento da Focco" className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <Filtros
-          periodo={periodo}
-          onPeriodo={setPeriodo}
           representante={representante}
           onRepresentante={setRepresentante}
           representantes={dados?.representantes ?? []}
@@ -286,18 +293,13 @@ function Explicacao() {
   );
 }
 
-function Filtros({
+/** Atalhos de período e as datas De/Até. Usado no topo da aba Vendas. */
+export function FiltroPeriodo({
   periodo,
   onPeriodo,
-  representante,
-  onRepresentante,
-  representantes,
 }: {
   periodo: Periodo;
   onPeriodo: (p: Periodo) => void;
-  representante: number | null;
-  onRepresentante: (r: number | null) => void;
-  representantes: LinhaRepresentante[];
 }) {
   const atalho = atalhoDe(periodo);
   // Data inválida, invertida ou longa demais não vai ao Ciclone: o campo mostra o que se
@@ -308,7 +310,6 @@ function Filtros({
     if (differenceInCalendarDays(new Date(novo.ate), new Date(novo.de)) > MAX_DIAS) return;
     onPeriodo(novo);
   };
-  const opcoes = [...representantes].sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR'));
 
   return (
     <div className="flex flex-wrap items-center gap-2">
@@ -335,6 +336,22 @@ function Filtros({
           className="w-40 tabular-nums"
         />
       </div>
+    </div>
+  );
+}
+
+function Filtros({
+  representante,
+  onRepresentante,
+  representantes,
+}: {
+  representante: number | null;
+  onRepresentante: (r: number | null) => void;
+  representantes: LinhaRepresentante[];
+}) {
+  const opcoes = [...representantes].sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR'));
+  return (
+    <div className="flex flex-wrap items-center gap-2">
       <Select
         value={representante === null ? TODOS : String(representante)}
         onValueChange={(v) => onRepresentante(v === TODOS ? null : Number(v))}

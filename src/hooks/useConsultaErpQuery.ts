@@ -357,10 +357,15 @@ export interface PrimeirosMovimentos {
 
 /** A 1ª remessa e a 1ª venda faturadas do representante: os "desde" da conferência. */
 export function useErpPrimeiraRemessaQuery(vendedor: number | null) {
-  return useQuery<PrimeirosMovimentos, ErroErp>({
+  return useQuery<PrimeirosMovimentos, ErroErp>(opcoesPrimeirosMovimentos(vendedor));
+}
+
+/** Fora do hook para a Visão geral pedir os começos de várias malas com `useQueries`. */
+export function opcoesPrimeirosMovimentos(vendedor: number | null) {
+  return {
     // Chave nova: a antiga guardava só a data da remessa, com `staleTime: Infinity`.
-    queryKey: ['erp', 'primeiros-movimentos', vendedor],
-    queryFn: async () => {
+    queryKey: ['erp', 'primeiros-movimentos', vendedor] as const,
+    queryFn: async (): Promise<PrimeirosMovimentos> => {
       const r = await chamarErp<{
         data: string | null;
         venda?: string | null;
@@ -373,5 +378,5 @@ export function useErpPrimeiraRemessaQuery(vendedor: number | null) {
     staleTime: Infinity,
     retry: repetirSeTransitorio,
     retryDelay: esperaEntreTentativas,
-  });
+  };
 }

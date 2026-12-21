@@ -169,3 +169,15 @@ export function nomeCurto(nome: string) {
 export const diaMes = (d: string) => `${d.slice(8, 10)}/${d.slice(5, 7)}`;
 /** "2026-11-03" → "03/11/2026". */
 export const dataBr = (d: string) => `${d.slice(8, 10)}/${d.slice(5, 7)}/${d.slice(0, 4)}`;
+
+/**
+ * SSótica e Microbit fecham a venda por MÊS: no período entra cada mês que ele toca, inteiro.
+ */
+export function mesesDoPeriodo<T extends { mes: string }>(
+  meses: T[],
+  periodo: { de: string; ate: string }
+): T[] {
+  const de = periodo.de.slice(0, 7);
+  const ate = periodo.ate.slice(0, 7);
+  return meses.filter((m) => m.mes.slice(0, 7) >= de && m.mes.slice(0, 7) <= ate);
+}

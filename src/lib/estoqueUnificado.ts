@@ -40,7 +40,16 @@ export interface LinhaEstoque {
   local: string;
   /** Só nas malas: o dono da mala (terceiro do Ciclone). */
   sub?: string;
+  /** Código do dono da mala no Ciclone (= `codigo_vendedor` no app). Só nas malas. */
+  subCodigo?: number | null;
   marca: string;
+  /**
+   * Categorias do sistema, em caixa alta; '' quando a empresa não tem o nível (a Óticas
+   * só tem grupo, a Power só o grupo de lente). A árvore pula o nível vazio.
+   */
+  tipo: string;
+  subtipo: string;
+  grupo: string;
   /** Chave da referência dentro da empresa (código do produto; nas Óticas, o cadastro). */
   ref: string;
   nome: string;
@@ -50,8 +59,33 @@ export interface LinhaEstoque {
   venda: number | null;
 }
 
-/** Marca das lentes da Power: "POWER" sozinho colaria com a coleção POWER de óculos da Focco. */
-export const MARCA_LENTES_POWER = 'Lentes Power';
+/**
+ * Marca das lentes da Power. "POWER" sozinho colaria com a coleção POWER de óculos da Focco, e
+ * "Lentes Power" logo acima de "POWER" na tabela parecia a mesma marca duas vezes (Fábio, na
+ * tela de 21/12/2026). O ponto da empresa na linha também diz de quem é.
+ */
+export const MARCA_LENTES_POWER = 'LENTES DA POWER';
+
+/**
+ * O SSótica chama de "Armações" e "Óculos de sol" o que o Ciclone chama de tipo "OCULOS
+ * RECEITUARIO" e "OCULOS SOLAR". Sem a tradução, abrir OBEN mostrava os dois vocabulários
+ * lado a lado, em níveis diferentes, e parecia estoque duplicado (tela de 21/12/2026).
+ */
+const TIPO_DAS_OTICAS: Record<string, string> = {
+  ARMACOES: 'OCULOS RECEITUARIO',
+  'OCULOS DE SOL': 'OCULOS SOLAR',
+  ACESSORIOS: 'ACESSORIOS',
+};
+const semAcentoMaiusculo = (t: string) =>
+  t
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .trim()
+    .toUpperCase();
+const tipoDasOticas = (grupo: string) => {
+  const g = semAcentoMaiusculo(grupo);
+  return TIPO_DAS_OTICAS[g] ?? g;
+};
 
 /**
  * A mesma marca vem "OBEN" do Ciclone e "Oben" do SSótica: sem isto a tabela de marcas tinha
@@ -87,6 +121,9 @@ export function montarEstoque(dados: {
       linhas.push({
         local: ID_DEPOSITO,
         marca: marcaDe(l.marca),
+        tipo: marcaDe(l.tipo),
+        subtipo: marcaDe(l.subtipo),
+        grupo: marcaDe(l.grupo),
         // Vazio no nível de categoria das malas (sem produto): conta na soma, não como referência.
         ref: l.codigo_produto == null ? '' : String(l.codigo_produto),
         nome: l.nome_produto ?? '',
@@ -103,7 +140,11 @@ export function montarEstoque(dados: {
       linhas.push({
         local: ID_MALAS,
         sub: l.terceiro || `Terceiro ${l.terceiro_cod ?? '?'}`,
+        subCodigo: l.terceiro_cod,
         marca: marcaDe(l.marca),
+        tipo: marcaDe(l.tipo),
+        subtipo: marcaDe(l.subtipo),
+        grupo: marcaDe(l.grupo),
         // Vazio no nível de categoria das malas (sem produto): conta na soma, não como referência.
         ref: l.codigo_produto == null ? '' : String(l.codigo_produto),
         nome: l.nome_produto ?? '',
@@ -128,6 +169,9 @@ export function montarEstoque(dados: {
       linhas.push({
         local: ID_POWER,
         marca: MARCA_LENTES_POWER,
+        tipo: 'LENTES',
+        subtipo: '',
+        grupo: marcaDe(g.grupo),
         ref: g.grupo,
         nome: g.grupo,
         unidades: g.unidades,
@@ -157,6 +201,10 @@ export function montarEstoque(dados: {
         linhas.push({
           local: `otica:${codigo}`,
           marca: marcaDe(p.marca),
+          // O grupo do SSótica é o TIPO do Ciclone: mesmo nível, mesmo nome.
+          tipo: tipoDasOticas(p.grupo),
+          subtipo: '',
+          grupo: '',
           ref: p.codigo,
           nome: p.nome,
           unidades,
@@ -179,7 +227,7 @@ export interface Soma {
   vendaParcial: boolean;
 }
 
-function somar(linhas: LinhaEstoque[]): Soma {
+export function somar(linhas: LinhaEstoque[]): Soma {
   let unidades = 0;
   let custo = 0;
   let venda: number | null = null;
@@ -195,6 +243,45 @@ function somar(linhas: LinhaEstoque[]): Soma {
 
 const chaveRef = (l: LinhaEstoque, empresaDe: (local: string) => EmpresaGrupo) =>
   `${empresaDe(l.local)}|${l.ref}`;
+
+/**
+ * Peças = referências distintas com saldo positivo (vocabulário do app: peça é o produto,
+ * unidade é a quantidade). `incompleto` quando há linha sem referência — as malas antes de a
+ * consulta por produto chegar —, e aí a tela mostra "…" em vez de um número menor.
+ */
+export function contarPecas(
+  linhas: LinhaEstoque[],
+  empresaDe: (local: string) => EmpresaGrupo
+): { pecas: number; incompleto: boolean } {
+  const porRef = new Map<string, number>();
+  let incompleto = false;
+  for (const l of linhas) {
+    if (!l.ref) {
+      if (l.unidades !== 0) incompleto = true;
+      continue;
+    }
+    const k = chaveRef(l, empresaDe);
+    porRef.set(k, (porRef.get(k) ?? 0) + l.unidades);
+  }
+  return { pecas: [...porRef.values()].filter((q) => q > 0).length, incompleto };
+}
+
+/** As quatro colunas de "onde está" da tabela por categoria. */
+export type GrupoLocal = 'deposito' | 'malas' | 'oticas' | 'power';
+export const GRUPOS_LOCAL: { chave: GrupoLocal; rotulo: string; empresa: EmpresaGrupo }[] = [
+  { chave: 'deposito', rotulo: 'Depósito', empresa: 'focco' },
+  { chave: 'malas', rotulo: 'Malas', empresa: 'focco' },
+  { chave: 'oticas', rotulo: 'Óticas', empresa: 'oticas' },
+  { chave: 'power', rotulo: 'Power', empresa: 'power' },
+];
+export const grupoDoLocal = (local: string): GrupoLocal =>
+  local === ID_DEPOSITO
+    ? 'deposito'
+    : local === ID_MALAS
+      ? 'malas'
+      : local === ID_POWER
+        ? 'power'
+        : 'oticas';
 
 export interface ResumoEstoque extends Soma {
   /** Referências distintas com saldo positivo (peça = produto distinto). */
@@ -228,11 +315,14 @@ export function empresaDoLocal(locais: LocalEstoque[]) {
 
 export interface LinhaLocal extends Soma {
   local: LocalEstoque;
+  pecas: number;
+  pecasIncompleto: boolean;
   /** Só nas malas: cada dono de mala, do maior para o menor. */
-  subs: (Soma & { nome: string })[];
+  subs: (Soma & { nome: string; codigo: number | null; pecas: number; pecasIncompleto: boolean })[];
 }
 
 export function porLocal(linhas: LinhaEstoque[], locais: LocalEstoque[]): LinhaLocal[] {
+  const empresaDe = empresaDoLocal(locais);
   return locais.map((local) => {
     const doLocal = linhas.filter((l) => l.local === local.id);
     const subs = new Map<string, LinhaEstoque[]>();
@@ -242,11 +332,23 @@ export function porLocal(linhas: LinhaEstoque[], locais: LocalEstoque[]): LinhaL
       lista.push(l);
       subs.set(l.sub, lista);
     }
+    const p = contarPecas(doLocal, empresaDe);
     return {
       local,
       ...somar(doLocal),
+      pecas: p.pecas,
+      pecasIncompleto: p.incompleto,
       subs: [...subs.entries()]
-        .map(([nome, ls]) => ({ nome, ...somar(ls) }))
+        .map(([nome, ls]) => {
+          const p = contarPecas(ls, empresaDe);
+          return {
+            nome,
+            codigo: ls.find((l) => l.subCodigo != null)?.subCodigo ?? null,
+            ...somar(ls),
+            pecas: p.pecas,
+            pecasIncompleto: p.incompleto,
+          };
+        })
         .filter((s) => s.unidades !== 0 || s.custo !== 0)
         .sort((a, b) => b.unidades - a.unidades),
     };
@@ -256,10 +358,12 @@ export function porLocal(linhas: LinhaEstoque[], locais: LocalEstoque[]): LinhaL
 export interface LinhaMarca extends Soma {
   marca: string;
   referencias: number;
+  onde: { nome: string; unidades: number }[];
 }
 
 export function porMarca(linhas: LinhaEstoque[], locais: LocalEstoque[]): LinhaMarca[] {
   const empresaDe = empresaDoLocal(locais);
+  const nomeDe = new Map(locais.map((l) => [l.id, l.nome] as const));
   const grupos = new Map<string, LinhaEstoque[]>();
   for (const l of linhas) {
     const lista = grupos.get(l.marca) ?? [];
@@ -274,10 +378,21 @@ export function porMarca(linhas: LinhaEstoque[], locais: LocalEstoque[]): LinhaM
         const k = chaveRef(l, empresaDe);
         refs.set(k, (refs.get(k) ?? 0) + l.unidades);
       }
+      // Por LOCAL (as malas juntas): é a comparação depósito × malas que o Fábio quer ver
+      // marca a marca. Mala por dono fica para o filtro de mala.
+      const onde = new Map<string, number>();
+      for (const l of ls) {
+        const n = nomeDe.get(l.local) ?? l.local;
+        onde.set(n, (onde.get(n) ?? 0) + l.unidades);
+      }
       return {
         marca,
         ...somar(ls),
         referencias: [...refs.values()].filter((q) => q > 0).length,
+        onde: [...onde.entries()]
+          .filter(([, q]) => q !== 0)
+          .map(([nome, unidades]) => ({ nome, unidades }))
+          .sort((a, b) => b.unidades - a.unidades),
       };
     })
     .filter((m) => m.unidades !== 0 || m.custo !== 0)
@@ -292,6 +407,8 @@ export interface LinhaReferencia extends Soma {
   empresa: EmpresaGrupo;
   /** Onde está, do local com mais para o com menos (mala aparece com o nome do dono). */
   onde: { nome: string; unidades: number }[];
+  /** Unidades em cada coluna de "onde está": Depósito, Malas, Óticas, Power. */
+  porGrupo: Record<GrupoLocal, number>;
 }
 
 export function porReferencia(linhas: LinhaEstoque[], locais: LocalEstoque[]): LinhaReferencia[] {
@@ -313,8 +430,11 @@ export function porReferencia(linhas: LinhaEstoque[], locais: LocalEstoque[]): L
         onde.set(n, (onde.get(n) ?? 0) + l.unidades);
       }
       const primeira = ls[0];
+      const porGrupo: Record<GrupoLocal, number> = { deposito: 0, malas: 0, oticas: 0, power: 0 };
+      for (const l of ls) porGrupo[grupoDoLocal(l.local)] += l.unidades;
       return {
         chave,
+        porGrupo,
         ref: primeira.ref,
         nome: ls.find((l) => l.nome)?.nome ?? '',
         marca: primeira.marca,
@@ -328,4 +448,107 @@ export function porReferencia(linhas: LinhaEstoque[], locais: LocalEstoque[]): L
     })
     .filter((r) => r.unidades !== 0 || r.custo !== 0)
     .sort((a, b) => b.unidades - a.unidades);
+}
+
+/* ---------------------------------------------------------------------------------------- */
+
+export const NIVEIS_ESTOQUE = [
+  { chave: 'marca', rotulo: 'Marca' },
+  { chave: 'tipo', rotulo: 'Tipo' },
+  { chave: 'subtipo', rotulo: 'Subtipo' },
+  { chave: 'grupo', rotulo: 'Grupo' },
+] as const;
+
+export interface NoEstoque extends Soma {
+  /** Caminho até aqui, único na árvore: "OBEN›OCULOS RECEITUARIO". */
+  chave: string;
+  rotulo: string;
+  valor: string;
+  /** Onde está, por local (as malas juntas), do que tem mais para o que tem menos. */
+  onde: { nome: string; unidades: number }[];
+  /** Unidades em cada coluna de "onde está": Depósito, Malas, Óticas, Power. */
+  porGrupo: Record<GrupoLocal, number>;
+  pecas: number;
+  pecasIncompleto: boolean;
+  /** Empresas que têm alguma linha aqui: o ponto colorido da linha. */
+  empresas: EmpresaGrupo[];
+  filhos: NoEstoque[];
+  /** As referências que não têm categoria abaixo (no Grupo, todas). */
+  referencias: LinhaReferencia[];
+  /** Linhas por baixo deste nó: para saber se alguma ainda está sem referência. */
+  linhas: LinhaEstoque[];
+}
+
+function ondeDe(linhas: LinhaEstoque[], nomeDe: Map<string, string>) {
+  const onde = new Map<string, number>();
+  for (const l of linhas) {
+    const n = nomeDe.get(l.local) ?? l.local;
+    onde.set(n, (onde.get(n) ?? 0) + l.unidades);
+  }
+  return [...onde.entries()]
+    .filter(([, q]) => q !== 0)
+    .map(([nome, unidades]) => ({ nome, unidades }))
+    .sort((a, b) => b.unidades - a.unidades);
+}
+
+/**
+ * Estoque nas categorias do sistema: Marca › Tipo › Subtipo › Grupo, e as referências
+ * embaixo (pedido do Erick, 21/12/2026: "usar as categorias que existem no sistema").
+ * Nível vazio é pulado: a Óticas vai de marca direto ao grupo.
+ */
+export function arvoreEstoque(linhas: LinhaEstoque[], locais: LocalEstoque[]): NoEstoque[] {
+  const nomeDe = new Map(locais.map((l) => [l.id, l.nome] as const));
+  const empresaDe = empresaDoLocal(locais);
+  const porGrupoDe = (ls: LinhaEstoque[]) => {
+    const g: Record<GrupoLocal, number> = { deposito: 0, malas: 0, oticas: 0, power: 0 };
+    for (const l of ls) g[grupoDoLocal(l.local)] += l.unidades;
+    return g;
+  };
+  const montar = (
+    ls: LinhaEstoque[],
+    nivel: number,
+    prefixo: string
+  ): {
+    nos: NoEstoque[];
+    soltas: LinhaEstoque[];
+  } => {
+    if (nivel >= NIVEIS_ESTOQUE.length) return { nos: [], soltas: ls };
+    const { chave: campo, rotulo } = NIVEIS_ESTOQUE[nivel];
+    const grupos = new Map<string, LinhaEstoque[]>();
+    const vazias: LinhaEstoque[] = [];
+    for (const l of ls) {
+      const v = l[campo];
+      if (!v) vazias.push(l);
+      else grupos.set(v, [...(grupos.get(v) ?? []), l]);
+    }
+    const nos: NoEstoque[] = [...grupos.entries()].map(([valor, g]) => {
+      const chave = prefixo ? `${prefixo}›${valor}` : valor;
+      const abaixo = montar(g, nivel + 1, chave);
+      return {
+        chave,
+        rotulo,
+        valor,
+        ...somar(g),
+        onde: ondeDe(g, nomeDe),
+        porGrupo: porGrupoDe(g),
+        ...(() => {
+          const p = contarPecas(g, empresaDe);
+          return { pecas: p.pecas, pecasIncompleto: p.incompleto };
+        })(),
+        empresas: [...new Set(g.map((l) => empresaDe(l.local)))],
+        filhos: abaixo.nos,
+        referencias: porReferencia(abaixo.soltas, locais),
+        linhas: g,
+      };
+    });
+    // Sem este nível: desce para o próximo no mesmo lugar da árvore.
+    const pulando = vazias.length ? montar(vazias, nivel + 1, prefixo) : { nos: [], soltas: [] };
+    return {
+      nos: [...nos, ...pulando.nos]
+        .filter((n) => n.unidades !== 0 || n.custo !== 0)
+        .sort((a, b) => b.unidades - a.unidades),
+      soltas: pulando.soltas,
+    };
+  };
+  return montar(linhas, 0, '').nos;
 }

@@ -15,15 +15,15 @@ import { useIsFetching, useQueries, useQueryClient } from '@tanstack/react-query
 import { AppLayout } from '@/components/layout/AppLayout';
 import { PageHeader } from '@/components/PageHeader';
 import { RemessasPorRepresentante } from '@/components/central/RemessasPorRepresentante';
-import { FaturamentoFocco } from '@/components/central/FaturamentoFocco';
+import { VendasDoGrupo } from '@/components/central/VendasDoGrupo';
+import { ContaDaMala, Diferenca } from '@/components/central/TresEstoquesMala';
+import { useTresEstoquesDasMalas, type MalaTres } from '@/hooks/useTresEstoquesDasMalas';
+import { somarTres } from '@/lib/tresEstoques';
+import { nomeCurto } from '@/lib/faturamentoFocco';
 import { EstoqueGrupo } from '@/components/central/EstoqueGrupo';
 import { useEstoqueDoGrupo } from '@/hooks/useEstoqueDoGrupo';
 import { FiltroLocais } from '@/components/central/FiltroLocais';
-import { NOME_EMPRESA, type EmpresaGrupo } from '@/lib/estoqueUnificado';
-import { VendaOticas } from '@/components/central/VendaOticas';
-import { MesesPower } from '@/components/central/MesesPower';
-import { useOticasEstoqueQuery } from '@/hooks/useOticasEstoqueQuery';
-import { usePowerEstoqueQuery } from '@/hooks/usePowerEstoqueQuery';
+import { ID_MALAS, type EmpresaGrupo } from '@/lib/estoqueUnificado';
 import { PerguntaRepresentante } from '@/components/mala/PerguntaRepresentante';
 import { usePerguntasDasMalas } from '@/hooks/usePerguntasDasMalas';
 import { PecasFocco } from '@/components/central/PecasFocco';
@@ -310,54 +310,27 @@ export default function CentralEstoque() {
 
         {/* Só a aba aberta monta: a venda de cada mala (uma ida ao Ciclone por representante)
             só roda quando "Malas e contagens" está aberta. */}
-        {aba === 'estoque' && <EstoqueGrupo estoque={estoque} excluidos={excluidosValidos} />}
-        {aba === 'vendas' && <VendasGrupo empresas={empresasAtivas} />}
+        {aba === 'estoque' && (
+          <EstoqueGrupo
+            estoque={estoque}
+            excluidos={excluidosValidos}
+            onSoLocal={(id) => {
+              // Clique num local em "Onde está": a página inteira passa a ser só dele.
+              setExcluidos(estoque.locais.filter((l) => l.id !== id).map((l) => l.id));
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
+          />
+        )}
+        {aba === 'vendas' && <VendasDoGrupo ativos={ativos} empresas={empresasAtivas} />}
         {aba === 'referencias' && <PecasFocco />}
-        {aba === 'malas' && <FoccoMalas />}
+        {aba === 'malas' && <FoccoMalas estoque={estoque} />}
       </div>
     </AppLayout>
   );
 }
 
-/** Vendas de cada empresa marcada no filtro, uma embaixo da outra, cada uma com o nome. */
-function VendasGrupo({ empresas }: { empresas: EmpresaGrupo[] }) {
-  const PONTO: Record<EmpresaGrupo, string> = {
-    focco: 'bg-empresa-focco',
-    power: 'bg-empresa-power',
-    oticas: 'bg-empresa-oticas',
-  };
-  const titulo = (e: EmpresaGrupo) => (
-    <h2 className="flex items-center gap-2 text-xl font-bold">
-      <span className={`h-3 w-3 rounded-full ${PONTO[e]}`} aria-hidden="true" />
-      {NOME_EMPRESA[e]}
-    </h2>
-  );
-  return (
-    <div className="space-y-10">
-      {empresas.includes('focco') && (
-        <div className="space-y-4">
-          {titulo('focco')}
-          <FaturamentoFocco />
-        </div>
-      )}
-      {empresas.includes('oticas') && (
-        <div className="space-y-4">
-          {titulo('oticas')}
-          <VendasOticas />
-        </div>
-      )}
-      {empresas.includes('power') && (
-        <div className="space-y-4">
-          {titulo('power')}
-          <VendasPower />
-        </div>
-      )}
-    </div>
-  );
-}
-
 /** O ciclo da mala: o que precisa de você, as perguntas, as malas e as contagens. */
-function FoccoMalas() {
+function FoccoMalas({ estoque }: { estoque: ReturnType<typeof useEstoqueDoGrupo> }) {
   const navigate = useNavigate();
   const contados = useEstoqueInventariadoQuery(true);
   const fila = useInventariosAguardandoQuery(true);
@@ -413,6 +386,75 @@ function FoccoMalas() {
         .map(({ m }) => m),
     [central, filtro, giro.giros]
   );
+
+  // As malas que o CICLONE conhece (saldo em poder de terceiro), com o código do dono: a aba
+  // Estoque fala em 21 malas, e esta tabela precisa falar das mesmas 21 (tela de 21/12/2026,
+  // quando aqui só apareciam as 5 de quem conta no app).
+  const sistemaPor = useMemo(() => {
+    const por = new Map<string, { nome: string; unidades: number }>();
+    for (const l of estoque.linhas) {
+      if (l.local !== ID_MALAS || l.subCodigo == null) continue;
+      const k = String(l.subCodigo);
+      const v = por.get(k) ?? { nome: l.sub ?? k, unidades: 0 };
+      v.unidades += l.unidades;
+      por.set(k, v);
+    }
+    return por;
+  }, [estoque.linhas]);
+  // Teórico e Inventário custam ~3 consultas ao Ciclone por mala, e o gateway atende uma de
+  // cada vez: as 21 malas de uma vez (~60) entupiram a fila e a aba Vendas, aberta logo depois,
+  // levou 503 (21/12/2026). Automático só para quem conta no app; as outras, num botão ou no
+  // clique (o modal calcula a dela).
+  const [calcularTodas, setCalcularTodas] = useState(false);
+  const codigosCalculo = useMemo(
+    () =>
+      calcularTodas
+        ? [
+            ...new Set([
+              ...(central?.malas ?? []).map((m) => m.codigo_vendedor),
+              ...sistemaPor.keys(),
+            ]),
+          ]
+        : (central?.malas ?? []).map((m) => m.codigo_vendedor),
+    [central, sistemaPor, calcularTodas]
+  );
+  const tres = useTresEstoquesDasMalas(codigosCalculo, !!central);
+  const faltamCalcular = calcularTodas
+    ? 0
+    : [...sistemaPor.keys()].filter((c) => !codigosCalculo.includes(c)).length;
+  const tresPor = useMemo(
+    () => new Map(tres.malas.map((m) => [m.codigo, m] as const)),
+    [tres.malas]
+  );
+  const linhasTabela = useMemo((): LinhaTabelaMala[] => {
+    const noApp = new Set((central?.malas ?? []).map((m) => m.codigo_vendedor));
+    const doApp = visiveis.map((m) => ({
+      codigo: m.codigo_vendedor,
+      nome: m.nome,
+      mala: m,
+      sistema: sistemaPor.get(m.codigo_vendedor)?.unidades ?? 0,
+    }));
+    // Quem tem mala no Ciclone mas não conta no app: entra no fim, sem próximo passo. Com um
+    // quadro de cima ligado, sai — os quadros falam do ciclo do app.
+    const soCiclone = filtro
+      ? []
+      : [...sistemaPor]
+          .filter(([c]) => !noApp.has(c))
+          .map(([codigo, v]) => ({
+            codigo,
+            nome: nomeCurto(v.nome),
+            mala: null,
+            sistema: v.unidades,
+          }))
+          .sort((a, b) => b.sistema - a.sistema);
+    return [...doApp, ...soCiclone];
+  }, [central, visiveis, sistemaPor, filtro]);
+  /** A mala cuja conta está aberta no modal. */
+  const [malaConta, setMalaConta] = useState<{
+    codigo: string;
+    nome: string;
+    mala: LinhaMala | null;
+  } | null>(null);
 
   /** A mala abre na aba do próximo passo: quem tem algo a repor cai direto no pedido. */
   const abrir = (m: LinhaMala) => {
@@ -502,28 +544,42 @@ function FoccoMalas() {
               <Skeleton key={i} className="h-14" />
             ))}
           </div>
-        ) : visiveis.length === 0 ? (
+        ) : linhasTabela.length === 0 ? (
           <p className="rounded-xl bg-muted p-4 text-sm text-muted-foreground">
             Nenhuma mala nesta situação.
           </p>
         ) : (
-          <div className="space-y-1.5">
-            <CabecalhoMalas />
-            <ul className="space-y-1.5">
-              {visiveis.map((m) => (
-                <li key={m.codigo_vendedor}>
-                  <LinhaDaMala
-                    mala={m}
-                    giro={giro.giros.get(m.codigo_vendedor)}
-                    calculando={!giro.pronto && !giro.falhou}
-                    onClick={() => abrir(m)}
-                  />
-                </li>
-              ))}
-            </ul>
-          </div>
+          <>
+            <TabelaMalas
+              linhas={linhasTabela}
+              tres={tresPor}
+              calculados={codigosCalculo}
+              giros={giro.giros}
+              calculando={!giro.pronto && !giro.falhou}
+              onAbrir={setMalaConta}
+            />
+            {faltamCalcular > 0 && !filtro && (
+              <Button
+                variant="outline"
+                className="mt-3 w-full"
+                onClick={() => setCalcularTodas(true)}
+              >
+                Calcular Teórico e Inventário das outras {faltamCalcular} malas (leva uns minutos)
+              </Button>
+            )}
+          </>
         )}
       </CartaoResumo>
+
+      <ContaDaMala
+        mala={malaConta}
+        onFechar={() => setMalaConta(null)}
+        acao={
+          malaConta?.mala ? (
+            <Button onClick={() => abrir(malaConta.mala!)}>Abrir a ficha da mala</Button>
+          ) : undefined
+        }
+      />
 
       {/* Abaixo das malas (Erick, 21/12/2026): é detalhe de uma mala, não o que se vê primeiro.
           Só ocupa a tela quando há o que perguntar. */}
@@ -701,123 +757,147 @@ function quandoContou(m: LinhaMala) {
   return `contou há ${m.diasDesdeContagem} ${m.diasDesdeContagem === 1 ? 'dia' : 'dias'}`;
 }
 
-/** Colunas da lista no desktop — a mesma string no cabeçalho e nas linhas. */
-const COLUNAS_MALA = 'sm:grid-cols-[minmax(0,1fr)_6rem_6rem_10rem_1.25rem]';
+interface LinhaTabelaMala {
+  codigo: string;
+  nome: string;
+  /** A mala no ciclo do app; `null` = só no Ciclone (o representante não conta no app). */
+  mala: LinhaMala | null;
+  /** Saldo no Ciclone, já na chegada da página (nível categoria). */
+  sistema: number;
+}
 
-function CabecalhoMalas() {
+const TH_M = 'px-3 py-3 text-right font-semibold';
+const TD_M = 'px-3 py-2.5 text-right tabular-nums';
+
+/**
+ * As malas numa TABELA (Fábio lê melhor tabela): Sistema × Teórico × Inventário de cada uma,
+ * a venda de 30 dias e o próximo passo. Clicar abre a conta da mala num modal, com a abertura
+ * por categoria e o botão para a ficha.
+ */
+function TabelaMalas({
+  linhas,
+  tres,
+  calculados,
+  giros,
+  calculando,
+  onAbrir,
+}: {
+  linhas: LinhaTabelaMala[];
+  tres: Map<string, MalaTres>;
+  /** As malas cujo Teórico está sendo calculado; nas outras, "clique para calcular". */
+  calculados: string[];
+  giros: Map<string, GiroMala>;
+  calculando: boolean;
+  onAbrir: (m: { codigo: string; nome: string; mala: LinhaMala | null }) => void;
+}) {
   return (
-    <div
-      className={`hidden gap-x-3 px-3 text-2xs font-semibold uppercase tracking-wider text-muted-foreground sm:grid ${COLUNAS_MALA}`}
-      aria-hidden="true"
-    >
-      <span>Representante</span>
-      <span className="text-right">Na mala</span>
-      <span className="text-right">Vendeu 30d</span>
-      <span>Próximo passo</span>
-      <span />
+    <div className="overflow-x-auto rounded-xl border border-border/80">
+      <table className="w-full text-sm">
+        <thead className="bg-muted/40 text-xs uppercase tracking-wider text-muted-foreground">
+          <tr>
+            <th className="px-4 py-3 text-left font-semibold">Representante</th>
+            <th className={TH_M}>Sistema</th>
+            <th className={`${TH_M} bg-muted-foreground/10 text-foreground`}>Teórico</th>
+            <th className={TH_M}>Inventário</th>
+            <th className={TH_M}>Sistema − Teórico</th>
+            <th className={TH_M}>Inventário − Teórico</th>
+            <th className={TH_M}>Vendeu 30d</th>
+            <th className="px-3 py-3 pr-4 text-left font-semibold">Próximo passo</th>
+          </tr>
+        </thead>
+        <tbody>
+          {linhas.map((l) => {
+            const t = tres.get(l.codigo);
+            const soma = t?.pecas ? somarTres(t.pecas, !!t.contagem) : null;
+            const giro = l.mala ? giros.get(l.codigo) : undefined;
+            const m = l.mala;
+            const vendeu = giro
+              ? fmt(giro.vendeu)
+              : m?.inventarioAprovado && calculando
+                ? '…'
+                : '—';
+            const espera = (
+              <span className="text-xs text-muted-foreground">
+                {!calculados.includes(l.codigo) ? '—' : t?.falhou ? 'falhou' : '…'}
+              </span>
+            );
+            return (
+              <tr
+                key={l.codigo}
+                onClick={() => onAbrir({ codigo: l.codigo, nome: l.nome, mala: m })}
+                className="cursor-pointer border-t border-border/60 hover:bg-muted/40"
+              >
+                <td className="px-4 py-2.5">
+                  <span className="block font-semibold">{l.nome}</span>
+                  <span
+                    className={`block text-xs ${
+                      m
+                        ? m.aguardando
+                          ? 'text-warning-strong'
+                          : TEXTO_IDADE[m.idade]
+                        : 'text-muted-foreground'
+                    }`}
+                  >
+                    {m ? quandoContou(m) : 'não conta no app'}
+                  </span>
+                </td>
+                <td className={TD_M}>{fmt(soma?.sistema ?? l.sistema)}</td>
+                <td className={`${TD_M} bg-muted/30 font-semibold`}>
+                  {soma ? (
+                    fmt(soma.teorico)
+                  ) : !calculados.includes(l.codigo) ? (
+                    <span className="text-xs font-normal text-primary">ver</span>
+                  ) : (
+                    espera
+                  )}
+                </td>
+                <td className={TD_M}>
+                  {soma ? (
+                    soma.inventario === null ? (
+                      <span className="text-muted-foreground">—</span>
+                    ) : (
+                      <>
+                        {fmt(soma.inventario)}
+                        {t?.contagem && (
+                          <span className="block text-2xs text-muted-foreground">
+                            contou {format(new Date(t.contagem.data), 'dd/MM')}
+                          </span>
+                        )}
+                      </>
+                    )
+                  ) : (
+                    espera
+                  )}
+                </td>
+                <td className={TD_M}>
+                  {soma ? <Diferenca valor={soma.sistema - soma.teorico} /> : espera}
+                </td>
+                <td className={TD_M}>
+                  {soma ? (
+                    <Diferenca
+                      valor={soma.inventario === null ? null : soma.inventario - soma.teorico}
+                    />
+                  ) : (
+                    espera
+                  )}
+                </td>
+                <td className={TD_M}>{vendeu}</td>
+                <td className="px-3 py-2.5 pr-4">
+                  {m ? (
+                    <ProximoPasso
+                      etapa={proximaEtapa(m, giro)}
+                      giro={giro}
+                      calculando={calculando}
+                    />
+                  ) : (
+                    <span className="text-xs text-muted-foreground">—</span>
+                  )}
+                </td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
     </div>
   );
-}
-
-function LinhaDaMala({
-  mala: m,
-  giro,
-  calculando,
-  onClick,
-}: {
-  mala: LinhaMala;
-  giro: GiroMala | undefined;
-  calculando: boolean;
-  onClick: () => void;
-}) {
-  const etapa = proximaEtapa(m, giro);
-  const naMala = m.contado === null ? '—' : fmt(m.contado);
-  // Sem contagem aprovada não há venda calculada: é "—", não "calculando".
-  const vendeu = giro ? fmt(giro.vendeu) : m.inventarioAprovado && calculando ? '…' : '—';
-  const corIdade = m.aguardando ? 'text-warning-strong' : TEXTO_IDADE[m.idade];
-
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      className="w-full rounded-xl border border-border/80 px-3 py-2.5 text-left transition-colors hover:border-primary/40 hover:bg-accent/60"
-    >
-      {/* Desktop: uma linha, alinhada ao cabeçalho. */}
-      <span className={`hidden items-center gap-x-3 sm:grid ${COLUNAS_MALA}`}>
-        <span className="min-w-0">
-          <span className="block truncate font-semibold" title={m.nome}>
-            {m.nome}
-          </span>
-          <span className={`block text-xs ${corIdade}`}>{quandoContou(m)}</span>
-        </span>
-        <span className="text-right tabular-nums">
-          <span className="block text-base font-semibold">{naMala}</span>
-          {m.referencias !== null && (
-            <span
-              className="block text-xs text-muted-foreground"
-              title="Referências diferentes na mala"
-            >
-              {fmt(m.referencias)} ref.
-            </span>
-          )}
-        </span>
-        <span className="text-right text-base tabular-nums">{vendeu}</span>
-        <span>
-          <ProximoPasso etapa={etapa} giro={giro} calculando={calculando} />
-        </span>
-        <ChevronRight className="h-4 w-4 text-muted-foreground" aria-hidden="true" />
-      </span>
-
-      {/* Celular: nome e próximo passo em cima, os números embaixo. */}
-      <span className="flex flex-col gap-1.5 sm:hidden">
-        <span className="flex items-start justify-between gap-2">
-          <span className="min-w-0">
-            <span className="block truncate font-semibold">{m.nome}</span>
-            <span className={`block text-xs ${corIdade}`}>{quandoContou(m)}</span>
-          </span>
-          <ProximoPasso etapa={etapa} giro={giro} calculando={calculando} />
-        </span>
-        <span className="flex gap-4 text-sm tabular-nums">
-          <span>
-            <span className="text-muted-foreground">Na mala </span>
-            <span className="font-semibold">{naMala}</span>
-            {m.referencias !== null && (
-              <span className="text-muted-foreground"> ({fmt(m.referencias)} ref.)</span>
-            )}
-          </span>
-          <span>
-            <span className="text-muted-foreground">Vendeu 30d </span>
-            <span className="font-semibold">{vendeu}</span>
-          </span>
-        </span>
-      </span>
-    </button>
-  );
-}
-
-/** Fonte fora do ar ou ainda carregando: a mesma frase nas duas empresas de planilha. */
-function SemDado({ falhou, texto }: { falhou: boolean; texto: string }) {
-  return falhou ? (
-    <p className="rounded-2xl border bg-card p-5 text-sm text-muted-foreground">{texto}</p>
-  ) : (
-    <Skeleton className="h-64 rounded-2xl" />
-  );
-}
-
-function VendasOticas() {
-  const q = useOticasEstoqueQuery();
-  const vendas = q.data?.vendas;
-  if (vendas && vendas.meses.length > 0) return <VendaOticas vendas={vendas} />;
-  return (
-    <SemDado
-      falhou={q.isError || q.isSuccess}
-      texto="A venda das óticas não respondeu agora (pasta do DRE na rede)."
-    />
-  );
-}
-
-function VendasPower() {
-  const q = usePowerEstoqueQuery();
-  if (q.data) return <MesesPower meses={q.data.meses} />;
-  return <SemDado falhou={q.isError} texto="As planilhas do Microbit não responderam agora." />;
 }

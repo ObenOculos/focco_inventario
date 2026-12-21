@@ -9,15 +9,23 @@ import {
   Tags,
   Wallet,
 } from 'lucide-react';
-import { CartaoResumo, type MetricaCartao } from '@/components/CartaoResumo';
-import { SeletorMarcas } from '@/components/SeletorMarcas';
-import { Segmentado, type OpcaoSegmento } from '@/components/comparativo/Segmentado';
+import { CartaoResumo, DicaInfo, type MetricaCartao } from '@/components/CartaoResumo';
+import { ContaDaMala } from '@/components/central/TresEstoquesMala';
 import { Input } from '@/components/ui/input';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import { useContextoDaTela } from '@/contexts/ChatGestorContext';
 import {
+  arvoreEstoque,
+  contarPecas,
+  empresaDoLocal,
+  grupoDoLocal,
+  GRUPOS_LOCAL,
+  type GrupoLocal,
   ID_MALAS,
+  NIVEIS_ESTOQUE,
+  somar,
+  type NoEstoque,
   NOME_EMPRESA,
   porLocal,
   porMarca,
@@ -31,7 +39,7 @@ import {
 import { fmt } from '@/lib/formatoEstoque';
 import { reais } from '@/lib/faturamentoFocco';
 import type { Fonte } from '@/lib/resumoGrupo';
-import { useReferenciasDasMalas, type useEstoqueDoGrupo } from '@/hooks/useEstoqueDoGrupo';
+import type { useEstoqueDoGrupo } from '@/hooks/useEstoqueDoGrupo';
 
 type EstoqueDoGrupo = ReturnType<typeof useEstoqueDoGrupo>;
 
@@ -66,9 +74,12 @@ const velha = (f: Fonte | null) =>
 export function EstoqueGrupo({
   estoque,
   excluidos,
+  onSoLocal,
 }: {
   estoque: EstoqueDoGrupo;
   excluidos: string[];
+  /** Deixa só este local no filtro Loja da página (clique em "Onde está o estoque"). */
+  onSoLocal: (id: string) => void;
 }) {
   const { locais, linhas, situacao } = estoque;
   const ativos = useMemo(
@@ -93,6 +104,23 @@ export function EstoqueGrupo({
   const resumo = useMemo(() => resumir(linhasAtivas, ativos), [linhasAtivas, ativos]);
   const locaisTab = useMemo(() => porLocal(linhasAtivas, ativos), [linhasAtivas, ativos]);
   const marcas = useMemo(() => porMarca(linhasAtivas, ativos), [linhasAtivas, ativos]);
+
+  // Peças por empresa: produtos DISTINTOS, então não é a soma das lojas (o mesmo modelo em
+  // duas óticas conta uma peça).
+  const pecasEmpresa = useMemo(() => {
+    const empresaDe = empresaDoLocal(ativos);
+    const r = {} as Record<EmpresaGrupo, { pecas: number; incompleto: boolean }>;
+    for (const e of EMPRESAS) {
+      const p = contarPecas(
+        linhasAtivas.filter((l) => empresaDe(l.local) === e),
+        empresaDe
+      );
+      r[e] = { pecas: p.pecas, incompleto: p.incompleto };
+    }
+    return r;
+  }, [linhasAtivas, ativos]);
+  /** A mala cuja conta (Sistema × Teórico × Inventário) está aberta no modal. */
+  const [malaAberta, setMalaAberta] = useState<{ codigo: string; nome: string } | null>(null);
 
   // O que o chat do gestor enxerga: o mesmo resumo e a mesma tabela "Onde está" da tela.
   useContextoDaTela({
@@ -157,18 +185,22 @@ export function EstoqueGrupo({
 
       <Resumo resumo={resumo} linhas={linhasAtivas} ativos={ativos} carregando={carregando} />
 
-      <OndeEsta locais={locaisTab} total={resumo} carregando={carregando} />
+      <OndeEsta
+        locais={locaisTab}
+        total={resumo}
+        pecasEmpresa={pecasEmpresa}
+        carregando={carregando}
+        onLocal={onSoLocal}
+        onMala={setMalaAberta}
+      />
 
       {carregando ? (
         <Skeleton className="h-96 rounded-2xl" />
       ) : (
-        <PorMarcaEReferencia
-          marcas={marcas}
-          linhas={linhasAtivas}
-          ativos={ativos}
-          total={resumo.unidades}
-        />
+        <EstoquePorCategoria linhas={linhasAtivas} ativos={ativos} />
       )}
+
+      <ContaDaMala mala={malaAberta} onFechar={() => setMalaAberta(null)} />
     </div>
   );
 }
@@ -275,14 +307,50 @@ function Fatia({ parte, total, empresa }: { parte: number; total: number; empres
   );
 }
 
+/** Peças com "…" enquanto as malas não chegam por produto: um número menor enganaria. */
+function Pecas({ n, incompleto }: { n: number; incompleto: boolean }) {
+  return incompleto ? (
+    <span className="text-muted-foreground" title="Buscando no Ciclone as referências das malas">
+      …
+    </span>
+  ) : (
+    <>{fmt(n)}</>
+  );
+}
+
+/**
+ * Unidades; negativo em vermelho com a explicação no ⓘ. Sem ela, "POPULAR −170" parecia erro
+ * do app (tela de 21/12/2026), quando é saldo negativo no Ciclone a acertar lá.
+ */
+function Unidades({ n }: { n: number }) {
+  if (n >= 0) return <>{fmt(n)}</>;
+  return (
+    <span className="inline-flex items-center justify-end gap-1 text-destructive-strong">
+      {fmt(n)}
+      <DicaInfo>
+        Saldo negativo no sistema: saiu mais do que entrou. É cadastro a acertar no Ciclone, não
+        estoque de verdade.
+      </DicaInfo>
+    </span>
+  );
+}
+
 function OndeEsta({
   locais,
   total,
+  pecasEmpresa,
   carregando,
+  onLocal,
+  onMala,
 }: {
   locais: ReturnType<typeof porLocal>;
-  total: Soma;
+  total: Soma & { referencias: number };
+  pecasEmpresa: Record<EmpresaGrupo, { pecas: number; incompleto: boolean }>;
   carregando: boolean;
+  /** Clicar num local deixa só ele no filtro Loja da página. */
+  onLocal: (id: string) => void;
+  /** Clicar numa mala abre a conta dela (Sistema × Teórico × Inventário). */
+  onMala: (mala: { codigo: string; nome: string }) => void;
 }) {
   const [malasAbertas, setMalasAbertas] = useState(false);
   // Parcial seria pior que esperar: sem a Power, o depósito aparecia com 100% de fatia.
@@ -290,19 +358,21 @@ function OndeEsta({
     return <Skeleton className="h-64 rounded-2xl" />;
   }
   const empresas = EMPRESAS.filter((e) => locais.some((l) => l.local.empresa === e));
+  const totalIncompleto = locais.some((l) => l.pecasIncompleto);
 
   return (
     <CartaoResumo
       icone={MapPin}
       titulo="Onde está o estoque"
       tom="neutro"
-      info="Cada local com o que tem agora. A coluna Atualizado diz de quando é o número: o Ciclone é consultado na hora; Power e Óticas vêm de planilhas que um robô baixa uma vez por dia."
+      info="Cada local com o que tem agora. Peças são os produtos diferentes; unidades, a quantidade. Clique num local para ver só ele na página inteira; nas malas, clique num representante para ver a conta da mala dele. A coluna Atualizado diz de quando é o número: o Ciclone é consultado na hora; Power e Óticas vêm de planilhas que um robô baixa uma vez por dia."
     >
       <div className="overflow-x-auto rounded-xl border border-border/80">
         <table className="w-full text-sm">
           <thead className="bg-muted/40 text-xs uppercase tracking-wider text-muted-foreground">
             <tr>
               <th className="px-4 py-3 text-left font-semibold">Local</th>
+              <th className={TH}>Peças</th>
               <th className={`${TH} text-foreground`}>Unidades</th>
               <th className={TH}>Custo</th>
               <th className={TH}>Preço de venda</th>
@@ -335,7 +405,12 @@ function OndeEsta({
                           {NOME_EMPRESA[e]}
                         </span>
                       </td>
-                      <td className={TD}>{fmt(sub.unidades)}</td>
+                      <td className={TD}>
+                        <Pecas n={pecasEmpresa[e].pecas} incompleto={pecasEmpresa[e].incompleto} />
+                      </td>
+                      <td className={TD}>
+                        <Unidades n={sub.unidades} />
+                      </td>
                       <td className={TD}>{reais(sub.custo)}</td>
                       <td className={TD}>{sub.venda === null ? '—' : reais(sub.venda)}</td>
                       <td className={TD}>
@@ -349,13 +424,22 @@ function OndeEsta({
                     const recuo = daEmpresa.length > 1;
                     return (
                       <Fragment key={l.local.id}>
-                        <tr className="border-t border-border/60">
+                        <tr
+                          onClick={() => onLocal(l.local.id)}
+                          title="Ver só este local na página"
+                          className="cursor-pointer border-t border-border/60 hover:bg-muted/40"
+                        >
                           <td className={`py-2.5 pr-3 ${recuo ? 'pl-9' : 'pl-4'}`}>
                             {ehMalas ? (
                               <button
                                 type="button"
                                 aria-expanded={malasAbertas}
-                                onClick={() => setMalasAbertas((v) => !v)}
+                                aria-label={`${malasAbertas ? 'Fechar' : 'Abrir'} as malas por representante`}
+                                onClick={(ev) => {
+                                  // A seta abre a lista; o resto da linha filtra a página.
+                                  ev.stopPropagation();
+                                  setMalasAbertas((v) => !v);
+                                }}
                                 className="flex items-center gap-1 font-medium hover:underline"
                               >
                                 <ChevronRight
@@ -379,10 +463,11 @@ function OndeEsta({
                               </span>
                             )}
                           </td>
-                          <td
-                            className={`${TD} font-bold ${l.unidades < 0 ? 'text-destructive-strong' : ''}`}
-                          >
-                            {fmt(l.unidades)}
+                          <td className={TD}>
+                            <Pecas n={l.pecas} incompleto={l.pecasIncompleto} />
+                          </td>
+                          <td className={`${TD} font-bold`}>
+                            <Unidades n={l.unidades} />
                           </td>
                           <td className={TD}>{reais(l.custo)}</td>
                           <td className={TD}>{l.venda === null ? '—' : reais(l.venda)}</td>
@@ -404,10 +489,20 @@ function OndeEsta({
                           l.subs.map((m) => (
                             <tr
                               key={m.nome}
-                              className="border-t border-border/40 bg-muted/20 text-[13px]"
+                              onClick={() =>
+                                m.codigo != null &&
+                                onMala({ codigo: String(m.codigo), nome: m.nome })
+                              }
+                              title="Ver a conta desta mala: sistema, notas e contagem"
+                              className="cursor-pointer border-t border-border/40 bg-muted/20 text-[13px] hover:bg-muted/50"
                             >
                               <td className="py-2 pl-16 pr-3 text-muted-foreground">{m.nome}</td>
-                              <td className={`${TD} py-2`}>{fmt(m.unidades)}</td>
+                              <td className={`${TD} py-2`}>
+                                <Pecas n={m.pecas} incompleto={m.pecasIncompleto} />
+                              </td>
+                              <td className={`${TD} py-2`}>
+                                <Unidades n={m.unidades} />
+                              </td>
                               <td className={`${TD} py-2`}>{reais(m.custo)}</td>
                               <td className={`${TD} py-2`}>
                                 {m.venda === null ? '—' : reais(m.venda)}
@@ -428,6 +523,9 @@ function OndeEsta({
           <tfoot className="border-t bg-muted/40 font-bold">
             <tr>
               <td className="px-4 py-3">Total</td>
+              <td className={TD}>
+                <Pecas n={total.referencias} incompleto={totalIncompleto} />
+              </td>
               <td className={TD}>{fmt(total.unidades)}</td>
               <td className={TD}>{reais(total.custo)}</td>
               <td className={TD}>{total.venda === null ? '—' : reais(total.venda)}</td>
@@ -442,20 +540,14 @@ function OndeEsta({
 }
 
 /* ------------------------------------------------------------------------------------------ */
-/* 3. Marca e referência numa seção só (Erick, 21/12/2026: "uma coisa só, com filtros").      */
-/*    Os filtros desta seção são DELA: o Loja do topo diz qual estoque, estes dizem o recorte  */
-/*    da tabela — se marca e busca valessem para a página, o resumo mudaria sem a pessoa       */
-/*    entender por quê.                                                                         */
+/* 3. O estoque nas categorias do sistema: Marca › Tipo › Subtipo › Grupo e as referências.    */
+/*    O local é o filtro Loja do topo (um filtro de local só — Erick, 21/12/2026); aqui fica    */
+/*    só a busca. "Onde está" em COLUNAS numéricas (Depósito, Malas, Óticas, Power): o Fábio    */
+/*    compara número em coluna de bate-pronto, texto corrido ele tem de ler.                    */
 /* ------------------------------------------------------------------------------------------ */
 
 const POR_PAGINA = 30;
-
-type VerPor = 'marca' | 'referencia';
-
-const VER_POR: readonly OpcaoSegmento<VerPor>[] = [
-  { valor: 'marca', rotulo: 'Por marca' },
-  { valor: 'referencia', rotulo: 'Por referência' },
-];
+const RECUO = ['pl-4', 'pl-9', 'pl-14', 'pl-[4.75rem]', 'pl-24'];
 
 const semAcento = (t: string) =>
   t
@@ -463,220 +555,340 @@ const semAcento = (t: string) =>
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '');
 
-function PorMarcaEReferencia({
-  marcas,
+/** "OCULOS RECEITUARIO" → "Oculos receituario": caixa alta inteira cansa numa árvore longa. */
+const nomeCategoria = (v: string) => v.charAt(0) + v.slice(1).toLowerCase();
+
+function Pontos({ empresas }: { empresas: EmpresaGrupo[] }) {
+  return (
+    <span className="flex shrink-0 gap-0.5" aria-hidden="true">
+      {empresas.map((e) => (
+        <span key={e} className={`h-2 w-2 rounded-full ${PONTO[e]}`} />
+      ))}
+    </span>
+  );
+}
+
+function EstoquePorCategoria({
   linhas,
   ativos,
-  total,
 }: {
-  marcas: ReturnType<typeof porMarca>;
   linhas: LinhaEstoque[];
   ativos: LocalEstoque[];
-  total: number;
 }) {
-  const [verPor, setVerPor] = useState<VerPor>('marca');
-  // As malas por produto só quando a pessoa pede referência (a consulta é a lenta).
-  const malasAtivas = ativos.some((l) => l.id === ID_MALAS);
-  const malasPorProduto = useReferenciasDasMalas(verPor === 'referencia' && malasAtivas, null);
-  const esperandoMalas = verPor === 'referencia' && malasAtivas && malasPorProduto === null;
-  const referencias = useMemo(() => {
-    if (!malasAtivas || !malasPorProduto) return porReferencia(linhas, ativos);
-    return porReferencia(
-      [...linhas.filter((l) => l.local !== ID_MALAS), ...malasPorProduto],
-      ativos
-    );
-  }, [linhas, ativos, malasAtivas, malasPorProduto]);
-  const [escolhidas, setEscolhidas] = useState<string[]>([]);
+  const [abertos, setAbertos] = useState<Set<string>>(new Set());
   const [busca, setBusca] = useState('');
   const [mostrar, setMostrar] = useState(POR_PAGINA);
-
   const termo = semAcento(busca.trim());
-  const daMarca = (m: string) => escolhidas.length === 0 || escolhidas.includes(m);
 
-  const marcasFiltradas = useMemo(
-    () => marcas.filter((m) => daMarca(m.marca) && (!termo || semAcento(m.marca).includes(termo))),
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- `daMarca` só lê `escolhidas`
-    [marcas, escolhidas, termo]
-  );
-  const refsFiltradas = useMemo(
+  const arvore = useMemo(() => arvoreEstoque(linhas, ativos), [linhas, ativos]);
+  const total = useMemo(() => somar(linhas), [linhas]);
+  const totalPecas = useMemo(() => contarPecas(linhas, empresaDoLocal(ativos)), [linhas, ativos]);
+  const porGrupoTotal = useMemo(() => {
+    const g: Record<GrupoLocal, number> = { deposito: 0, malas: 0, oticas: 0, power: 0 };
+    for (const l of linhas) g[grupoDoLocal(l.local)] += l.unidades;
+    return g;
+  }, [linhas]);
+  // Só as colunas dos locais que estão no filtro Loja.
+  const colunas = GRUPOS_LOCAL.filter((g) => ativos.some((l) => grupoDoLocal(l.id) === g.chave));
+  const achadas = useMemo(
     () =>
-      referencias.filter(
-        (r) => daMarca(r.marca) && (!termo || semAcento(`${r.ref} ${r.nome}`).includes(termo))
-      ),
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- `daMarca` só lê `escolhidas`
-    [referencias, escolhidas, termo]
+      termo
+        ? porReferencia(linhas, ativos).filter((r) =>
+            semAcento(`${r.ref} ${r.nome} ${r.marca}`).includes(termo)
+          )
+        : [],
+    [termo, linhas, ativos]
   );
 
-  // Clicar numa marca abre as referências dela: é a pergunta seguinte natural.
-  const abrirMarca = (m: string) => {
-    setEscolhidas([m]);
-    setBusca('');
-    setVerPor('referencia');
-    setMostrar(POR_PAGINA);
-  };
-  const empresaDaMarca = (m: string) => referencias.find((r) => r.marca === m)?.empresa ?? 'focco';
-  const quantos =
-    verPor === 'marca'
-      ? `${fmt(marcasFiltradas.length)} ${marcasFiltradas.length === 1 ? 'marca' : 'marcas'}`
-      : `${fmt(refsFiltradas.length)} referências`;
+  const alternar = (k: string) =>
+    setAbertos((s) => {
+      const n = new Set(s);
+      if (n.has(k)) n.delete(k);
+      else n.add(k);
+      return n;
+    });
+  const nColunas = 5 + colunas.length;
 
   return (
     <CartaoResumo
       icone={Tags}
-      titulo="Marcas e referências"
+      titulo="Estoque por categoria"
       tom="neutro"
-      etiqueta={quantos}
-      info="Por marca: o total de cada uma; clique numa marca para ver as referências dela. Por referência: cada produto distinto, do que tem mais para o que tem menos. Na Power a referência é o grupo de lente (o Microbit dá o custo por grupo, não por grau)."
+      etiqueta={
+        termo
+          ? `${fmt(achadas.length)} ${achadas.length === 1 ? 'referência' : 'referências'}`
+          : `${fmt(arvore.length)} ${arvore.length === 1 ? 'marca' : 'marcas'}`
+      }
+      info="As categorias do sistema: Marca › Tipo › Subtipo › Grupo, e as referências dentro do grupo. Clique numa linha para abrir a seguinte. As Óticas só têm marca e tipo (Armações = Óculos receituário; Óculos de sol = Óculos solar). Na Power a peça é o grupo de lente: o Microbit dá o custo por grupo, não por grau. Para ver um local só, use o filtro Loja no topo."
     >
-      {/* Filtros da seção numa linha só, acima da tabela. */}
-      <div className="mb-3 flex flex-col gap-2 lg:flex-row lg:items-center">
-        <Segmentado<VerPor>
-          nome="Ver por"
-          opcoes={VER_POR}
-          valor={verPor}
-          onValor={(v) => {
-            setVerPor(v);
-            setMostrar(POR_PAGINA);
-          }}
+      <div className="relative mb-3">
+        <Search
+          className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground"
+          aria-hidden="true"
         />
-        <div className="relative flex-1">
-          <Search
-            className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground"
-            aria-hidden="true"
-          />
-          <Input
-            value={busca}
-            onChange={(e) => {
-              setBusca(e.target.value);
-              setMostrar(POR_PAGINA);
-            }}
-            placeholder={verPor === 'marca' ? 'Buscar marca' : 'Buscar referência ou nome'}
-            aria-label={verPor === 'marca' ? 'Buscar marca' : 'Buscar referência ou nome'}
-            className="pl-9"
-          />
-        </div>
-        <SeletorMarcas
-          opcoes={marcas.map((m) => ({ valor: m.marca }))}
-          marcas={escolhidas}
-          onMarcas={(m) => {
-            setEscolhidas(m);
+        <Input
+          value={busca}
+          onChange={(e) => {
+            setBusca(e.target.value);
             setMostrar(POR_PAGINA);
           }}
+          placeholder="Buscar referência (ex.: OB1108)"
+          aria-label="Buscar referência"
+          className="pl-9"
         />
       </div>
 
-      {esperandoMalas ? (
-        <div className="space-y-2">
-          <p className="text-sm text-muted-foreground">
-            Buscando no Ciclone em que mala está cada referência (leva uns 20 segundos)…
-          </p>
-          <Skeleton className="h-80 rounded-xl" />
-        </div>
-      ) : (
-        <div className="max-h-[36rem] overflow-auto rounded-xl border border-border/80">
-          <table className="w-full text-sm">
-            <thead className="sticky top-0 z-10 bg-muted text-xs uppercase tracking-wider text-muted-foreground">
-              <tr>
-                <th className="px-4 py-3 text-left font-semibold">
-                  {verPor === 'marca' ? 'Marca' : 'Referência'}
+      <div className="max-h-[40rem] overflow-auto rounded-xl border border-border/80">
+        <table className="w-full text-sm">
+          <thead className="sticky top-0 z-10 bg-muted text-xs uppercase tracking-wider text-muted-foreground">
+            <tr>
+              <th className="px-4 py-3 text-left font-semibold">
+                {termo ? 'Referência' : NIVEIS_ESTOQUE.map((n) => n.rotulo).join(' › ')}
+              </th>
+              <th className={TH}>Peças</th>
+              <th className={`${TH} text-foreground`}>Unidades</th>
+              <th className={TH}>Custo</th>
+              <th className={TH}>Preço de venda</th>
+              {colunas.map((c, i) => (
+                <th
+                  key={c.chave}
+                  className={`${TH} ${i === 0 ? 'border-l border-border/60' : ''} ${
+                    i === colunas.length - 1 ? 'pr-4' : ''
+                  }`}
+                >
+                  {c.rotulo}
                 </th>
-                <th className={TH}>{verPor === 'marca' ? 'Referências' : 'Marca'}</th>
-                <th className={`${TH} text-foreground`}>Unidades</th>
-                <th className={TH}>Custo</th>
-                <th className={TH}>Preço de venda</th>
-                <th className={`${TH} pr-4 ${verPor === 'marca' ? '' : 'text-left'}`}>
-                  {verPor === 'marca' ? 'Fatia' : 'Onde está'}
-                </th>
-              </tr>
-            </thead>
-            <tbody>
-              {verPor === 'marca'
-                ? marcasFiltradas.map((m) => (
-                    <tr key={m.marca} className="border-t border-border/60 hover:bg-muted/40">
-                      <td className="px-4 py-2.5">
-                        <button
-                          type="button"
-                          onClick={() => abrirMarca(m.marca)}
-                          className="flex items-center gap-2 text-left font-semibold hover:underline"
-                        >
-                          <span
-                            className={`h-2 w-2 shrink-0 rounded-full ${PONTO[empresaDaMarca(m.marca)]}`}
-                            aria-hidden="true"
-                          />
-                          {m.marca}
-                          <ChevronRight
-                            className="h-4 w-4 text-muted-foreground"
-                            aria-hidden="true"
-                          />
-                        </button>
-                      </td>
-                      <td className={`${TD} text-muted-foreground`}>{fmt(m.referencias)}</td>
-                      <td
-                        className={`${TD} font-bold ${m.unidades < 0 ? 'text-destructive-strong' : ''}`}
-                      >
-                        {fmt(m.unidades)}
-                      </td>
-                      <td className={TD}>{reais(m.custo)}</td>
-                      <td className={TD}>{m.venda === null ? '—' : reais(m.venda)}</td>
-                      <td className={`${TD} pr-4`}>
-                        <Fatia parte={m.unidades} total={total} empresa={empresaDaMarca(m.marca)} />
-                      </td>
-                    </tr>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {termo
+              ? achadas
+                  .slice(0, mostrar)
+                  .map((r) => (
+                    <LinhaReferenciaEstoque
+                      key={r.chave}
+                      r={r}
+                      recuo="pl-4"
+                      colunas={colunas}
+                      comMarca
+                    />
                   ))
-                : refsFiltradas.slice(0, mostrar).map((r) => (
-                    <tr key={r.chave} className="border-t border-border/60 align-top">
-                      <td className="px-4 py-2.5">
-                        <span className="flex items-center gap-2 font-semibold">
-                          <span
-                            className={`h-2 w-2 shrink-0 rounded-full ${PONTO[r.empresa]}`}
-                            aria-hidden="true"
-                          />
-                          {r.empresa === 'focco' ? r.ref : r.nome}
-                        </span>
-                        {r.empresa === 'focco' && r.nome && (
-                          <span className="block pl-4 text-xs text-muted-foreground">{r.nome}</span>
-                        )}
-                      </td>
-                      <td className={`${TD} text-muted-foreground`}>{r.marca}</td>
-                      <td
-                        className={`${TD} font-bold ${r.unidades < 0 ? 'text-destructive-strong' : ''}`}
-                      >
-                        {fmt(r.unidades)}
-                      </td>
-                      <td className={TD}>{reais(r.custo)}</td>
-                      <td className={TD}>{r.venda === null ? '—' : reais(r.venda)}</td>
-                      <td className="px-3 py-2.5 pr-4 text-xs text-muted-foreground">
-                        {r.onde.slice(0, 3).map((o, i) => (
-                          <span key={o.nome} className="whitespace-nowrap">
-                            {i > 0 && ' · '}
-                            {o.nome}{' '}
-                            <b className="tabular-nums text-foreground">{fmt(o.unidades)}</b>
-                          </span>
-                        ))}
-                        {r.onde.length > 3 && ` · +${r.onde.length - 3}`}
-                      </td>
-                    </tr>
-                  ))}
-              {(verPor === 'marca' ? marcasFiltradas : refsFiltradas).length === 0 && (
-                <tr>
-                  <td colSpan={6} className="px-4 py-8 text-center text-muted-foreground">
-                    Nada com esse filtro.
+              : arvore.map((no) => (
+                  <RamoEstoque
+                    key={no.chave}
+                    no={no}
+                    nivel={0}
+                    abertos={abertos}
+                    onAlternar={alternar}
+                    colunas={colunas}
+                  />
+                ))}
+            {(termo ? achadas.length : arvore.length) === 0 && (
+              <tr>
+                <td colSpan={nColunas} className="px-4 py-8 text-center text-muted-foreground">
+                  {termo ? 'Nenhuma referência com essa busca.' : 'Nada nas lojas escolhidas.'}
+                </td>
+              </tr>
+            )}
+          </tbody>
+          {!termo && (
+            <tfoot className="border-t bg-muted/40 font-bold">
+              <tr>
+                <td className="px-4 py-3">Total</td>
+                <td className={TD}>
+                  <Pecas n={totalPecas.pecas} incompleto={totalPecas.incompleto} />
+                </td>
+                <td className={TD}>{fmt(total.unidades)}</td>
+                <td className={TD}>{reais(total.custo)}</td>
+                <td className={TD}>{total.venda === null ? '—' : reais(total.venda)}</td>
+                {colunas.map((c, i) => (
+                  <td
+                    key={c.chave}
+                    className={`${TD} ${i === 0 ? 'border-l border-border/60' : ''} ${
+                      i === colunas.length - 1 ? 'pr-4' : ''
+                    }`}
+                  >
+                    {fmt(porGrupoTotal[c.chave])}
                   </td>
-                </tr>
-              )}
-            </tbody>
-          </table>
-        </div>
-      )}
-      {verPor === 'referencia' && !esperandoMalas && refsFiltradas.length > mostrar && (
+                ))}
+              </tr>
+            </tfoot>
+          )}
+        </table>
+      </div>
+      {termo && achadas.length > mostrar && (
         <Button
           variant="outline"
           className="mt-3 w-full"
           onClick={() => setMostrar((n) => n + POR_PAGINA * 2)}
         >
-          Mostrar mais ({fmt(refsFiltradas.length - mostrar)} restantes)
+          Mostrar mais ({fmt(achadas.length - mostrar)} restantes)
         </Button>
       )}
     </CartaoResumo>
+  );
+}
+
+/** As células de Depósito · Malas · Óticas · Power; zero vira traço para o olho achar o número. */
+function CelulasDeLocal({
+  porGrupo,
+  colunas,
+  py = 'py-2.5',
+}: {
+  porGrupo: Partial<Record<GrupoLocal, number>>;
+  colunas: typeof GRUPOS_LOCAL;
+  py?: string;
+}) {
+  return (
+    <>
+      {colunas.map((c, i) => {
+        const n = porGrupo[c.chave] ?? 0;
+        return (
+          <td
+            key={c.chave}
+            className={`${TD} ${py} ${i === 0 ? 'border-l border-border/60' : ''} ${
+              i === colunas.length - 1 ? 'pr-4' : ''
+            } ${n === 0 ? 'text-muted-foreground/60' : ''}`}
+          >
+            {n === 0 ? '—' : <Unidades n={n} />}
+          </td>
+        );
+      })}
+    </>
+  );
+}
+
+function RamoEstoque({
+  no,
+  nivel,
+  abertos,
+  onAlternar,
+  colunas,
+}: {
+  no: NoEstoque;
+  nivel: number;
+  abertos: Set<string>;
+  onAlternar: (k: string) => void;
+  colunas: typeof GRUPOS_LOCAL;
+}) {
+  const aberto = abertos.has(no.chave);
+  const [mostrar, setMostrar] = useState(POR_PAGINA);
+  const recuoFilho = RECUO[Math.min(nivel + 1, RECUO.length - 1)];
+  return (
+    <>
+      <tr
+        onClick={() => onAlternar(no.chave)}
+        className={`cursor-pointer border-t border-border/60 hover:bg-muted/40 ${
+          nivel === 0 ? '' : 'text-[13px]'
+        }`}
+      >
+        <td className={`py-2.5 pr-3 ${RECUO[Math.min(nivel, RECUO.length - 1)]}`}>
+          <button
+            type="button"
+            aria-expanded={aberto}
+            className={`flex items-center gap-1.5 text-left ${nivel === 0 ? 'font-semibold' : 'font-medium'}`}
+          >
+            <ChevronRight
+              className={`h-4 w-4 shrink-0 text-muted-foreground transition-transform ${aberto ? 'rotate-90' : ''}`}
+              aria-hidden="true"
+            />
+            {nivel === 0 && <Pontos empresas={no.empresas} />}
+            <span className="text-2xs font-semibold uppercase tracking-wider text-muted-foreground">
+              {no.rotulo}
+            </span>
+            {nivel === 0 ? no.valor : nomeCategoria(no.valor)}
+          </button>
+        </td>
+        <td className={TD}>
+          <Pecas n={no.pecas} incompleto={no.pecasIncompleto} />
+        </td>
+        <td className={`${TD} ${nivel === 0 ? 'font-bold' : 'font-semibold'}`}>
+          <Unidades n={no.unidades} />
+        </td>
+        <td className={TD}>{reais(no.custo)}</td>
+        <td className={TD}>{no.venda === null ? '—' : reais(no.venda)}</td>
+        <CelulasDeLocal porGrupo={no.porGrupo} colunas={colunas} />
+      </tr>
+      {aberto && (
+        <>
+          {no.filhos.map((f) => (
+            <RamoEstoque
+              key={f.chave}
+              no={f}
+              nivel={nivel + 1}
+              abertos={abertos}
+              onAlternar={onAlternar}
+              colunas={colunas}
+            />
+          ))}
+          {/* Malas ainda por categoria não dizem a referência: avisar em vez de mostrar uma
+              lista que parece completa e não é. */}
+          {no.filhos.length === 0 && no.pecasIncompleto && (
+            <tr className="border-t border-border/40 bg-muted/20">
+              <td
+                colSpan={5 + colunas.length}
+                className={`py-2.5 pr-3 text-xs text-muted-foreground ${recuoFilho}`}
+              >
+                Buscando no Ciclone as referências das malas (leva uns 20 segundos)…
+              </td>
+            </tr>
+          )}
+          {no.referencias.slice(0, mostrar).map((r) => (
+            <LinhaReferenciaEstoque key={r.chave} r={r} recuo={recuoFilho} colunas={colunas} />
+          ))}
+          {no.referencias.length > mostrar && (
+            <tr className="border-t border-border/40">
+              <td colSpan={5 + colunas.length} className="px-4 py-2">
+                <Button variant="ghost" size="sm" onClick={() => setMostrar((n) => n + 60)}>
+                  Mostrar mais {fmt(no.referencias.length - mostrar)} referências
+                </Button>
+              </td>
+            </tr>
+          )}
+        </>
+      )}
+    </>
+  );
+}
+
+function LinhaReferenciaEstoque({
+  r,
+  recuo,
+  colunas,
+  comMarca,
+}: {
+  r: ReturnType<typeof porReferencia>[number];
+  recuo: string;
+  colunas: typeof GRUPOS_LOCAL;
+  /** Na busca a linha está fora da árvore: diz de que marca é. */
+  comMarca?: boolean;
+}) {
+  return (
+    <tr className="border-t border-border/40 bg-muted/20 align-top text-[13px]">
+      <td className={`py-2 pr-3 ${recuo}`}>
+        <span className="flex items-center gap-2 font-medium">
+          <span
+            className={`h-2 w-2 shrink-0 rounded-full ${PONTO[r.empresa]}`}
+            aria-hidden="true"
+          />
+          <span className="tabular-nums">{r.empresa === 'focco' ? r.ref : r.nome}</span>
+        </span>
+        {(r.empresa === 'focco' && r.nome) || comMarca ? (
+          <span className="block pl-4 text-xs text-muted-foreground">
+            {[r.empresa === 'focco' ? r.nome : '', comMarca ? r.marca : '']
+              .filter(Boolean)
+              .join(' · ')}
+          </span>
+        ) : null}
+      </td>
+      <td className={`${TD} py-2 text-muted-foreground`}>1</td>
+      <td className={`${TD} py-2 font-semibold`}>
+        <Unidades n={r.unidades} />
+      </td>
+      <td className={`${TD} py-2`}>{reais(r.custo)}</td>
+      <td className={`${TD} py-2`}>{r.venda === null ? '—' : reais(r.venda)}</td>
+      <CelulasDeLocal porGrupo={r.porGrupo} colunas={colunas} py="py-2" />
+    </tr>
   );
 }

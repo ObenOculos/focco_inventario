@@ -11,13 +11,15 @@ export type SituacaoFonte = 'ok' | 'carregando' | 'falhou';
  * A página chama uma vez e passa adiante: o filtro de Loja precisa dos locais e a aba Estoque
  * das linhas, e as duas leituras têm de ser a mesma.
  *
- * As malas vêm no nível de CATEGORIA: no de produto a consulta leva ~18 s no Ciclone, contra
- * ~3 s, e a soma é a mesma. O produto só é pedido quando a tabela abre "Por referência"
- * (`useReferenciasDasMalas`), que é onde importa saber em que mala cada referência está.
+ * As malas vêm primeiro no nível de CATEGORIA (~3 s no Ciclone) e, em segundo plano, no de
+ * PRODUTO (~18 s): a tela abre com a soma certa e, quando o produto chega, as linhas das malas
+ * são trocadas pelas que dizem a referência — a coluna Peças e as referências da árvore
+ * ficam completas sem a pessoa esperar 18 s para ver o primeiro número.
  */
 export function useEstoqueDoGrupo() {
   const interno = useEstoqueInternoQuery({ nivel: 'modelo' });
   const externo = useEstoqueExternoQuery({ nivel: 'categoria' });
+  const externoProduto = useEstoqueExternoQuery({ nivel: 'produto' });
   const power = usePowerEstoqueQuery();
   const oticas = useOticasEstoqueQuery();
   // A mais velha das duas consultas do Ciclone: é a idade do número que aparece somado.
@@ -29,17 +31,19 @@ export function useEstoqueDoGrupo() {
     () =>
       montarEstoque({
         interno: interno.data,
-        externo: externo.data,
+        externo: externoProduto.data ?? externo.data,
         consultadoEm: consultadoEm ? new Date(consultadoEm) : null,
         power: power.data,
         oticas: oticas.data,
       }),
-    [interno.data, externo.data, consultadoEm, power.data, oticas.data]
+    [interno.data, externo.data, externoProduto.data, consultadoEm, power.data, oticas.data]
   );
   const situacao = (q: { isPending: boolean; isError: boolean }): SituacaoFonte =>
     q.isError ? 'falhou' : q.isPending ? 'carregando' : 'ok';
   return {
     ...montado,
+    /** As malas já estão por produto (referência e peças completas). */
+    malasPorProduto: !!externoProduto.data,
     situacao: {
       focco:
         interno.isError || externo.isError
@@ -57,16 +61,4 @@ export function useEstoqueDoGrupo() {
       if (oticas.isError) void oticas.refetch();
     },
   };
-}
-
-/**
- * As malas no nível de produto, só quando `ligado` (a tabela "Por referência" aberta): troca as
- * linhas de categoria das malas pelas de produto, que dizem a referência. `null` enquanto vem.
- */
-export function useReferenciasDasMalas(ligado: boolean, consultadoEm: Date | null) {
-  const q = useEstoqueExternoQuery(ligado ? { nivel: 'produto' } : null);
-  return useMemo(
-    () => (q.data ? montarEstoque({ externo: q.data, consultadoEm }).linhas : null),
-    [q.data, consultadoEm]
-  );
 }

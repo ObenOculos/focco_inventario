@@ -1,7 +1,7 @@
-import { useMemo, useState } from 'react';
+import { mesesDoPeriodo } from '@/lib/faturamentoFocco';
+import { useMemo } from 'react';
 import { Store } from 'lucide-react';
 import { CartaoResumo } from '@/components/CartaoResumo';
-import { Segmentado } from '@/components/comparativo/Segmentado';
 import type { VendaLojaMes, VendasOticas } from '@/hooks/useOticasEstoqueQuery';
 import { useIsMobile } from '@/hooks/use-mobile';
 import { reais } from '@/lib/faturamentoFocco';
@@ -17,19 +17,6 @@ import { fmt } from '@/lib/formatoEstoque';
  */
 
 const COLUNAS = ['Boleto / crediário', 'Cartão', 'Dinheiro ou transferência'] as const;
-
-type Periodo = 'mes-passado' | 'este-mes' | 'ano';
-const PERIODOS: { valor: Periodo; rotulo: string }[] = [
-  { valor: 'mes-passado', rotulo: 'Mês passado' },
-  { valor: 'este-mes', rotulo: 'Este mês' },
-  { valor: 'ano', rotulo: 'No ano' },
-];
-
-const MESES =
-  'janeiro fevereiro março abril maio junho julho agosto setembro outubro novembro dezembro'.split(
-    ' '
-  );
-const nomeDoMes = (mes: string) => `${MESES[Number(mes.slice(5, 7)) - 1]} de ${mes.slice(0, 4)}`;
 
 interface Linha {
   loja: string;
@@ -51,23 +38,20 @@ function somar(loja: string, lista: VendaLojaMes[]): Linha {
   return l;
 }
 
-export function VendaOticas({ vendas }: { vendas: VendasOticas }) {
-  const [periodo, setPeriodo] = useState<Periodo>('mes-passado');
+export function VendaOticas({
+  vendas,
+  periodo,
+  lojaVale,
+}: {
+  vendas: VendasOticas;
+  periodo: { de: string; ate: string };
+  lojaVale: (loja: string) => boolean;
+}) {
   const celular = useIsMobile();
 
-  const { linhas, total, rotulo } = useMemo(() => {
-    const hoje = new Date();
-    const este = `${hoje.getFullYear()}-${String(hoje.getMonth() + 1).padStart(2, '0')}-01`;
-    const anterior = new Date(hoje.getFullYear(), hoje.getMonth() - 1, 1);
-    const passado = `${anterior.getFullYear()}-${String(anterior.getMonth() + 1).padStart(2, '0')}-01`;
-    const meses = vendas.meses.filter((m) =>
-      periodo === 'este-mes'
-        ? m.mes === este
-        : periodo === 'mes-passado'
-          ? m.mes === passado
-          : m.mes.startsWith(este.slice(0, 4))
-    );
-    const lojas = new Set(meses.flatMap((m) => Object.keys(m.lojas)));
+  const { linhas, total } = useMemo(() => {
+    const meses = mesesDoPeriodo(vendas.meses, periodo);
+    const lojas = new Set(meses.flatMap((m) => Object.keys(m.lojas)).filter(lojaVale));
     const linhas = [...lojas]
       .map((loja) =>
         somar(
@@ -81,33 +65,16 @@ export function VendaOticas({ vendas }: { vendas: VendasOticas }) {
       'Total',
       linhas.map((l) => ({ valor: l.valor, vendas: l.vendas, formas: l.formas }))
     );
-    const rotulo =
-      periodo === 'ano'
-        ? `em ${este.slice(0, 4)}`
-        : `em ${nomeDoMes(periodo === 'este-mes' ? este : passado)}${periodo === 'este-mes' ? ' (até ontem)' : ''}`;
-    return { linhas, total, rotulo };
-  }, [vendas.meses, periodo]);
+    return { linhas, total };
+  }, [vendas.meses, periodo, lojaVale]);
 
   const colunas = [...COLUNAS, 'Outras'].filter((c) => total.formas[c]);
   const ticket = (l: Linha) => (l.vendas ? reais(l.valor / l.vendas) : '—');
 
   return (
-    <CartaoResumo
-      icone={Store}
-      titulo="Venda por loja"
-      tom="oticas"
-      numero={reais(total.valor)}
-      frase={rotulo}
-    >
-      <div className="mb-3 flex flex-wrap items-center justify-end gap-3">
-        <Segmentado<Periodo>
-          nome="Período"
-          opcoes={PERIODOS}
-          valor={periodo}
-          onValor={setPeriodo}
-        />
-      </div>
-
+    // O total por loja já está em "Venda por local", no topo da aba: aqui fica o detalhe de
+    // como cada loja recebeu.
+    <CartaoResumo icone={Store} titulo="Óticas · como cada loja recebeu" tom="oticas">
       {linhas.length === 0 ? (
         <p className="rounded-xl bg-muted p-3 text-sm text-muted-foreground">
           Nenhuma venda no período.
