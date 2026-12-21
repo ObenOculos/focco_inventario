@@ -1,4 +1,4 @@
-import { useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { format, subDays } from 'date-fns';
 import { ChevronRight, ClipboardCheck, Glasses, Package, Receipt } from 'lucide-react';
@@ -196,6 +196,8 @@ const EMPRESAS = [
   { valor: 'oticas', rotulo: 'Óticas' },
 ] as const;
 
+const CHAVE_ULTIMA_ABA = 'central:ultima-aba';
+
 /**
  * A empresa manda na página INTEIRA, não só no cartão do topo: mala e contagem só existem
  * na Focco, e deixá-las embaixo do estoque da Power sugeria que fossem dela. Cada visão é
@@ -204,7 +206,25 @@ const EMPRESAS = [
  * Fica na URL para o link e o "voltar" do navegador preservarem a empresa.
  */
 export default function CentralEstoque() {
-  const [params, setParams] = useSearchParams();
+  const [urlParams, setParams] = useSearchParams();
+  // Volta onde estava (Erick, 21/12/2026): o "Visão geral" do menu leva a `/central` sem
+  // `?empresa=&aba=`, e sair da Focco › Estoque e voltar caía sempre em "Geral" — que, sem
+  // nada carregado, parecia a página inteira recarregando. A última escolha fica na sessão
+  // da aba do navegador (só a escolha, nenhum dado). Enquanto restaura, já desenha o
+  // restaurado: desenhar "Geral" por um instante dispararia as consultas dela à toa.
+  const [pendente, setPendente] = useState<string | null>(() =>
+    urlParams.toString() ? null : sessionStorage.getItem(CHAVE_ULTIMA_ABA) || null
+  );
+  useEffect(() => {
+    if (pendente === null) return;
+    setParams(new URLSearchParams(pendente), { replace: true });
+    setPendente(null);
+  }, [pendente, setParams]);
+  useEffect(() => {
+    if (pendente === null) sessionStorage.setItem(CHAVE_ULTIMA_ABA, urlParams.toString());
+  }, [urlParams, pendente]);
+  const params = pendente !== null ? new URLSearchParams(pendente) : urlParams;
+
   const pedida = params.get('empresa');
   const empresa: Empresa = EMPRESAS.find((e) => e.valor === pedida)?.valor ?? 'geral';
   const abaFocco: AbaFocco = ABAS_FOCCO.find((a) => a === params.get('aba')) ?? 'vendas';

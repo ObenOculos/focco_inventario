@@ -49,6 +49,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   // pertencem a uma sessão antiga são descartadas ao resolver — senão um
   // fetch lento reescreve o profile depois do logout.
   const sessionSeqRef = useRef(0);
+  // De quem é o perfil já carregado (ou a caminho). O Supabase avisa a mesma sessão várias
+  // vezes — `getSession` e `onAuthStateChange` na abertura, e de novo quando a aba volta ao
+  // foco —, e cada aviso buscava o perfil outra vez (visto em 21/12/2026: dois GET de
+  // `profiles` a cada troca de página). Mesmo usuário = só atualiza a sessão.
+  const perfilDeRef = useRef<string | null>(null);
 
   const fetchProfile = async (userId: string) => {
     const { data, error } = await supabase
@@ -75,10 +80,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     let active = true;
 
     const applySession = (session: Session | null) => {
+      if (session?.user && perfilDeRef.current === session.user.id) {
+        setSession(session);
+        setUser(session.user);
+        return;
+      }
       const seq = ++sessionSeqRef.current;
 
       setSession(session);
       setUser(session?.user ?? null);
+      perfilDeRef.current = session?.user?.id ?? null;
 
       if (session?.user) {
         // Busca o perfil de forma adiada (evita deadlock dentro do
@@ -88,6 +99,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         setTimeout(async () => {
           const data = await fetchProfile(session.user.id);
           if (!active || sessionSeqRef.current !== seq) return;
+          // Falhou: o próximo aviso da sessão tenta de novo.
+          if (!data) perfilDeRef.current = null;
 
           setProfile(data);
           setProfileLoaded(true);
@@ -144,6 +157,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     // de falar com o servidor: o logout tem que valer mesmo se a chamada HTTP
     // falhar.
     sessionSeqRef.current++;
+    perfilDeRef.current = null;
     setSession(null);
     setUser(null);
     setProfile(null);
