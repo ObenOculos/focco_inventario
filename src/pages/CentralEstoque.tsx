@@ -1,7 +1,16 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { format, subDays } from 'date-fns';
-import { ChevronRight } from 'lucide-react';
+import {
+  Briefcase,
+  CalendarX,
+  ChevronRight,
+  ClipboardCheck,
+  ClipboardList,
+  PackagePlus,
+  TrendingDown,
+} from 'lucide-react';
+import { CartaoResumo } from '@/components/CartaoResumo';
 import { useIsFetching, useQueries, useQueryClient } from '@tanstack/react-query';
 import { AppLayout } from '@/components/layout/AppLayout';
 import { PageHeader } from '@/components/PageHeader';
@@ -18,7 +27,6 @@ import { usePowerEstoqueQuery } from '@/hooks/usePowerEstoqueQuery';
 import { PerguntaRepresentante } from '@/components/mala/PerguntaRepresentante';
 import { usePerguntasDasMalas } from '@/hooks/usePerguntasDasMalas';
 import { PecasFocco } from '@/components/central/PecasFocco';
-import { Pendencia } from '@/components/central/estoqueGrupoUi';
 import { SecaoRecolhivel } from '@/components/SecaoRecolhivel';
 import { BotaoAtualizar } from '@/components/BotaoAtualizar';
 import { Segmentado, type OpcaoSegmento } from '@/components/comparativo/Segmentado';
@@ -70,13 +78,6 @@ const ROTULO_FILTRO: Record<Filtro, string> = {
   aprovar: 'Aprovar contagem',
   repor: 'A repor',
   'sem-venda': 'Sem venda em 30 dias',
-};
-
-const TOM_FILTRO: Record<Filtro, string> = {
-  contar: 'bg-destructive-subtle text-destructive-strong border-destructive/30',
-  aprovar: 'bg-warning-subtle text-warning-strong border-warning/30',
-  repor: 'bg-primary/10 text-primary border-primary/30',
-  'sem-venda': 'bg-card text-foreground border-border',
 };
 
 /**
@@ -309,12 +310,7 @@ export default function CentralEstoque() {
 
         {/* Só a aba aberta monta: a venda de cada mala (uma ida ao Ciclone por representante)
             só roda quando "Malas e contagens" está aberta. */}
-        {aba === 'estoque' && (
-          <EstoqueGrupo
-            estoque={estoque}
-            excluidos={excluidosValidos}
-          />
-        )}
+        {aba === 'estoque' && <EstoqueGrupo estoque={estoque} excluidos={excluidosValidos} />}
         {aba === 'vendas' && <VendasGrupo empresas={empresasAtivas} />}
         {aba === 'referencias' && <PecasFocco />}
         {aba === 'malas' && <FoccoMalas />}
@@ -431,77 +427,71 @@ function FoccoMalas() {
 
   return (
     <>
-      {/* 1 · Precisa de você */}
-      <section aria-labelledby="precisa" className="space-y-3">
-        <h2 id="precisa" className="text-lg font-semibold">
-          Precisa de você
-        </h2>
-        {central ? (
-          <div className="grid grid-cols-2 gap-2.5 lg:grid-cols-4">
-            <Pendencia
-              numero={totais.contar}
-              titulo={`Sem contar há +${DIAS_VENCIDA} dias`}
-              apoio="peça a contagem"
-              tom={TOM_FILTRO['contar']}
-              ativo={filtro === 'contar'}
-              onClick={() => alternar('contar')}
-            />
-            <Pendencia
-              numero={totais.aprovar}
-              titulo="Contagens a aprovar"
-              apoio="confira e aprove"
-              tom={TOM_FILTRO['aprovar']}
-              ativo={filtro === 'aprovar'}
-              onClick={() => alternar('aprovar')}
-            />
-            <Pendencia
-              numero={giro.pronto ? totais.pecas : null}
-              titulo="Peças a repor"
-              apoio={apoioVenda(
-                `${unidades(totais.unidades)} em ${totais.malasARepor} ${
-                  totais.malasARepor === 1 ? 'mala' : 'malas'
-                }`
-              )}
-              tom={TOM_FILTRO['repor']}
-              ativo={filtro === 'repor'}
-              onClick={() => alternar('repor')}
-            />
-            <Pendencia
-              numero={giro.pronto ? totais.semVenda : null}
-              titulo="Malas sem venda"
-              apoio={apoioVenda('nos últimos 30 dias')}
-              tom={TOM_FILTRO['sem-venda']}
-              ativo={filtro === 'sem-venda'}
-              onClick={() => alternar('sem-venda')}
-            />
-          </div>
-        ) : (
-          <div className="grid grid-cols-2 gap-2.5 lg:grid-cols-4">
-            {Array.from({ length: 4 }).map((_, i) => (
-              <Skeleton key={i} className="h-24 rounded-2xl" />
-            ))}
-          </div>
-        )}
-      </section>
+      {/* 1 · Os quatro números que pedem ação: cartões do desenho novo que filtram a lista. */}
+      {central ? (
+        <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+          <CartaoResumo
+            icone={CalendarX}
+            titulo={`Sem contar há +${DIAS_VENCIDA} dias`}
+            tom="alerta"
+            numero={fmt(totais.contar)}
+            frase="peça a contagem"
+            ativo={filtro === 'contar'}
+            onClick={() => alternar('contar')}
+          />
+          <CartaoResumo
+            icone={ClipboardCheck}
+            titulo="Contagens a aprovar"
+            tom="atencao"
+            numero={fmt(totais.aprovar)}
+            frase="confira e aprove"
+            ativo={filtro === 'aprovar'}
+            onClick={() => alternar('aprovar')}
+          />
+          <CartaoResumo
+            icone={PackagePlus}
+            titulo="Peças a repor"
+            tom="primario"
+            numero={giro.pronto ? fmt(totais.pecas) : null}
+            frase={apoioVenda(
+              `${unidades(totais.unidades)} em ${totais.malasARepor} ${
+                totais.malasARepor === 1 ? 'mala' : 'malas'
+              }`
+            )}
+            ativo={filtro === 'repor'}
+            onClick={() => alternar('repor')}
+          />
+          <CartaoResumo
+            icone={TrendingDown}
+            titulo="Malas sem venda"
+            tom="neutro"
+            numero={giro.pronto ? fmt(totais.semVenda) : null}
+            frase={apoioVenda('nos últimos 30 dias')}
+            ativo={filtro === 'sem-venda'}
+            onClick={() => alternar('sem-venda')}
+          />
+        </div>
+      ) : (
+        <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+          {Array.from({ length: 4 }).map((_, i) => (
+            <Skeleton key={i} className="h-28 rounded-2xl" />
+          ))}
+        </div>
+      )}
 
       {/* 2 · Malas */}
-      <section aria-labelledby="malas" className="space-y-3 rounded-2xl border bg-card p-4">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <h2 id="malas" className="text-lg font-semibold">
-            Malas
-            {filtro && (
-              <span className="ml-2 text-sm font-normal text-muted-foreground">
-                · {ROTULO_FILTRO[filtro]}
-              </span>
-            )}
-          </h2>
-          {filtro && (
-            <Button variant="ghost" onClick={() => setFiltro(null)}>
+      <CartaoResumo
+        icone={Briefcase}
+        titulo={filtro ? `Malas · ${ROTULO_FILTRO[filtro]}` : 'Malas'}
+        tom="focco"
+        etiqueta={
+          filtro ? (
+            <Button variant="ghost" size="sm" onClick={() => setFiltro(null)}>
               Ver todas
             </Button>
-          )}
-        </div>
-
+          ) : undefined
+        }
+      >
         {vendedores.isError || contados.isError || fila.isError ? (
           <p className="rounded-xl bg-destructive-subtle p-4 text-sm text-destructive-strong">
             Não foi possível carregar as malas. Tente atualizar.
@@ -533,7 +523,7 @@ function FoccoMalas() {
             </ul>
           </div>
         )}
-      </section>
+      </CartaoResumo>
 
       {/* Abaixo das malas (Erick, 21/12/2026): é detalhe de uma mala, não o que se vê primeiro.
           Só ocupa a tela quando há o que perguntar. */}
@@ -600,10 +590,7 @@ function UltimasContagens() {
   const visiveis = lista.slice(0, CONTAGENS_RESUMIDAS);
 
   return (
-    <section aria-labelledby="ultimas" className="space-y-3 rounded-2xl border bg-card p-4">
-      <h2 id="ultimas" className="text-lg font-semibold">
-        Últimas contagens
-      </h2>
+    <CartaoResumo icone={ClipboardList} titulo="Últimas contagens" tom="neutro">
       {isError ? (
         <p className="rounded-xl bg-destructive-subtle p-4 text-sm text-destructive-strong">
           Não foi possível carregar as contagens. Tente atualizar.
@@ -651,7 +638,7 @@ function UltimasContagens() {
           )}
         </>
       )}
-    </section>
+    </CartaoResumo>
   );
 }
 

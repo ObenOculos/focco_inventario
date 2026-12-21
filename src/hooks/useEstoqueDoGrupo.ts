@@ -11,12 +11,13 @@ export type SituacaoFonte = 'ok' | 'carregando' | 'falhou';
  * A página chama uma vez e passa adiante: o filtro de Loja precisa dos locais e a aba Estoque
  * das linhas, e as duas leituras têm de ser a mesma.
  *
- * As malas vêm no nível de PRODUTO (não de categoria) para a tabela de referências dizer em
- * que mala cada referência está. A soma é a mesma nos dois níveis.
+ * As malas vêm no nível de CATEGORIA: no de produto a consulta leva ~18 s no Ciclone, contra
+ * ~3 s, e a soma é a mesma. O produto só é pedido quando a tabela abre "Por referência"
+ * (`useReferenciasDasMalas`), que é onde importa saber em que mala cada referência está.
  */
 export function useEstoqueDoGrupo() {
   const interno = useEstoqueInternoQuery({ nivel: 'modelo' });
-  const externo = useEstoqueExternoQuery({ nivel: 'produto' });
+  const externo = useEstoqueExternoQuery({ nivel: 'categoria' });
   const power = usePowerEstoqueQuery();
   const oticas = useOticasEstoqueQuery();
   // A mais velha das duas consultas do Ciclone: é a idade do número que aparece somado.
@@ -56,4 +57,16 @@ export function useEstoqueDoGrupo() {
       if (oticas.isError) void oticas.refetch();
     },
   };
+}
+
+/**
+ * As malas no nível de produto, só quando `ligado` (a tabela "Por referência" aberta): troca as
+ * linhas de categoria das malas pelas de produto, que dizem a referência. `null` enquanto vem.
+ */
+export function useReferenciasDasMalas(ligado: boolean, consultadoEm: Date | null) {
+  const q = useEstoqueExternoQuery(ligado ? { nivel: 'produto' } : null);
+  return useMemo(
+    () => (q.data ? montarEstoque({ externo: q.data, consultadoEm }).linhas : null),
+    [q.data, consultadoEm]
+  );
 }

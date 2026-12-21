@@ -25,24 +25,32 @@ export function SecaoRecolhivel({
   const [aberta, setAberta] = useState(false);
   const id = useId();
   return (
-    <section aria-labelledby={`${id}-titulo`} className="rounded-2xl border bg-card">
+    // Mesmo corpo do CartaoResumo (faixa no topo, título pequeno): fechada, a seção é um
+    // cartão como os outros da Visão geral, e não uma caixa de outro desenho.
+    <section
+      aria-labelledby={`${id}-titulo`}
+      className="rounded-2xl border border-t-4 border-border/80 border-t-muted-foreground/40 bg-card shadow-xs"
+    >
       <button
         type="button"
         aria-expanded={aberta}
         aria-controls={`${id}-conteudo`}
         onClick={() => setAberta((v) => !v)}
-        className="flex w-full items-center justify-between gap-3 p-5 text-left"
+        className="flex w-full items-center justify-between gap-3 px-5 py-3.5 text-left"
       >
         <span>
-          <span id={`${id}-titulo`} className="flex items-center gap-2 text-lg font-semibold">
+          <span
+            id={`${id}-titulo`}
+            className="flex items-center gap-2 text-sm font-semibold text-muted-foreground"
+          >
             {titulo}
             {contagem !== undefined && (
-              <span className="rounded-lg bg-muted px-2 py-0.5 text-sm font-semibold tabular-nums text-muted-foreground">
+              <span className="rounded-lg bg-muted px-2 py-0.5 text-xs font-semibold tabular-nums text-foreground">
                 {contagem}
               </span>
             )}
           </span>
-          {apoio && <span className="block text-sm text-muted-foreground">{apoio}</span>}
+          {apoio && <span className="block text-sm text-foreground">{apoio}</span>}
         </span>
         {aberta ? (
           <ChevronDown className="h-5 w-5 shrink-0 text-muted-foreground" aria-hidden="true" />
@@ -51,7 +59,7 @@ export function SecaoRecolhivel({
         )}
       </button>
       {aberta && (
-        <div id={`${id}-conteudo`} className="space-y-3 border-t p-5">
+        <div id={`${id}-conteudo`} className="space-y-3 border-t border-border/60 px-5 pb-4 pt-3">
           {children}
         </div>
       )}

@@ -1,4 +1,6 @@
 import { useMemo, useState } from 'react';
+import { Store } from 'lucide-react';
+import { CartaoResumo } from '@/components/CartaoResumo';
 import { Segmentado } from '@/components/comparativo/Segmentado';
 import type { VendaLojaMes, VendasOticas } from '@/hooks/useOticasEstoqueQuery';
 import { useIsMobile } from '@/hooks/use-mobile';
@@ -90,16 +92,14 @@ export function VendaOticas({ vendas }: { vendas: VendasOticas }) {
   const ticket = (l: Linha) => (l.vendas ? reais(l.valor / l.vendas) : '—');
 
   return (
-    <section aria-labelledby="venda-oticas" className="space-y-4 rounded-2xl border bg-card p-5">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h2 id="venda-oticas" className="text-lg font-semibold">
-            Venda por loja
-          </h2>
-          <p className="text-sm text-muted-foreground">
-            {reais(total.valor)} {rotulo}
-          </p>
-        </div>
+    <CartaoResumo
+      icone={Store}
+      titulo="Venda por loja"
+      tom="oticas"
+      numero={reais(total.valor)}
+      frase={rotulo}
+    >
+      <div className="mb-3 flex flex-wrap items-center justify-end gap-3">
         <Segmentado<Periodo>
           nome="Período"
           opcoes={PERIODOS}
@@ -183,6 +183,6 @@ export function VendaOticas({ vendas }: { vendas: VendasOticas }) {
         {vendas.falhou.length > 0 &&
           ` ${vendas.falhou.length} arquivos de anos anteriores não puderam ser lidos.`}
       </p>
-    </section>
+    </CartaoResumo>
   );
 }

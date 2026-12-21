@@ -87,7 +87,8 @@ export function montarEstoque(dados: {
       linhas.push({
         local: ID_DEPOSITO,
         marca: marcaDe(l.marca),
-        ref: String(l.codigo_produto ?? '—'),
+        // Vazio no nível de categoria das malas (sem produto): conta na soma, não como referência.
+        ref: l.codigo_produto == null ? '' : String(l.codigo_produto),
         nome: l.nome_produto ?? '',
         unidades: l.quantidade,
         custo: l.custo,
@@ -103,7 +104,8 @@ export function montarEstoque(dados: {
         local: ID_MALAS,
         sub: l.terceiro || `Terceiro ${l.terceiro_cod ?? '?'}`,
         marca: marcaDe(l.marca),
-        ref: String(l.codigo_produto ?? '—'),
+        // Vazio no nível de categoria das malas (sem produto): conta na soma, não como referência.
+        ref: l.codigo_produto == null ? '' : String(l.codigo_produto),
         nome: l.nome_produto ?? '',
         unidades: l.quantidade,
         custo: l.custo,
@@ -205,6 +207,7 @@ export function resumir(linhas: LinhaEstoque[], locais: LocalEstoque[]): ResumoE
   const empresaDe = empresaDoLocal(locais);
   const porRef = new Map<string, number>();
   for (const l of linhas) {
+    if (!l.ref) continue;
     const k = chaveRef(l, empresaDe);
     porRef.set(k, (porRef.get(k) ?? 0) + l.unidades);
   }
@@ -267,6 +270,7 @@ export function porMarca(linhas: LinhaEstoque[], locais: LocalEstoque[]): LinhaM
     .map(([marca, ls]) => {
       const refs = new Map<string, number>();
       for (const l of ls) {
+        if (!l.ref) continue;
         const k = chaveRef(l, empresaDe);
         refs.set(k, (refs.get(k) ?? 0) + l.unidades);
       }
@@ -295,6 +299,7 @@ export function porReferencia(linhas: LinhaEstoque[], locais: LocalEstoque[]): L
   const nomeDe = new Map(locais.map((l) => [l.id, l.nome] as const));
   const grupos = new Map<string, LinhaEstoque[]>();
   for (const l of linhas) {
+    if (!l.ref) continue;
     const k = chaveRef(l, empresaDe);
     const lista = grupos.get(k) ?? [];
     lista.push(l);

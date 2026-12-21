@@ -14,12 +14,23 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip
  * Classes escritas inteiras: o Tailwind não enxerga classe montada com variável.
  */
 
-export type TomCartao = 'primario' | 'neutro' | 'sucesso' | 'focco' | 'power' | 'oticas';
+export type TomCartao =
+  | 'primario'
+  | 'neutro'
+  | 'sucesso'
+  | 'atencao'
+  | 'alerta'
+  | 'focco'
+  | 'power'
+  | 'oticas';
 
 const FAIXA: Record<TomCartao, { faixa: string; icone: string }> = {
   primario: { faixa: 'border-t-primary', icone: 'text-primary' },
   neutro: { faixa: 'border-t-muted-foreground/40', icone: 'text-muted-foreground' },
   sucesso: { faixa: 'border-t-success', icone: 'text-success-strong' },
+  // Quando o assunto do cartão É um problema (cores zeradas, negativas): a faixa avisa.
+  atencao: { faixa: 'border-t-warning', icone: 'text-warning-strong' },
+  alerta: { faixa: 'border-t-destructive', icone: 'text-destructive-strong' },
   // Cor de empresa nunca vai em texto (DESIGN_SYSTEM, "Empresas do grupo"): só na faixa.
   focco: { faixa: 'border-t-empresa-focco', icone: 'text-muted-foreground' },
   power: { faixa: 'border-t-empresa-power', icone: 'text-muted-foreground' },
@@ -77,6 +88,8 @@ export function CartaoResumo({
   detalhes,
   children,
   className = '',
+  onClick,
+  ativo,
 }: {
   icone?: ElementType;
   titulo: string;
@@ -93,16 +106,29 @@ export function CartaoResumo({
   /** Conteúdo livre logo abaixo (tabela, filtros). */
   children?: ReactNode;
   className?: string;
+  /** O cartão inteiro vira botão (abre o detalhe). Sem conteúdo clicável dentro, então. */
+  onClick?: () => void;
+  /** Com `onClick`: o cartão é um filtro ligado (anel em volta, `aria-pressed`). */
+  ativo?: boolean;
 }) {
   const [aberto, setAberto] = useState(false);
   const f = FAIXA[tom];
+  const Raiz = onClick ? 'button' : 'section';
   return (
-    <section
-      className={`flex min-w-0 flex-col rounded-2xl border border-t-4 border-border/80 bg-card px-5 pb-4 pt-3.5 shadow-xs ${f.faixa} ${className}`}
+    <Raiz
+      {...(onClick ? { type: 'button' as const, onClick, 'aria-pressed': ativo } : {})}
+      className={`flex min-w-0 flex-col rounded-2xl border border-t-4 border-border/80 bg-card px-5 pb-4 pt-3.5 text-left shadow-xs ${f.faixa} ${
+        onClick ? 'transition-shadow hover:shadow-md' : ''
+      } ${ativo ? 'ring-2 ring-ring ring-offset-2' : ''} ${className}`}
     >
       <div className="flex items-center gap-1.5 text-sm font-semibold text-muted-foreground">
         {Icone && <Icone className={`h-4 w-4 shrink-0 ${f.icone}`} aria-hidden="true" />}
-        <h2 className="truncate">{titulo}</h2>
+        {/* Dentro de botão só cabe texto corrido: lá o título é span. */}
+        {onClick ? (
+          <span className="truncate">{titulo}</span>
+        ) : (
+          <h2 className="truncate">{titulo}</h2>
+        )}
         {(etiqueta || info) && (
           <span className="ml-auto flex shrink-0 items-center gap-2 text-xs font-medium">
             {etiqueta}
@@ -112,15 +138,15 @@ export function CartaoResumo({
       </div>
 
       {numero !== undefined && (
-        <div className="mt-1 truncate text-3xl font-extrabold leading-tight tracking-tight tabular-nums">
+        <span className="mt-1 block truncate text-3xl font-extrabold leading-tight tracking-tight tabular-nums">
           {numero === null ? (
             <span className="inline-block h-8 w-32 animate-pulse rounded-lg bg-muted align-middle" />
           ) : (
             numero
           )}
-        </div>
+        </span>
       )}
-      {frase && <p className="text-sm text-muted-foreground">{frase}</p>}
+      {frase && <span className="block text-sm text-muted-foreground">{frase}</span>}
 
       {metricas.length > 0 && (
         <dl
@@ -162,6 +188,6 @@ export function CartaoResumo({
           </button>
         </div>
       )}
-    </section>
+    </Raiz>
   );
 }

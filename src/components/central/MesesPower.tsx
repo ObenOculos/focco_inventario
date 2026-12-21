@@ -1,4 +1,6 @@
 import { useState } from 'react';
+import { BarChart3 } from 'lucide-react';
+import { CartaoResumo } from '@/components/CartaoResumo';
 import type { MesPower } from '@/hooks/usePowerEstoqueQuery';
 import { fmt } from '@/lib/formatoEstoque';
 
@@ -23,11 +25,8 @@ export function MesesPower({ meses }: { meses: MesPower[] }) {
   const altura = (n: number | null) => `${((n ?? 0) / maior) * 100}%`;
 
   return (
-    <section aria-labelledby="meses-power" className="space-y-4 rounded-2xl border bg-card p-5">
-      <div className="flex flex-wrap items-baseline justify-between gap-x-6 gap-y-1">
-        <h2 id="meses-power" className="text-lg font-semibold">
-          Compradas e vendidas
-        </h2>
+    <CartaoResumo icone={BarChart3} titulo="Lentes compradas e vendidas" tom="power">
+      <div className="mb-3 flex flex-wrap items-baseline justify-end gap-x-6 gap-y-1">
         <p className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm">
           <span className="w-8 font-semibold">{nome(atual.mes)}</span>
           <span className="flex items-center gap-1.5">
@@ -68,6 +67,6 @@ export function MesesPower({ meses }: { meses: MesPower[] }) {
           </button>
         ))}
       </div>
-    </section>
+    </CartaoResumo>
   );
 }

@@ -1,6 +1,15 @@
-import { useMemo, useState, type ReactNode } from 'react';
+import { useMemo, useState, type ElementType, type ReactNode } from 'react';
 import { differenceInCalendarDays } from 'date-fns';
-import { AlertTriangle, Info } from 'lucide-react';
+import {
+  AlertTriangle,
+  Banknote,
+  BarChart3,
+  Info,
+  Package,
+  Receipt,
+  Users,
+  Wallet,
+} from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Skeleton } from '@/components/ui/skeleton';
@@ -21,6 +30,7 @@ import {
   TableRow,
 } from '@/components/ui/table';
 import { CabecalhoOrdenavel } from '@/components/CabecalhoOrdenavel';
+import { CartaoResumo, type TomCartao } from '@/components/CartaoResumo';
 import { Segmentado } from '@/components/comparativo/Segmentado';
 import { DetalheFaturamento, type Detalhe } from '@/components/central/DetalheFaturamento';
 import { useIsMobile } from '@/hooks/use-mobile';
@@ -110,15 +120,19 @@ export function FaturamentoFocco() {
     setDetalhe({ tipo: 'notas', titulo, descricao: `${textoPeriodo}${quem}`, notas });
 
   return (
-    <section
-      aria-labelledby="faturamento-focco"
-      className="space-y-5 rounded-2xl border bg-card p-5"
-    >
-      <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2">
+    // Sem cartão em volta (21/12/2026, desenho novo): os filtros numa linha, os números em
+    // cartões e cada tabela no seu cartão, como a aba Estoque.
+    <section aria-label="Faturamento da Focco" className="space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <Filtros
+          periodo={periodo}
+          onPeriodo={setPeriodo}
+          representante={representante}
+          onRepresentante={setRepresentante}
+          representantes={dados?.representantes ?? []}
+        />
         <div className="flex items-center gap-1">
-          <h2 id="faturamento-focco" className="text-lg font-semibold">
-            Faturamento
-          </h2>
+          <span className="text-sm text-muted-foreground tabular-nums">{textoPeriodo}</span>
           <Button
             variant="ghost"
             size="iconSm"
@@ -129,18 +143,9 @@ export function FaturamentoFocco() {
             <Info className="h-4 w-4" aria-hidden="true" />
           </Button>
         </div>
-        <p className="text-sm text-muted-foreground tabular-nums">{textoPeriodo}</p>
       </div>
 
       {explicar && <Explicacao />}
-
-      <Filtros
-        periodo={periodo}
-        onPeriodo={setPeriodo}
-        representante={representante}
-        onRepresentante={setRepresentante}
-        representantes={dados?.representantes ?? []}
-      />
 
       {consulta.isError && !consulta.data ? (
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-destructive-subtle p-4">
@@ -164,14 +169,18 @@ export function FaturamentoFocco() {
       ) : (
         <div className="space-y-5" aria-busy={consulta.isFetching}>
           {/* 1 · Os quatro números do período */}
-          <div className="grid grid-cols-2 gap-2.5 lg:grid-cols-4">
+          <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
             <Bloco
+              icone={Receipt}
+              tema="primario"
               rotulo="Venda"
               valor={reais(dados.soma.valor)}
               apoio={`${fmt(dados.soma.notas)} ${dados.soma.notas === 1 ? 'documento' : 'documentos'}`}
               onClick={() => abrirNotas('Venda do período', dados.faturadas)}
             />
             <Bloco
+              icone={Wallet}
+              tema="neutro"
               rotulo="Custo"
               valor={reais(dados.soma.custo)}
               apoio={
@@ -180,6 +189,8 @@ export function FaturamentoFocco() {
               onClick={() => abrirNotas('Custo do que foi vendido', dados.faturadas)}
             />
             <Bloco
+              icone={Package}
+              tema="primario"
               rotulo="Unidades"
               valor={fmt(dados.soma.pecas)}
               unidade="óculos"
@@ -191,6 +202,8 @@ export function FaturamentoFocco() {
               onClick={() => abrirNotas('Unidades vendidas', dados.faturadas)}
             />
             <Bloco
+              icone={Banknote}
+              tema="sucesso"
               rotulo="Recebido"
               valor={reais(somarRecebido(dados.dinheiro))}
               apoio={
@@ -198,7 +211,6 @@ export function FaturamentoFocco() {
                   ? `+ ${reais(somarRecebido(dados.semDinheiro))} baixados sem dinheiro`
                   : 'dinheiro que entrou'
               }
-              tom="text-success-strong"
               onClick={() =>
                 setDetalhe({
                   tipo: 'recebidos',
@@ -350,61 +362,40 @@ function Filtros({
   );
 }
 
+/** Um número do período: cartão do desenho novo que, clicado, abre as notas dele. */
 function Bloco({
+  icone,
+  tema,
   rotulo,
   valor,
   unidade,
   apoio,
-  tom = '',
   onClick,
 }: {
+  icone: ElementType;
+  tema: TomCartao;
   rotulo: string;
   valor: string;
   unidade?: string;
   apoio: string;
-  tom?: string;
   onClick: () => void;
 }) {
   return (
-    <button
-      type="button"
+    <CartaoResumo
+      icone={icone}
+      titulo={rotulo}
+      tom={tema}
       onClick={onClick}
-      className="flex min-w-0 flex-col gap-1 rounded-2xl border bg-card p-4 text-left transition-shadow hover:shadow-md"
-    >
-      <span className="text-sm font-semibold text-muted-foreground">{rotulo}</span>
-      <span className={`text-3xl font-extrabold tabular-nums tracking-tight ${tom}`}>
-        {valor}
-        {unidade && (
-          <span className="ml-1.5 text-sm font-normal text-muted-foreground">{unidade}</span>
-        )}
-      </span>
-      <span className="truncate text-xs text-muted-foreground">{apoio}</span>
-    </button>
-  );
-}
-
-/** Peças, custo e documentos sempre com o rótulo ao lado: número solto não diz o que é. */
-function TresNumeros({
-  pecas,
-  custo,
-  documentos,
-}: {
-  pecas: number | null;
-  custo: number | null;
-  documentos: number;
-}) {
-  const item = (rotulo: string, valor: ReactNode) => (
-    <span className="flex justify-between gap-2">
-      <span className="text-muted-foreground">{rotulo}</span>
-      <b className="tabular-nums">{valor}</b>
-    </span>
-  );
-  return (
-    <span className="flex flex-col gap-0.5 border-t pt-1.5 text-xs">
-      {item('Unidades', pecas === null ? '—' : fmt(pecas))}
-      {item('Custo', custo === null ? '—' : reais(custo))}
-      {item('Documentos', fmt(documentos))}
-    </span>
+      numero={
+        <>
+          {valor}
+          {unidade && (
+            <span className="ml-1.5 text-sm font-normal text-muted-foreground">{unidade}</span>
+          )}
+        </>
+      }
+      frase={apoio}
+    />
   );
 }
 
@@ -438,9 +429,8 @@ function Grafico({
   };
 
   return (
-    <div className="space-y-2 rounded-2xl border p-4">
-      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1">
-        <h3 className="text-sm font-semibold">Mês a mês{nome && ` · ${nome}`}</h3>
+    <CartaoResumo icone={BarChart3} titulo={`Mês a mês${nome ? ` · ${nome}` : ''}`} tom="neutro">
+      <div className="mb-2 flex flex-wrap items-center justify-end gap-x-4 gap-y-1">
         <div className="flex items-center gap-4 text-xs text-muted-foreground">
           <span className="flex items-center gap-1.5">
             <span className="h-2.5 w-2.5 rounded-sm bg-primary" aria-hidden="true" />
@@ -484,7 +474,7 @@ function Grafico({
           );
         })}
       </div>
-    </div>
+    </CartaoResumo>
   );
 }
 
@@ -549,21 +539,16 @@ function Representantes({
     }),
     { pecas: 0, valor: 0, custo: 0, core: 0, pecasCore: 0, recebido: 0 }
   );
-  const titulo = (
-    <div className="flex flex-wrap items-center justify-between gap-2">
-      <h3 className="text-sm font-semibold">Por representante</h3>
-      {onLimpar && (
-        <Button variant="ghost" size="sm" onClick={onLimpar}>
-          Ver a equipe toda
-        </Button>
-      )}
-    </div>
-  );
+  const titulo = onLimpar ? (
+    <Button variant="ghost" size="sm" onClick={onLimpar}>
+      Ver a equipe toda
+    </Button>
+  ) : null;
 
   if (celular) {
     return (
-      <div className="space-y-2">
-        <div className="flex flex-wrap items-center justify-between gap-2">
+      <CartaoResumo icone={Users} titulo="Por representante" tom="neutro">
+        <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
           {titulo}
           <Segmentado<CampoRep>
             nome="Ordenar por"
@@ -594,13 +579,13 @@ function Representantes({
             </li>
           ))}
         </ul>
-      </div>
+      </CartaoResumo>
     );
   }
 
   return (
-    <div className="space-y-2">
-      {titulo}
+    <CartaoResumo icone={Users} titulo="Por representante" tom="neutro">
+      {titulo && <div className="mb-2 flex justify-end">{titulo}</div>}
       <div className="overflow-hidden rounded-xl border border-border/80">
         <Table>
           <TableHeader className="bg-muted/40 text-xs uppercase tracking-wider">
@@ -724,12 +709,12 @@ function Representantes({
           </TableBody>
         </Table>
       </div>
-      <p className="text-xs text-muted-foreground">
+      <p className="mt-2 text-xs text-muted-foreground">
         As quatro primeiras colunas são as do Resumo Gerencial. Unidades conta todos os óculos
         vendidos. Clique num representante para ver as notas dele. Recebido é pelo representante do
         título.
       </p>
-    </div>
+    </CartaoResumo>
   );
 }
 
@@ -790,8 +775,7 @@ function ComoFoiFaturado({
   };
 
   return (
-    <div className="space-y-2">
-      <h3 className="text-sm font-semibold">Como foi faturado</h3>
+    <CartaoResumo icone={Receipt} titulo="Como foi faturado" tom="neutro">
       <div className="overflow-x-auto rounded-xl border border-border/80">
         <Table>
           <TableHeader className="bg-muted/40 text-xs uppercase tracking-wider">
@@ -852,7 +836,7 @@ function ComoFoiFaturado({
           </TableBody>
         </Table>
       </div>
-      <p className="text-xs text-muted-foreground">Clique numa linha para ver as notas.</p>
-    </div>
+      <p className="mt-2 text-xs text-muted-foreground">Clique numa linha para ver as notas.</p>
+    </CartaoResumo>
   );
 }

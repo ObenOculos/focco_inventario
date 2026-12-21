@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import { CartaoResumo, type MetricaCartao } from '@/components/CartaoResumo';
 import { SeletorMarcas } from '@/components/SeletorMarcas';
+import { Segmentado, type OpcaoSegmento } from '@/components/comparativo/Segmentado';
 import { Input } from '@/components/ui/input';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
@@ -30,7 +31,7 @@ import {
 import { fmt } from '@/lib/formatoEstoque';
 import { reais } from '@/lib/faturamentoFocco';
 import type { Fonte } from '@/lib/resumoGrupo';
-import type { useEstoqueDoGrupo } from '@/hooks/useEstoqueDoGrupo';
+import { useReferenciasDasMalas, type useEstoqueDoGrupo } from '@/hooks/useEstoqueDoGrupo';
 
 type EstoqueDoGrupo = ReturnType<typeof useEstoqueDoGrupo>;
 
@@ -92,7 +93,6 @@ export function EstoqueGrupo({
   const resumo = useMemo(() => resumir(linhasAtivas, ativos), [linhasAtivas, ativos]);
   const locaisTab = useMemo(() => porLocal(linhasAtivas, ativos), [linhasAtivas, ativos]);
   const marcas = useMemo(() => porMarca(linhasAtivas, ativos), [linhasAtivas, ativos]);
-  const referencias = useMemo(() => porReferencia(linhasAtivas, ativos), [linhasAtivas, ativos]);
 
   // O que o chat do gestor enxerga: o mesmo resumo e a mesma tabela "Onde está" da tela.
   useContextoDaTela({
@@ -162,9 +162,13 @@ export function EstoqueGrupo({
       {carregando ? (
         <Skeleton className="h-96 rounded-2xl" />
       ) : (
-        <PorMarcaEReferencia marcas={marcas} referencias={referencias} total={resumo.unidades} />
+        <PorMarcaEReferencia
+          marcas={marcas}
+          linhas={linhasAtivas}
+          ativos={ativos}
+          total={resumo.unidades}
+        />
       )}
-
     </div>
   );
 }
@@ -438,200 +442,241 @@ function OndeEsta({
 }
 
 /* ------------------------------------------------------------------------------------------ */
-/* 3. Por marca e por referência. Clicar na marca filtra as referências logo abaixo.           */
+/* 3. Marca e referência numa seção só (Erick, 21/12/2026: "uma coisa só, com filtros").      */
+/*    Os filtros desta seção são DELA: o Loja do topo diz qual estoque, estes dizem o recorte  */
+/*    da tabela — se marca e busca valessem para a página, o resumo mudaria sem a pessoa       */
+/*    entender por quê.                                                                         */
 /* ------------------------------------------------------------------------------------------ */
 
 const POR_PAGINA = 30;
 
+type VerPor = 'marca' | 'referencia';
+
+const VER_POR: readonly OpcaoSegmento<VerPor>[] = [
+  { valor: 'marca', rotulo: 'Por marca' },
+  { valor: 'referencia', rotulo: 'Por referência' },
+];
+
+const semAcento = (t: string) =>
+  t
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '');
+
 function PorMarcaEReferencia({
   marcas,
-  referencias,
+  linhas,
+  ativos,
   total,
 }: {
   marcas: ReturnType<typeof porMarca>;
-  referencias: ReturnType<typeof porReferencia>;
+  linhas: LinhaEstoque[];
+  ativos: LocalEstoque[];
   total: number;
 }) {
+  const [verPor, setVerPor] = useState<VerPor>('marca');
+  // As malas por produto só quando a pessoa pede referência (a consulta é a lenta).
+  const malasAtivas = ativos.some((l) => l.id === ID_MALAS);
+  const malasPorProduto = useReferenciasDasMalas(verPor === 'referencia' && malasAtivas, null);
+  const esperandoMalas = verPor === 'referencia' && malasAtivas && malasPorProduto === null;
+  const referencias = useMemo(() => {
+    if (!malasAtivas || !malasPorProduto) return porReferencia(linhas, ativos);
+    return porReferencia(
+      [...linhas.filter((l) => l.local !== ID_MALAS), ...malasPorProduto],
+      ativos
+    );
+  }, [linhas, ativos, malasAtivas, malasPorProduto]);
   const [escolhidas, setEscolhidas] = useState<string[]>([]);
   const [busca, setBusca] = useState('');
   const [mostrar, setMostrar] = useState(POR_PAGINA);
 
-  const alternarMarca = (m: string) => {
-    setEscolhidas((atual) => (atual.includes(m) ? atual.filter((x) => x !== m) : [...atual, m]));
+  const termo = semAcento(busca.trim());
+  const daMarca = (m: string) => escolhidas.length === 0 || escolhidas.includes(m);
+
+  const marcasFiltradas = useMemo(
+    () => marcas.filter((m) => daMarca(m.marca) && (!termo || semAcento(m.marca).includes(termo))),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- `daMarca` só lê `escolhidas`
+    [marcas, escolhidas, termo]
+  );
+  const refsFiltradas = useMemo(
+    () =>
+      referencias.filter(
+        (r) => daMarca(r.marca) && (!termo || semAcento(`${r.ref} ${r.nome}`).includes(termo))
+      ),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- `daMarca` só lê `escolhidas`
+    [referencias, escolhidas, termo]
+  );
+
+  // Clicar numa marca abre as referências dela: é a pergunta seguinte natural.
+  const abrirMarca = (m: string) => {
+    setEscolhidas([m]);
+    setBusca('');
+    setVerPor('referencia');
     setMostrar(POR_PAGINA);
   };
-
-  const filtradas = useMemo(() => {
-    const termo = busca
-      .trim()
-      .toLowerCase()
-      .normalize('NFD')
-      .replace(/[\u0300-\u036f]/g, '');
-    return referencias.filter((r) => {
-      if (escolhidas.length > 0 && !escolhidas.includes(r.marca)) return false;
-      if (!termo) return true;
-      const alvo = `${r.ref} ${r.nome}`
-        .toLowerCase()
-        .normalize('NFD')
-        .replace(/[\u0300-\u036f]/g, '');
-      return alvo.includes(termo);
-    });
-  }, [referencias, escolhidas, busca]);
-
   const empresaDaMarca = (m: string) => referencias.find((r) => r.marca === m)?.empresa ?? 'focco';
+  const quantos =
+    verPor === 'marca'
+      ? `${fmt(marcasFiltradas.length)} ${marcasFiltradas.length === 1 ? 'marca' : 'marcas'}`
+      : `${fmt(refsFiltradas.length)} referências`;
 
   return (
-    <div className="grid gap-3 xl:grid-cols-5">
-      <CartaoResumo
-        icone={Tags}
-        titulo="Por marca"
-        tom="neutro"
-        className="xl:col-span-2"
-        info="Clique numa marca para ver só as referências dela ao lado. Clique de novo para tirar."
-      >
-        <div className="overflow-x-auto rounded-xl border border-border/80">
-          <table className="w-full text-sm">
-            <thead className="bg-muted/40 text-xs uppercase tracking-wider text-muted-foreground">
-              <tr>
-                <th className="px-4 py-3 text-left font-semibold">Marca</th>
-                <th className={`${TH} text-foreground`}>Unidades</th>
-                <th className={TH}>Custo</th>
-                <th className={`${TH} pr-4`}>Fatia</th>
-              </tr>
-            </thead>
-            <tbody>
-              {marcas.map((m) => {
-                const ativa = escolhidas.includes(m.marca);
-                return (
-                  <tr
-                    key={m.marca}
-                    className={`border-t border-border/60 ${ativa ? 'bg-primary/10' : 'hover:bg-muted/40'}`}
-                  >
-                    <td className="px-4 py-2.5">
-                      <button
-                        type="button"
-                        aria-pressed={ativa}
-                        onClick={() => alternarMarca(m.marca)}
-                        className="text-left font-semibold hover:underline"
-                      >
-                        {m.marca}
-                      </button>
-                      <span className="block text-xs text-muted-foreground">
-                        {fmt(m.referencias)} ref. · venda {m.venda === null ? '—' : reais(m.venda)}
-                      </span>
-                    </td>
-                    <td className={`${TD} font-bold`}>{fmt(m.unidades)}</td>
-                    <td className={TD}>{reais(m.custo)}</td>
-                    <td className={`${TD} pr-4`}>
-                      <Fatia parte={m.unidades} total={total} empresa={empresaDaMarca(m.marca)} />
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
-      </CartaoResumo>
-
-      <CartaoResumo
-        icone={Package}
-        titulo="Por referência"
-        tom="neutro"
-        className="xl:col-span-3"
-        etiqueta={`${fmt(filtradas.length)} referências`}
-        info="Cada produto distinto, do que tem mais para o que tem menos. Na Power a referência é o grupo de lente: o Microbit dá o custo por grupo, não por grau."
-      >
-        <div className="mb-3 flex flex-col gap-2 sm:flex-row">
-          <div className="relative flex-1">
-            <Search
-              className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground"
-              aria-hidden="true"
-            />
-            <Input
-              value={busca}
-              onChange={(e) => {
-                setBusca(e.target.value);
-                setMostrar(POR_PAGINA);
-              }}
-              placeholder="Buscar referência ou nome"
-              aria-label="Buscar referência ou nome"
-              className="pl-9"
-            />
-          </div>
-          <SeletorMarcas
-            opcoes={marcas.map((m) => ({ valor: m.marca }))}
-            marcas={escolhidas}
-            onMarcas={(m) => {
-              setEscolhidas(m);
+    <CartaoResumo
+      icone={Tags}
+      titulo="Marcas e referências"
+      tom="neutro"
+      etiqueta={quantos}
+      info="Por marca: o total de cada uma; clique numa marca para ver as referências dela. Por referência: cada produto distinto, do que tem mais para o que tem menos. Na Power a referência é o grupo de lente (o Microbit dá o custo por grupo, não por grau)."
+    >
+      {/* Filtros da seção numa linha só, acima da tabela. */}
+      <div className="mb-3 flex flex-col gap-2 lg:flex-row lg:items-center">
+        <Segmentado<VerPor>
+          nome="Ver por"
+          opcoes={VER_POR}
+          valor={verPor}
+          onValor={(v) => {
+            setVerPor(v);
+            setMostrar(POR_PAGINA);
+          }}
+        />
+        <div className="relative flex-1">
+          <Search
+            className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground"
+            aria-hidden="true"
+          />
+          <Input
+            value={busca}
+            onChange={(e) => {
+              setBusca(e.target.value);
               setMostrar(POR_PAGINA);
             }}
+            placeholder={verPor === 'marca' ? 'Buscar marca' : 'Buscar referência ou nome'}
+            aria-label={verPor === 'marca' ? 'Buscar marca' : 'Buscar referência ou nome'}
+            className="pl-9"
           />
         </div>
+        <SeletorMarcas
+          opcoes={marcas.map((m) => ({ valor: m.marca }))}
+          marcas={escolhidas}
+          onMarcas={(m) => {
+            setEscolhidas(m);
+            setMostrar(POR_PAGINA);
+          }}
+        />
+      </div>
+
+      {esperandoMalas ? (
+        <div className="space-y-2">
+          <p className="text-sm text-muted-foreground">
+            Buscando no Ciclone em que mala está cada referência (leva uns 20 segundos)…
+          </p>
+          <Skeleton className="h-80 rounded-xl" />
+        </div>
+      ) : (
         <div className="max-h-[36rem] overflow-auto rounded-xl border border-border/80">
           <table className="w-full text-sm">
             <thead className="sticky top-0 z-10 bg-muted text-xs uppercase tracking-wider text-muted-foreground">
               <tr>
-                <th className="px-4 py-3 text-left font-semibold">Referência</th>
-                <th className={`${TH} text-foreground`}>Unid.</th>
+                <th className="px-4 py-3 text-left font-semibold">
+                  {verPor === 'marca' ? 'Marca' : 'Referência'}
+                </th>
+                <th className={TH}>{verPor === 'marca' ? 'Referências' : 'Marca'}</th>
+                <th className={`${TH} text-foreground`}>Unidades</th>
                 <th className={TH}>Custo</th>
-                <th className={TH}>Venda</th>
-                <th className="px-3 py-3 pr-4 text-left font-semibold">Onde está</th>
+                <th className={TH}>Preço de venda</th>
+                <th className={`${TH} pr-4 ${verPor === 'marca' ? '' : 'text-left'}`}>
+                  {verPor === 'marca' ? 'Fatia' : 'Onde está'}
+                </th>
               </tr>
             </thead>
             <tbody>
-              {filtradas.slice(0, mostrar).map((r) => (
-                <tr key={r.chave} className="border-t border-border/60 align-top">
-                  <td className="px-4 py-2.5">
-                    <span className="flex items-center gap-2 font-semibold">
-                      <span
-                        className={`h-2 w-2 shrink-0 rounded-full ${PONTO[r.empresa]}`}
-                        aria-hidden="true"
-                      />
-                      {r.empresa === 'oticas' || r.empresa === 'power' ? r.nome : r.ref}
-                    </span>
-                    <span className="block pl-4 text-xs text-muted-foreground">
-                      {r.empresa === 'focco' && r.nome ? `${r.nome} · ` : ''}
-                      {r.marca}
-                    </span>
-                  </td>
-                  <td
-                    className={`${TD} font-bold ${r.unidades < 0 ? 'text-destructive-strong' : ''}`}
-                  >
-                    {fmt(r.unidades)}
-                  </td>
-                  <td className={TD}>{reais(r.custo)}</td>
-                  <td className={TD}>{r.venda === null ? '—' : reais(r.venda)}</td>
-                  <td className="px-3 py-2.5 pr-4 text-xs text-muted-foreground">
-                    {r.onde.slice(0, 3).map((o, i) => (
-                      <span key={o.nome} className="whitespace-nowrap">
-                        {i > 0 && ' · '}
-                        {o.nome} <b className="tabular-nums text-foreground">{fmt(o.unidades)}</b>
-                      </span>
-                    ))}
-                    {r.onde.length > 3 && ` · +${r.onde.length - 3}`}
-                  </td>
-                </tr>
-              ))}
-              {filtradas.length === 0 && (
+              {verPor === 'marca'
+                ? marcasFiltradas.map((m) => (
+                    <tr key={m.marca} className="border-t border-border/60 hover:bg-muted/40">
+                      <td className="px-4 py-2.5">
+                        <button
+                          type="button"
+                          onClick={() => abrirMarca(m.marca)}
+                          className="flex items-center gap-2 text-left font-semibold hover:underline"
+                        >
+                          <span
+                            className={`h-2 w-2 shrink-0 rounded-full ${PONTO[empresaDaMarca(m.marca)]}`}
+                            aria-hidden="true"
+                          />
+                          {m.marca}
+                          <ChevronRight
+                            className="h-4 w-4 text-muted-foreground"
+                            aria-hidden="true"
+                          />
+                        </button>
+                      </td>
+                      <td className={`${TD} text-muted-foreground`}>{fmt(m.referencias)}</td>
+                      <td
+                        className={`${TD} font-bold ${m.unidades < 0 ? 'text-destructive-strong' : ''}`}
+                      >
+                        {fmt(m.unidades)}
+                      </td>
+                      <td className={TD}>{reais(m.custo)}</td>
+                      <td className={TD}>{m.venda === null ? '—' : reais(m.venda)}</td>
+                      <td className={`${TD} pr-4`}>
+                        <Fatia parte={m.unidades} total={total} empresa={empresaDaMarca(m.marca)} />
+                      </td>
+                    </tr>
+                  ))
+                : refsFiltradas.slice(0, mostrar).map((r) => (
+                    <tr key={r.chave} className="border-t border-border/60 align-top">
+                      <td className="px-4 py-2.5">
+                        <span className="flex items-center gap-2 font-semibold">
+                          <span
+                            className={`h-2 w-2 shrink-0 rounded-full ${PONTO[r.empresa]}`}
+                            aria-hidden="true"
+                          />
+                          {r.empresa === 'focco' ? r.ref : r.nome}
+                        </span>
+                        {r.empresa === 'focco' && r.nome && (
+                          <span className="block pl-4 text-xs text-muted-foreground">{r.nome}</span>
+                        )}
+                      </td>
+                      <td className={`${TD} text-muted-foreground`}>{r.marca}</td>
+                      <td
+                        className={`${TD} font-bold ${r.unidades < 0 ? 'text-destructive-strong' : ''}`}
+                      >
+                        {fmt(r.unidades)}
+                      </td>
+                      <td className={TD}>{reais(r.custo)}</td>
+                      <td className={TD}>{r.venda === null ? '—' : reais(r.venda)}</td>
+                      <td className="px-3 py-2.5 pr-4 text-xs text-muted-foreground">
+                        {r.onde.slice(0, 3).map((o, i) => (
+                          <span key={o.nome} className="whitespace-nowrap">
+                            {i > 0 && ' · '}
+                            {o.nome}{' '}
+                            <b className="tabular-nums text-foreground">{fmt(o.unidades)}</b>
+                          </span>
+                        ))}
+                        {r.onde.length > 3 && ` · +${r.onde.length - 3}`}
+                      </td>
+                    </tr>
+                  ))}
+              {(verPor === 'marca' ? marcasFiltradas : refsFiltradas).length === 0 && (
                 <tr>
-                  <td colSpan={5} className="px-4 py-8 text-center text-muted-foreground">
-                    Nenhuma referência com esse filtro.
+                  <td colSpan={6} className="px-4 py-8 text-center text-muted-foreground">
+                    Nada com esse filtro.
                   </td>
                 </tr>
               )}
             </tbody>
           </table>
         </div>
-        {filtradas.length > mostrar && (
-          <Button
-            variant="outline"
-            className="mt-3 w-full"
-            onClick={() => setMostrar((n) => n + POR_PAGINA * 2)}
-          >
-            Mostrar mais ({fmt(filtradas.length - mostrar)} restantes)
-          </Button>
-        )}
-      </CartaoResumo>
-    </div>
+      )}
+      {verPor === 'referencia' && !esperandoMalas && refsFiltradas.length > mostrar && (
+        <Button
+          variant="outline"
+          className="mt-3 w-full"
+          onClick={() => setMostrar((n) => n + POR_PAGINA * 2)}
+        >
+          Mostrar mais ({fmt(refsFiltradas.length - mostrar)} restantes)
+        </Button>
+      )}
+    </CartaoResumo>
   );
 }

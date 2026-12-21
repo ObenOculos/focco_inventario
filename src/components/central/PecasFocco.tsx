@@ -1,21 +1,23 @@
 import { useMemo, useState } from 'react';
-import { AlertTriangle, ChevronRight, Info } from 'lucide-react';
+import {
+  AlertTriangle,
+  ChevronRight,
+  Hourglass,
+  MinusCircle,
+  PackageX,
+  Search,
+  Tags,
+} from 'lucide-react';
+import { CartaoResumo } from '@/components/CartaoResumo';
+import { SeletorMarcas } from '@/components/SeletorMarcas';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { DetalhePecaFocco } from './DetalhePecaFocco';
 import { useFoccoPecasQuery } from '@/hooks/useFoccoPecasQuery';
 import { fmt } from '@/lib/formatoEstoque';
 import { cores, resumirPeca, type LinhaPeca } from '@/lib/pecasFocco';
-import { Pendencia } from './estoqueGrupoUi';
 
 /**
  * As referências da Focco e o que falta no depósito (pedido do Fábio, 2026-12-10).
@@ -26,23 +28,15 @@ import { Pendencia } from './estoqueGrupoUi';
 
 type Filtro = 'zeradas' | 'acabando' | 'negativas';
 
-const TOM: Record<Filtro, string> = {
-  zeradas: 'bg-destructive-subtle text-destructive-strong border-destructive/30',
-  acabando: 'bg-warning-subtle text-warning-strong border-warning/30',
-  negativas: 'bg-warning-subtle text-warning-strong border-warning/30',
-};
-
-const TODAS = 'todas';
 const RESUMIDAS = 12;
 const COLUNAS = 'sm:grid-cols-[minmax(0,1fr)_5rem_5rem_6rem_9rem_1.25rem]';
 
 export function PecasFocco() {
   const q = useFoccoPecasQuery();
   const [filtro, setFiltro] = useState<Filtro | null>(null);
-  const [marca, setMarca] = useState(TODAS);
+  const [marcasEscolhidas, setMarcasEscolhidas] = useState<string[]>([]);
   const [busca, setBusca] = useState('');
   const [todas, setTodas] = useState(false);
-  const [explicar, setExplicar] = useState(false);
   /** A referência aberta no modal: o detalhe não tira o Fábio da Visão geral. */
   const [aberta, setAberta] = useState<string | null>(null);
 
@@ -57,57 +51,23 @@ export function PecasFocco() {
     const termo = busca.trim().toUpperCase();
     const lista = (linhas ?? []).filter(
       (l) =>
-        (marca === TODAS || l.marca === marca) &&
+        (marcasEscolhidas.length === 0 || marcasEscolhidas.includes(l.marca)) &&
         (!termo || l.codigo.toUpperCase().includes(termo)) &&
         (!filtro || l[filtro] > 0)
     );
     return filtro ? lista.sort((a, b) => b[filtro] - a[filtro]) : lista;
-  }, [linhas, marca, busca, filtro]);
+  }, [linhas, marcasEscolhidas, busca, filtro]);
 
   const alternar = (f: Filtro) => setFiltro((atual) => (atual === f ? null : f));
   const visiveis = todas ? filtradas : filtradas.slice(0, RESUMIDAS);
 
   return (
-    <section aria-labelledby="pecas-focco" className="space-y-3 rounded-2xl border bg-card p-4">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-1">
-          <h2 id="pecas-focco" className="text-lg font-semibold">
-            Referências
-          </h2>
-          <Button
-            variant="ghost"
-            size="iconSm"
-            aria-label="Como a falta é calculada"
-            aria-expanded={explicar}
-            onClick={() => setExplicar((v) => !v)}
-          >
-            <Info className="h-4 w-4" aria-hidden="true" />
-          </Button>
-        </div>
-        {(filtro || busca || marca !== TODAS) && (
-          <Button
-            variant="ghost"
-            onClick={() => {
-              setFiltro(null);
-              setBusca('');
-              setMarca(TODAS);
-            }}
-          >
-            Limpar filtros
-          </Button>
-        )}
-      </div>
-      {explicar && (
-        <p className="rounded-xl bg-muted p-4 text-sm text-muted-foreground">
-          A falta compara o saldo da <b className="text-foreground">Focco 02</b> com a venda dos
-          últimos 30 dias, cor por cor. A Focco 01 é o sistema antigo e não entra em nenhum total;
-          o extrato dela continua ao abrir a referência.
-        </p>
-      )}
-
+    // Desenho novo (21/12/2026): os três números em cartões que filtram, os filtros numa
+    // linha e a lista num cartão, como as abas Estoque e Vendas.
+    <section aria-label="Referências da Focco" className="space-y-4">
       {q.isError ? (
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <p className="flex items-center gap-2 text-sm text-destructive-strong">
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-destructive/30 bg-destructive-subtle p-4">
+          <p className="flex items-center gap-2 text-sm font-semibold text-destructive-strong">
             <AlertTriangle className="h-4 w-4" aria-hidden="true" />
             Não foi possível carregar as referências.
           </p>
@@ -117,92 +77,114 @@ export function PecasFocco() {
         </div>
       ) : (
         <>
-          <div className="grid grid-cols-2 gap-2.5 lg:grid-cols-3">
-            <Pendencia
-              numero={total('zeradas')}
+          <div className="grid gap-3 sm:grid-cols-3">
+            <CartaoResumo
+              icone={PackageX}
               titulo="Cores que vendem, sem estoque"
-              apoio="na Focco 02"
-              tom={TOM.zeradas}
+              tom="alerta"
+              numero={total('zeradas') === null ? null : fmt(total('zeradas')!)}
+              frase="na Focco 02 · clique para ver"
               ativo={filtro === 'zeradas'}
               onClick={() => alternar('zeradas')}
             />
-            <Pendencia
-              numero={total('acabando')}
+            <CartaoResumo
+              icone={Hourglass}
               titulo="Cores acabando"
-              apoio="menos de 30 dias de venda"
-              tom={TOM.acabando}
+              tom="atencao"
+              numero={total('acabando') === null ? null : fmt(total('acabando')!)}
+              frase="menos de 30 dias de venda"
               ativo={filtro === 'acabando'}
               onClick={() => alternar('acabando')}
             />
-            <Pendencia
-              numero={total('negativas')}
+            <CartaoResumo
+              icone={MinusCircle}
               titulo="Cores negativas"
-              apoio="a acertar no Ciclone"
-              tom={TOM.negativas}
+              tom="atencao"
+              numero={total('negativas') === null ? null : fmt(total('negativas')!)}
+              frase="a acertar no Ciclone"
               ativo={filtro === 'negativas'}
               onClick={() => alternar('negativas')}
             />
           </div>
 
-          <div className="grid gap-2.5 sm:grid-cols-[minmax(0,1fr)_13rem]">
-            <Input
-              value={busca}
-              onChange={(e) => setBusca(e.target.value)}
-              placeholder="Buscar referência (ex.: OB1108)"
-              aria-label="Buscar referência"
-            />
-            <Select value={marca} onValueChange={setMarca}>
-              <SelectTrigger aria-label="Marca">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value={TODAS}>Todas as marcas</SelectItem>
-                {marcas.map((m) => (
-                  <SelectItem key={m} value={m}>
-                    {m}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </div>
-
-          {!linhas ? (
-            <div className="space-y-2">
-              {Array.from({ length: 6 }).map((_, i) => (
-                <Skeleton key={i} className="h-14" />
-              ))}
-            </div>
-          ) : filtradas.length === 0 ? (
-            <p className="rounded-xl bg-muted p-4 text-sm text-muted-foreground">
-              Nenhuma referência com esses filtros.
-            </p>
-          ) : (
-            <div className="space-y-1.5">
-              <div
-                className={`hidden gap-x-3 px-3 text-2xs font-semibold uppercase tracking-wider text-muted-foreground sm:grid ${COLUNAS}`}
-                aria-hidden="true"
-              >
-                <span>Referência</span>
-                <span className="text-right">Focco 02</span>
-                <span className="text-right">Malas</span>
-                <span className="text-right">Vendeu 30d</span>
-                <span>Depósito</span>
-                <span />
+          <CartaoResumo
+            icone={Tags}
+            titulo="Referências"
+            tom="neutro"
+            etiqueta={linhas ? `${fmt(filtradas.length)} referências` : undefined}
+            info="A falta compara o saldo da Focco 02 com a venda dos últimos 30 dias, cor por cor. A Focco 01 é o sistema antigo e não entra em nenhum total; o extrato dela continua ao abrir a referência."
+          >
+            <div className="mb-3 flex flex-col gap-2 sm:flex-row sm:items-center">
+              <div className="relative flex-1">
+                <Search
+                  className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground"
+                  aria-hidden="true"
+                />
+                <Input
+                  value={busca}
+                  onChange={(e) => setBusca(e.target.value)}
+                  placeholder="Buscar referência (ex.: OB1108)"
+                  aria-label="Buscar referência"
+                  className="pl-9"
+                />
               </div>
-              <ul className="space-y-1.5">
-                {visiveis.map((l) => (
-                  <li key={l.codigo}>
-                    <Linha linha={l} filtro={filtro} onAbrir={() => setAberta(l.codigo)} />
-                  </li>
-                ))}
-              </ul>
-              {filtradas.length > RESUMIDAS && (
-                <Button variant="outline" className="w-full" onClick={() => setTodas((v) => !v)}>
-                  {todas ? 'Mostrar menos' : `Ver todas as ${fmt(filtradas.length)} referências`}
+              <SeletorMarcas
+                opcoes={marcas.map((m) => ({ valor: m }))}
+                marcas={marcasEscolhidas}
+                onMarcas={setMarcasEscolhidas}
+              />
+              {(filtro || busca || marcasEscolhidas.length > 0) && (
+                <Button
+                  variant="ghost"
+                  onClick={() => {
+                    setFiltro(null);
+                    setBusca('');
+                    setMarcasEscolhidas([]);
+                  }}
+                >
+                  Limpar filtros
                 </Button>
               )}
             </div>
-          )}
+
+            {!linhas ? (
+              <div className="space-y-2">
+                {Array.from({ length: 6 }).map((_, i) => (
+                  <Skeleton key={i} className="h-14" />
+                ))}
+              </div>
+            ) : filtradas.length === 0 ? (
+              <p className="rounded-xl bg-muted p-4 text-sm text-muted-foreground">
+                Nenhuma referência com esses filtros.
+              </p>
+            ) : (
+              <div className="space-y-1.5">
+                <div
+                  className={`hidden gap-x-3 px-3 text-2xs font-semibold uppercase tracking-wider text-muted-foreground sm:grid ${COLUNAS}`}
+                  aria-hidden="true"
+                >
+                  <span>Referência</span>
+                  <span className="text-right">Focco 02</span>
+                  <span className="text-right">Malas</span>
+                  <span className="text-right">Vendeu 30d</span>
+                  <span>Depósito</span>
+                  <span />
+                </div>
+                <ul className="space-y-1.5">
+                  {visiveis.map((l) => (
+                    <li key={l.codigo}>
+                      <Linha linha={l} filtro={filtro} onAbrir={() => setAberta(l.codigo)} />
+                    </li>
+                  ))}
+                </ul>
+                {filtradas.length > RESUMIDAS && (
+                  <Button variant="outline" className="w-full" onClick={() => setTodas((v) => !v)}>
+                    {todas ? 'Mostrar menos' : `Ver todas as ${fmt(filtradas.length)} referências`}
+                  </Button>
+                )}
+              </div>
+            )}
+          </CartaoResumo>
         </>
       )}
       <Dialog open={aberta !== null} onOpenChange={(v) => !v && setAberta(null)}>
@@ -216,6 +198,13 @@ export function PecasFocco() {
     </section>
   );
 }
+
+/** Cor da etiqueta de cada linha da lista (os cartões de cima levam só a faixa). */
+const TOM: Record<Filtro, string> = {
+  zeradas: 'bg-destructive-subtle text-destructive-strong border-destructive/30',
+  acabando: 'bg-warning-subtle text-warning-strong border-warning/30',
+  negativas: 'bg-warning-subtle text-warning-strong border-warning/30',
+};
 
 function Etiqueta({ linha: l, filtro }: { linha: LinhaPeca; filtro: Filtro | null }) {
   const [texto, cor] =
