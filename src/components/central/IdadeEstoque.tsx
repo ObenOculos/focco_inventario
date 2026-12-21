@@ -96,7 +96,9 @@ export function IdadeEstoque() {
     .reverse()
     .map(({ a, i }) => (
       <SelectItem key={a} value={String(i)}>
-        {a === SEM_COMPRA ? 'Sem compra (antes de 2021)' : a}
+        {/* Curto: com o "De:" na frente, o rótulo longo era cortado no gatilho. O "antes de
+            2021" está no ⓘ e no rodapé. */}
+        {a === SEM_COMPRA ? 'Sem compra' : a}
       </SelectItem>
     ));
 

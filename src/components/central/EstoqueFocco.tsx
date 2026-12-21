@@ -1,16 +1,10 @@
 import { useMemo } from 'react';
-import { format, startOfMonth } from 'date-fns';
 import { AlertTriangle, ArrowDownLeft, ArrowUpRight, ChevronDown } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
-import {
-  useEntradasQuery,
-  useSaidasQuery,
-  type EstoqueExterno,
-  type EstoqueInterno,
-} from '@/hooks/usePanoramaQuery';
-import { ehOculos, resumirEstoqueFocco } from '@/lib/centralEstoque';
-import { ENTRADA_TRANSFERENCIA, SAIDA_TRANSFERENCIA } from '@/lib/panoramaComparativo';
+import { type EstoqueExterno, type EstoqueInterno } from '@/hooks/usePanoramaQuery';
+import { useFoccoMesQuery } from '@/hooks/useFoccoMesQuery';
+import { resumirEstoqueFocco } from '@/lib/centralEstoque';
 import { fmt, fmtReais } from '@/lib/formatoEstoque';
 import { Local } from './estoqueGrupoUi';
 
@@ -33,32 +27,26 @@ function pct(parte: number, total: number) {
 }
 
 export function EstoqueFocco({ interno, externo, falhou, onTentarDeNovo }: Props) {
-  // Mês corrente, do dia 1 até hoje. Mesma régua do Panorama: a remessa para a mala e o
-  // retorno dela são mercadoria mudando de lugar dentro do grupo, não entrada nem saída.
-  const mes = useMemo(() => {
-    const hoje = new Date();
-    return { de: format(startOfMonth(hoje), 'yyyy-MM-dd'), ate: format(hoje, 'yyyy-MM-dd') };
-  }, []);
-  const saidas = useSaidasQuery(mes);
-  const entradas = useEntradasQuery(mes);
-
   const focco = useMemo(
     () => (interno && externo ? resumirEstoqueFocco(interno, externo) : null),
     [interno, externo]
   );
 
+  // O mês em curso pelo MESMO kardex de "Entradas e saídas", logo abaixo (a consulta já está
+  // em cache: é a mesma chave). Até 21/12/2026 isto lia as notas do Panorama, que não têm
+  // acerto de inventário: dezembro mostrava "entrou 182" ao lado de uma tabela com +3.971 de
+  // acerto, e as duas contas não fechavam com o total de cima.
+  const consultaMes = useFoccoMesQuery();
   const fluxo = useMemo(() => {
-    if (!saidas.data || !entradas.data) return null;
-    let saiu = 0;
-    let entrou = 0;
-    for (const l of saidas.data) {
-      if (ehOculos(l.tipo) && l.classif_operacao !== SAIDA_TRANSFERENCIA) saiu += l.quantidade;
-    }
-    for (const l of entradas.data) {
-      if (ehOculos(l.tipo) && l.classif_entrada !== ENTRADA_TRANSFERENCIA) entrou += l.quantidade;
-    }
-    return { saiu, entrou };
-  }, [saidas.data, entradas.data]);
+    const meses = consultaMes.data?.meses;
+    const atual = meses?.[meses.length - 1];
+    if (!atual) return null;
+    const soma = (l: { pecas: number }[]) => l.reduce((t, m) => t + m.pecas, 0);
+    const acerto = atual.entradas
+      .filter((m) => m.motivo.startsWith('Acerto'))
+      .reduce((t, m) => t + m.pecas, 0);
+    return { entrou: soma(atual.entradas), saiu: soma(atual.saidas), acerto };
+  }, [consultaMes.data]);
 
   return (
     <section aria-labelledby="estoque-focco" className="space-y-4 rounded-2xl border bg-card p-5">
@@ -88,7 +76,8 @@ export function EstoqueFocco({ interno, externo, falhou, onTentarDeNovo }: Props
             {focco.lojas.map((l) => (
               <Local
                 key={l.rotulo}
-                rotulo={`Depósito · ${l.rotulo}`}
+                // "Focco 02", como em Referências e no extrato logo abaixo.
+                rotulo={`Depósito · Focco ${String(l.codigo).padStart(2, '0')}`}
                 valor={l.quantidade}
                 custo={l.custo}
                 apoio={`${pct(l.quantidade, focco.total)} das unidades`}
@@ -114,11 +103,17 @@ export function EstoqueFocco({ interno, externo, falhou, onTentarDeNovo }: Props
                     Entrou <b className="tabular-nums">{fmt(fluxo.entrou)}</b>
                   </span>
                   <span className="flex items-center gap-1.5">
-                    <ArrowUpRight className="h-4 w-4 text-info-strong" aria-hidden="true" />
+                    <ArrowUpRight className="h-4 w-4 text-destructive-strong" aria-hidden="true" />
                     Saiu <b className="tabular-nums">{fmt(fluxo.saiu)}</b>
                   </span>
+                  {fluxo.acerto > 0 && (
+                    <span className="text-muted-foreground">
+                      a entrada inclui <b className="tabular-nums text-foreground">{fmt(fluxo.acerto)}</b>{' '}
+                      de acerto de inventário
+                    </span>
+                  )}
                 </>
-              ) : saidas.isError || entradas.isError ? (
+              ) : consultaMes.isError ? (
                 <span className="text-muted-foreground">ERP fora do ar</span>
               ) : (
                 <Skeleton className="h-5 w-40" />

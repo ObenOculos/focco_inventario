@@ -77,6 +77,7 @@ export function resumirEstoqueFocco(
     if (l.terceiro_cod !== null && l.quantidade > 0) quais.add(l.terceiro_cod);
   }
   const lojas = [...porLoja.entries()].map(([codigo, l]) => ({
+    codigo,
     rotulo: LOJAS.find((x) => x.codigo === codigo)?.nome ?? `Loja ${codigo}`,
     quantidade: l.quantidade,
     custo: l.custo,
