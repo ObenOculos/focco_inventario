@@ -5,23 +5,31 @@
  */
 
 import { Skeleton } from '@/components/ui/skeleton';
-import { fmt } from '@/lib/formatoEstoque';
+import { fmt, fmtReais } from '@/lib/formatoEstoque';
 
 export function Local({
   rotulo,
   valor,
   apoio,
+  custo,
   className = '',
 }: {
   rotulo: string;
   valor: number;
   apoio?: string;
+  /** Valor a custo do local: segunda leitura do quadro, em texto cheio (não cinza). */
+  custo?: number;
   className?: string;
 }) {
   return (
     <div className={`rounded-2xl border bg-card p-3.5 ${className}`}>
       <p className="text-sm font-semibold text-muted-foreground">{rotulo}</p>
       <p className="text-2xl font-extrabold tabular-nums">{fmt(valor)}</p>
+      {custo !== undefined && (
+        <p className="text-sm font-semibold tabular-nums">
+          {fmtReais(custo)} <span className="font-normal text-muted-foreground">a custo</span>
+        </p>
+      )}
       {apoio && <p className="text-xs text-muted-foreground">{apoio}</p>}
     </div>
   );

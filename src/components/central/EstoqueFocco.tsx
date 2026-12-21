@@ -28,6 +28,10 @@ interface Props {
   onTentarDeNovo: () => void;
 }
 
+function pct(parte: number, total: number) {
+  return total > 0 ? `${Math.round((parte / total) * 100)}%` : '—';
+}
+
 export function EstoqueFocco({ interno, externo, falhou, onTentarDeNovo }: Props) {
   // Mês corrente, do dia 1 até hoje. Mesma régua do Panorama: a remessa para a mala e o
   // retorno dela são mercadoria mudando de lugar dentro do grupo, não entrada nem saída.
@@ -77,17 +81,26 @@ export function EstoqueFocco({ interno, externo, falhou, onTentarDeNovo }: Props
             </p>
           </div>
 
-          <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3">
+          {/* Um quadro por local, lado a lado: desde que a Focco 01 saiu (21/12/2026) são dois,
+              e a grade de três deixava um buraco à direita. Cada um traz o custo e a fatia do
+              total — "onde está o dinheiro" de relance, sem fazer conta. */}
+          <div className="grid grid-cols-2 gap-2.5">
             {focco.lojas.map((l) => (
-              <Local key={l.rotulo} rotulo={l.rotulo} valor={l.quantidade} />
+              <Local
+                key={l.rotulo}
+                rotulo={`Depósito · ${l.rotulo}`}
+                valor={l.quantidade}
+                custo={l.custo}
+                apoio={`${pct(l.quantidade, focco.total)} das unidades`}
+              />
             ))}
-            {/* No celular, as duas lojas dividem a linha e as malas ficam com a de baixo
-                inteira — sozinha à esquerda, a terceira parecia uma peça faltando. */}
             <Local
-              className="col-span-2 sm:col-span-1"
               rotulo="Nas malas"
               valor={focco.malas}
-              apoio={`${focco.quantasMalas} ${focco.quantasMalas === 1 ? 'mala' : 'malas'}`}
+              custo={focco.custoMalas}
+              apoio={`${pct(focco.malas, focco.total)} das unidades · ${focco.quantasMalas} ${
+                focco.quantasMalas === 1 ? 'mala' : 'malas'
+              }`}
             />
           </div>
 
@@ -126,8 +139,8 @@ export function EstoqueFocco({ interno, externo, falhou, onTentarDeNovo }: Props
       ) : (
         <div className="space-y-3">
           <Skeleton className="h-10 w-48" />
-          <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3">
-            {Array.from({ length: 3 }).map((_, i) => (
+          <div className="grid grid-cols-2 gap-2.5">
+            {Array.from({ length: 2 }).map((_, i) => (
               <Skeleton key={i} className="h-20 rounded-2xl" />
             ))}
           </div>

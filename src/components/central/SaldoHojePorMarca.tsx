@@ -102,7 +102,7 @@ export function SaldoHojePorMarca() {
         </table>
       </div>
       <p className="text-xs text-muted-foreground">
-        Duas empresas e malas. Peça é o código auxiliar (referência + cor); unidade é a quantidade.
+        Depósito da Focco 02 e malas (a Focco 01 é o sistema antigo e fica fora). Peça é o código auxiliar (referência + cor); unidade é a quantidade.
         Negativo é saldo abaixo de zero no Ciclone: venda ou remessa lançada sem a peça ter entrado.
         Custo e preço de venda são os do cadastro, sobre o líquido.
         {semCor.length > 0 &&

@@ -50,31 +50,47 @@ export function resumirEstoqueFocco(
 ) {
   // Só a loja 2: a 1 é o sistema antigo (só consulta) e o gateway já não manda o saldo dela.
   // Se um dia mandar, ela aparece como coluna própria (abaixo): a soma não esconde nada.
-  const porLoja = new Map<number, number>([[LOJA_PADRAO, 0]]);
+  const porLoja = new Map<number, { quantidade: number; custo: number }>([
+    [LOJA_PADRAO, { quantidade: 0, custo: 0 }],
+  ]);
   let custo = 0;
   // Preço de tabela do cadastro: a coluna "preço de venda" do resumo.
   let venda = 0;
   for (const l of interno) {
     if (!ehOculos(l.tipo)) continue;
-    porLoja.set(l.empresa, (porLoja.get(l.empresa) ?? 0) + l.quantidade);
+    const loja = porLoja.get(l.empresa) ?? { quantidade: 0, custo: 0 };
+    loja.quantidade += l.quantidade;
+    loja.custo += l.custo;
+    porLoja.set(l.empresa, loja);
     custo += l.custo;
     venda += l.valor;
   }
   let malas = 0;
+  let custoMalas = 0;
   const quais = new Set<number>();
   for (const l of externo) {
     if (!ehOculos(l.tipo)) continue;
     malas += l.quantidade;
+    custoMalas += l.custo;
     custo += l.custo;
     venda += l.valor;
     if (l.terceiro_cod !== null && l.quantidade > 0) quais.add(l.terceiro_cod);
   }
-  const lojas = [...porLoja.entries()].map(([codigo, quantidade]) => ({
-    rotulo: LOJAS.find((l) => l.codigo === codigo)?.nome ?? `Loja ${codigo}`,
-    quantidade,
+  const lojas = [...porLoja.entries()].map(([codigo, l]) => ({
+    rotulo: LOJAS.find((x) => x.codigo === codigo)?.nome ?? `Loja ${codigo}`,
+    quantidade: l.quantidade,
+    custo: l.custo,
   }));
   const naLoja = lojas.reduce((s, l) => s + l.quantidade, 0);
-  return { lojas, malas, quantasMalas: quais.size, total: naLoja + malas, custo, venda };
+  return {
+    lojas,
+    malas,
+    custoMalas,
+    quantasMalas: quais.size,
+    total: naLoja + malas,
+    custo,
+    venda,
+  };
 }
 
 export type PassoMala = 'aprovar' | 'contar' | 'em-dia';
