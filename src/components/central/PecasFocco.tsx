@@ -100,8 +100,8 @@ export function PecasFocco() {
       {explicar && (
         <p className="rounded-xl bg-muted p-4 text-sm text-muted-foreground">
           A falta compara o saldo da <b className="text-foreground">Focco 02</b> com a venda dos
-          últimos 30 dias, cor por cor. A Focco 01 fica de fora porque não está vendendo: o saldo
-          dela aparece ao abrir a referência.
+          últimos 30 dias, cor por cor. A Focco 01 é o sistema antigo e não entra em nenhum total;
+          o extrato dela continua ao abrir a referência.
         </p>
       )}
 

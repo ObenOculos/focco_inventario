@@ -128,9 +128,8 @@ function Cabecalho({ peca, atualizando }: { peca: ExtratoFocco; atualizando: boo
         {[peca.marca, peca.descricao].filter(Boolean).join(' · ') || 'Sem descrição'}
         {atualizando && ' · atualizando…'}
       </p>
-      <div className="grid grid-cols-2 gap-2.5 lg:grid-cols-4">
+      <div className="grid grid-cols-2 gap-2.5 lg:grid-cols-3">
         <Local rotulo="Focco 02" valor={r.loja2} apoio="vende e repõe as malas" />
-        <Local rotulo="Focco 01" valor={r.loja1} apoio="fora da conta de falta" />
         <Local
           rotulo="Nas malas"
           valor={r.nasMalas}

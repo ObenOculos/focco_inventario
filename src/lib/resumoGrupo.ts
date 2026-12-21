@@ -4,6 +4,7 @@ import type { EstoquePower } from '@/hooks/usePowerEstoqueQuery';
 import type { EstoqueOticas } from '@/hooks/useOticasEstoqueQuery';
 import {
   DIAS_VENCIDA,
+  ehOculos,
   montarCentral,
   resumirEstoqueFocco,
   somarContagens,
@@ -277,3 +278,56 @@ export function focoPorMarca(
     .sort((a, b) => b.total - a.total);
 }
 
+export interface LocalFocco {
+  /** `null` = o depósito; senão o código do terceiro (representante, ou cliente em demonstração). */
+  terceiro: number | null;
+  local: string;
+  marca: string;
+  /** Referência + cor com saldo positivo. */
+  pecas: number;
+  unidades: number;
+  custo: number;
+}
+
+/**
+ * O estoque da Focco por marca e LOCAL: o depósito e a mala de cada um, só óculos, como o
+ * cartão da Geral. Precisa do nível `produto` dos dois lados para contar peça (referência +
+ * cor); unidade e custo somam as linhas como vêm, negativo incluído, para fechar com o cartão.
+ *
+ * A peça que vai do depósito para uma mala conta uma vez só: o Ciclone tira do saldo do
+ * depósito e põe no "em terceiro" no mesmo lançamento (remessa).
+ */
+export function focoPorLocal(interno: EstoqueInterno[], externo: EstoqueExterno[]): LocalFocco[] {
+  const por = new Map<string, LocalFocco & { refs: Map<string, number> }>();
+  const somar = (
+    terceiro: number | null,
+    local: string,
+    l: { marca: string; codigo_produto?: string | number | null; cor?: string | number | null; quantidade: number; custo: number }
+  ) => {
+    const marca = l.marca || 'Sem marca';
+    const chave = `${terceiro ?? 'dep'}|${marca}`;
+    let x = por.get(chave);
+    if (!x) {
+      x = { terceiro, local, marca, pecas: 0, unidades: 0, custo: 0, refs: new Map() };
+      por.set(chave, x);
+    }
+    x.unidades += l.quantidade;
+    x.custo += l.custo;
+    const ref = `${l.codigo_produto ?? ''}|${l.cor ?? ''}`;
+    x.refs.set(ref, (x.refs.get(ref) ?? 0) + l.quantidade);
+  };
+  for (const l of interno) if (ehOculos(l.tipo)) somar(null, 'Depósito', l);
+  for (const l of externo) {
+    if (!ehOculos(l.tipo)) continue;
+    somar(l.terceiro_cod, l.terceiro || `Terceiro ${l.terceiro_cod ?? '?'}`, l);
+  }
+  return [...por.values()]
+    .map(({ refs, ...x }) => ({ ...x, pecas: [...refs.values()].filter((q) => q > 0).length }))
+    .filter((x) => x.unidades !== 0 || x.custo !== 0)
+    .sort(
+      (a, b) =>
+        Number(a.terceiro !== null) - Number(b.terceiro !== null) ||
+        a.local.localeCompare(b.local, 'pt-BR') ||
+        b.unidades - a.unidades
+    );
+}

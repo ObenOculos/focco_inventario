@@ -266,7 +266,12 @@ def resumo() -> dict | None:
     lista_produtos = []
     for chave, p in produtos.items():
         por_loja = {
-            cod: {"saldo": c["saldo"] + c["negativo"], "vendeu": c["vendeu"], "venda": c["venda"]}
+            # `custo` da loja (saldo positivo × custo do cadastro dela): o custo unitário muda de
+            # loja para loja, e o estoque por loja × categoria (pedido do Fábio, 21/12) precisa dele.
+            # `negativo` à parte: o total da loja soma só o positivo (o negativo vai em
+            # `negativas`), e a categoria precisa da mesma conta para fechar com ele.
+            cod: {"saldo": c["saldo"] + c["negativo"], "vendeu": c["vendeu"], "venda": c["venda"],
+                  "custo": c["custo"], "negativo": c["negativo"]}
             for cod, c in p["lojas"].items() if c["saldo"] or c["negativo"] or c["vendeu"] or c["venda"]
         }
         if not por_loja:

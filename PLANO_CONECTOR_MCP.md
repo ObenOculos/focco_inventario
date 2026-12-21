@@ -240,6 +240,21 @@ a anon key do app é um JWT HS256.
   peças, R$ 1.964.633,69 a custo: idêntico ao cartão Focco do `estoque_grupo` na mesma hora.
 - `inventarios_recentes(vendedor?, limite?)`: banco do app; filtro por nome/código e aviso
   quando o vendedor não existe. No local os dados são a cópia velha (julho).
+- NO AR 21/12 (f7f9dfe + deploy da função).
+
+**21/12/2026, observações do Fábio (`Apenas_Para_Consulta/Observações_Fábio_21.12`):**
+- **Empresa 1 fora de todo estoque da Focco.** Ela não movimenta desde 24/09/2026 e é cópia da
+  migração (Erick: "tudo foi transferido para a loja 2"). Corte num lugar só, no gateway:
+  `focco.EMPRESAS_ESTOQUE = [2]`, padrão de `/estoque`, `/estoque-externo`, `/focco/pecas` e da
+  parte de estoque de `/focco/mes`. Faturamento e pedidos seguem nas duas. Panorama continua
+  podendo escolher a empresa (consulta). Total da Focco: 68.022 → **32.034 unid., R$ 879.322,44**
+  (cartão, por marca e por local batem).
+- `estoque_focco_por_marca × local` → consulta `estoque_focco_por_local`: depósito + mala de cada
+  um (nome), peças/unidades/custo, totais depósito/malas/geral, data da posição.
+- Óticas → `estoque_oticas_por_loja`: armações/sol/acessórios por loja, unidades e custo, total
+  e data; gateway passou a mandar `custo` e `negativo` por loja do produto. As 9 lojas fecham.
+- **Movimentação mensal das Óticas: NÃO feita.** A planilha do SSótica é só a foto do dia. Falta
+  achar relatório de movimentação no SSótica ou guardar uma foto por dia.
 - Armadilha: Supabase local sem resposta nas portas 544xx = Windows reservou a faixa
   (`excludedportrange`); `net stop winnat; net start winnat` como admin.
 

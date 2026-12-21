@@ -48,7 +48,9 @@ export function resumirEstoqueFocco(
   interno: Pick<EstoqueInterno, 'tipo' | 'empresa' | 'quantidade' | 'custo' | 'valor'>[],
   externo: Pick<EstoqueExterno, 'tipo' | 'quantidade' | 'custo' | 'valor' | 'terceiro_cod'>[]
 ) {
-  const porLoja = new Map<number, number>(LOJAS.map((l) => [l.codigo, 0]));
+  // Só a loja 2: a 1 é o sistema antigo (só consulta) e o gateway já não manda o saldo dela.
+  // Se um dia mandar, ela aparece como coluna própria (abaixo): a soma não esconde nada.
+  const porLoja = new Map<number, number>([[LOJA_PADRAO, 0]]);
   let custo = 0;
   // Preço de tabela do cadastro: a coluna "preço de venda" do resumo.
   let venda = 0;

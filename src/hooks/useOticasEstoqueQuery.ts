@@ -26,6 +26,10 @@ export interface SaldoNaLoja {
   vendeu: number;
   /** No período de `periodo_venda`; zero e sem sentido quando ele é nulo. */
   venda: number;
+  /** R$ a custo do saldo positivo nesta loja. Ausente em gateway anterior a 21/12/2026. */
+  custo?: number;
+  /** Soma dos cadastros com saldo negativo nesta loja (≤ 0), já dentro de `saldo`. Idem. */
+  negativo?: number;
 }
 
 export interface ProdutoOtica {

@@ -3,6 +3,7 @@ import { createMcpHandler, McpServer } from 'npm:@modelcontextprotocol/server@2.
 import { createClient, type SupabaseClient } from 'npm:@supabase/supabase-js@2';
 import { z } from 'zod';
 import {
+  focoPorLocal,
   focoPorMarca,
   pendenciasDoGrupo,
   resumoFocco,
@@ -362,6 +363,107 @@ async function estoqueFoccoPorMarca(token: string) {
   };
 }
 
+/**
+ * O estoque da Focco por marca e local (depósito e a mala de cada um), pedido do Fábio em
+ * 21/12/2026. Só a empresa 2: o gateway já corta a 1 (`focco.EMPRESAS_ESTOQUE`).
+ */
+async function estoqueFoccoPorLocal(token: string, marca: string | undefined) {
+  const [interno, externo] = await Promise.allSettled([
+    erp<{ dados: EstoqueInterno[] }>(token, 'estoque', { nivel: 'produto' }),
+    erp<{ dados: EstoqueExterno[] }>(token, 'estoque-externo', { nivel: 'produto' }),
+  ]);
+  registrarFalhas({ interno, externo });
+  const i = valor(interno);
+  const e = valor(externo);
+  if (!i || !e) throw new ErroFonte('estoque do Ciclone indisponível');
+  const alvo = marca?.trim().toUpperCase();
+  const linhas = focoPorLocal(i.dados, e.dados).filter((l) => !alvo || l.marca.toUpperCase().includes(alvo));
+  if (alvo && !linhas.length) {
+    return { titulo: 'Estoque da Focco por local', aviso: `Nenhuma marca encontrada para "${marca}".` };
+  }
+  const total = (f: (l: (typeof linhas)[number]) => boolean) => {
+    const sel = linhas.filter(f);
+    return {
+      unidades: sel.reduce((t, l) => t + l.unidades, 0),
+      custo: dinheiro(sel.reduce((t, l) => t + l.custo, 0)),
+    };
+  };
+  return {
+    titulo: 'Estoque da Focco por marca e local',
+    fonte: 'Ciclone (ERP da Focco), ao vivo, só a empresa 2',
+    data_da_posicao: agoraSP(),
+    colunas: ['local', 'código do responsável', 'marca', 'peças', 'unidades', 'custo'],
+    linhas: linhas.map((l) => [l.local, l.terceiro, l.marca, l.pecas, l.unidades, dinheiro(l.custo)]),
+    total_deposito: total((l) => l.terceiro === null),
+    total_malas: total((l) => l.terceiro !== null),
+    total_geral: total(() => true),
+    observacoes: [
+      'Só óculos (receituário e solar), como o cartão Focco: estojo, flanela e expositor ficam fora.',
+      'Empresa 1 do Ciclone (sistema antigo) fora: tudo foi transferido para a empresa 2.',
+      'Local = o depósito, ou o nome de quem está com a mercadoria. Além dos representantes, pode haver cliente com peça em demonstração ou consignação: o Ciclone guarda os dois no mesmo saldo.',
+      'Peça transferida do depósito para uma mala sai do depósito no mesmo lançamento: conta uma vez só no total geral.',
+      'Peças = referência + cor com saldo; unidades = quantidade. Peças não somam entre locais (a mesma peça pode estar em vários); por isso os totais trazem só unidades e custo.',
+      'Saldo negativo aparece como veio do ERP (saiu mais do que foi registrado como enviado).',
+    ],
+  };
+}
+
+/** "2026-12-21T07:45:10" (horário daqui, sem fuso) → "21/12/2026 07:45". */
+const dataHora = (iso: string) => iso.replace(/^(\d{4})-(\d\d)-(\d\d)T?(\d\d:\d\d)?.*$/, (_, a, m, d, h) => `${d}/${m}/${a}${h ? ` ${h}` : ''}`);
+
+/**
+ * O estoque atual de cada ótica por categoria (armações, óculos de sol, acessórios), pedido
+ * do Fábio em 21/12/2026. A categoria vem do grupo do cadastro, como na aba Óticas.
+ */
+async function estoqueOticasPorLoja(token: string, loja: string | undefined) {
+  const o = await erp<EstoqueOticas>(token, 'oticas-estoque');
+  const alvo = loja?.trim().toLowerCase();
+  const lojas = o.lojas.filter((l) => !alvo || l.nome.toLowerCase().includes(alvo) || l.codigo === alvo);
+  if (!lojas.length) {
+    return {
+      titulo: 'Estoque das óticas por loja',
+      aviso: `Nenhuma loja encontrada para "${loja}". Lojas: ${o.lojas.map((l) => l.nome).join(', ')}.`,
+    };
+  }
+  const grupos = [...new Set(o.grupos.map((g) => g.grupo))];
+  const porLoja = lojas.map((l) => {
+    const cat = grupos.map((g) => {
+      // Como o total da loja: só o saldo positivo; o negativo vai à parte, em `unidades_negativas`.
+      let unidades = 0;
+      let custo = 0;
+      for (const p of o.produtos) {
+        const s = p.lojas[l.codigo];
+        if (p.grupo !== g || !s) continue;
+        unidades += s.saldo - (s.negativo ?? 0);
+        custo += s.custo ?? 0;
+      }
+      return { categoria: g, unidades, custo: dinheiro(custo) };
+    });
+    return {
+      loja: l.nome,
+      data_da_posicao: dataHora(l.foto),
+      categorias: cat,
+      total: { unidades: l.unidades, custo: dinheiro(l.custo) },
+      ...(l.sem_custo ? { unidades_sem_custo_no_cadastro: l.sem_custo } : {}),
+      ...(l.negativas ? { unidades_negativas: -l.negativas } : {}),
+    };
+  });
+  return {
+    titulo: 'Estoque atual das óticas por loja e categoria',
+    fonte: 'SSótica (planilha "Posição atual" de cada loja, baixada todo dia às 7h45)',
+    consultado_em: agoraSP(),
+    lojas: porLoja,
+    observacoes: [
+      'Unidades = quantidade em estoque. Custo = saldo × custo do cadastro da loja.',
+      'Só produto ATIVO no SSótica: saldo em cadastro inativo não vem na planilha.',
+      'Unidades sem custo no cadastro (ou com custo absurdo, erro de digitação) contam nas unidades e ficam fora do custo.',
+      'Categoria vem do grupo do cadastro; lente é sob encomenda e não entra.',
+      'Unidades somam só saldo positivo; cadastro com saldo negativo (erro a corrigir no SSótica) vem à parte em unidades_negativas.',
+      'Movimentação mensal (saldo inicial, entradas, saídas, saldo final) ainda NÃO existe: a planilha é só a foto do dia.',
+    ],
+  };
+}
+
 const STATUS: Record<string, string> = {
   pendente: 'aguardando aprovação',
   revisao: 'em revisão',
@@ -525,6 +627,44 @@ function montarServidor(token: string, db: SupabaseClient) {
       annotations: { readOnlyHint: true, openWorldHint: false },
     },
     () => responderTool(() => estoqueFoccoPorMarca(token))
+  );
+
+  server.registerTool(
+    'estoque_focco_por_local',
+    {
+      title: 'Estoque da Focco por marca e local',
+      description:
+        'Estoque de hoje da Focco (óculos) por marca e por LOCAL: o depósito e a mala de cada ' +
+        'representante (com o nome de quem está com a mercadoria). Para cada marca e local: ' +
+        'peças, unidades e valor a custo; no fim, total do depósito, total das malas e total ' +
+        'geral, com a data da posição. Use para "onde está o estoque", "quanto tem na mala de X", ' +
+        '"quanto de OBEN está no depósito". Filtro opcional de marca (OBEN, POWER, CORE EYES). ' +
+        'Os totais já vêm calculados: repita e cite a fonte; não some nem estime. ' +
+        'Peça = produto distinto (referência + cor); unidade = quantidade.',
+      inputSchema: z.object({
+        marca: z.string().max(40).optional().describe('Marca (ou parte do nome), ex.: OBEN, POWER, CORE.'),
+      }),
+      annotations: { readOnlyHint: true, openWorldHint: false },
+    },
+    ({ marca }) => responderTool(() => estoqueFoccoPorLocal(token, marca))
+  );
+
+  server.registerTool(
+    'estoque_oticas_por_loja',
+    {
+      title: 'Estoque das óticas por loja e categoria',
+      description:
+        'Estoque atual de cada ótica (Óticas Luana e Excellence, dados do SSótica): para cada ' +
+        'loja, armações, óculos de sol e acessórios em linhas separadas, com unidades e valor a ' +
+        'custo, o total da loja e a data da posição. Filtro opcional pelo nome da loja. Use para ' +
+        '"quanto tem de armação na loja X", "estoque das óticas". Não tem movimentação mensal ' +
+        '(saldo inicial/entradas/saídas): diga que ainda não está disponível. Repita os números; não estime.',
+      inputSchema: z.object({
+        loja: z.string().max(60).optional().describe('Nome (ou parte) da loja.'),
+      }),
+      annotations: { readOnlyHint: true, openWorldHint: false },
+    },
+    ({ loja }) => responderTool(() => estoqueOticasPorLoja(token, loja))
   );
 
   server.registerTool(

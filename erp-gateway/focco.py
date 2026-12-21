@@ -30,6 +30,13 @@ DIAS_DE_VENDA = 30
 # óculos no saldo: somá-la aqui diria "tem" para peça que falta em quem vende.
 LOJA_QUE_VENDE = 2
 
+# Onde está o estoque da Focco: SÓ a empresa 2, depósito e malas. A 1 é o sistema antigo,
+# fica para consulta (extrato, Panorama com a empresa escolhida); tudo foi transferido para
+# a 2, mas o saldo da 1 ficou lá (~24 mil no depósito, 13 mil "em terceiro"), e somar as duas
+# contava a mesma mercadoria duas vezes. Decisão do Fábio e do Erick, 21/12/2026.
+# Faturamento e pedidos NÃO usam isto: continuam em `db.EMPRESAS_PADRAO`.
+EMPRESAS_ESTOQUE = [LOJA_QUE_VENDE]
+
 _FUNCOES = {"V": "Venda", "C": "Compra", "B": "Bonificação", "A": "Acerto de inventário",
             "M": "Demonstração", "G": "Consignação", "X": "Nota cancelada"}
 
@@ -102,7 +109,7 @@ GROUP BY 1, 2, 3
 
 
 def _montar_pecas(produto: str | None) -> tuple[dict[str, dict], dict[str, list]]:
-    params = {"empresas": list(db.EMPRESAS_PADRAO), "tipos": list(TIPOS_OCULOS),
+    params = {"empresas": list(EMPRESAS_ESTOQUE), "tipos": list(TIPOS_OCULOS),
               "produto": produto, "de": date.today() - timedelta(days=DIAS_DE_VENDA - 1)}
     pecas: dict[str, dict] = {}
     cores: dict[str, dict[str, dict]] = defaultdict(dict)

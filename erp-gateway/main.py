@@ -903,7 +903,7 @@ def entradas(
 @app.get("/estoque", dependencies=PROTEGIDO)
 def estoque(
     nivel: str = Query("modelo", pattern="^(modelo|produto)$"),
-    empresas: list[int] | None = Query(None, description="Padrão: EMPRESAS_PADRAO"),
+    empresas: list[int] | None = Query(None, description="Padrão: focco.EMPRESAS_ESTOQUE (só a 2)"),
     incluir_zerados: bool = Query(False, description="Cadastros sem saldo. Dobra a resposta."),
     marcas: list[str] | None = Query(None, description="Recorte; '' = sem categoria."),
     tipos: list[str] | None = Query(None),
@@ -935,7 +935,8 @@ def estoque(
     try:
         with _fila_erp("/estoque"):
             df = panorama.estoque_interno(
-                empresas=empresas,
+                # Sem empresa escolhida, o estoque é o da 2: ver `focco.EMPRESAS_ESTOQUE`.
+                empresas=empresas or focco.EMPRESAS_ESTOQUE,
                 incluir_zerados=incluir_zerados,
                 nivel=nivel,
                 marcas=marcas,
@@ -955,7 +956,7 @@ def estoque(
 @app.get("/estoque-externo", dependencies=PROTEGIDO)
 def estoque_externo(
     nivel: str = Query("categoria", pattern="^(categoria|produto)$"),
-    empresas: list[int] | None = Query(None, description="Padrão: EMPRESAS_PADRAO"),
+    empresas: list[int] | None = Query(None, description="Padrão: focco.EMPRESAS_ESTOQUE (só a 2)"),
     marcas: list[str] | None = Query(None, description="Recorte; '' = sem categoria."),
     tipos: list[str] | None = Query(None),
     subtipos: list[str] | None = Query(None),
@@ -980,7 +981,7 @@ def estoque_externo(
     try:
         with _fila_erp(f"/estoque-externo[{nivel}]"):
             df = panorama.estoque_terceiros(
-                empresas=empresas,
+                empresas=empresas or focco.EMPRESAS_ESTOQUE,
                 nivel=nivel,
                 marcas=marcas,
                 tipos=tipos,

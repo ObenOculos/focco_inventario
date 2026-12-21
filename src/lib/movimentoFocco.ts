@@ -29,7 +29,6 @@ export function emVenda(m: MarcaMesFocco): MarcaMesFocco {
 
 export const LUGARES: { lugar: LugarFocco; rotulo: string }[] = [
   { lugar: 'focco02', rotulo: 'na Focco 02' },
-  { lugar: 'focco01', rotulo: 'na Focco 01' },
   { lugar: 'malas', rotulo: 'nas malas' },
 ];
 

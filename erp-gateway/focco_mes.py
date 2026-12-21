@@ -41,7 +41,7 @@ from collections import defaultdict
 from datetime import date
 
 import db
-from focco import TIPOS_OCULOS, _consultar, _motivo, _texto
+from focco import EMPRESAS_ESTOQUE, TIPOS_OCULOS, _consultar, _motivo, _texto
 
 # Forma de faturar, pela descrição da operação. A ordem importa: a assistência também se
 # chama "... ASSISTÊNCIA BLOCO D. E", e "BLOCO 50" tem de vir antes de "BLOCO".
@@ -687,9 +687,12 @@ def mes_a_mes(de: date, ate: date, empresas: list[int] | None = None) -> dict:
     O saldo de fim de mês é refeito a partir do saldo de hoje, descontando o movimento
     posterior; por isso o kardex é lido de `de` até hoje, mesmo quando `ate` é anterior.
     """
+    # Venda e recebido nas duas empresas; ESTOQUE só na 2 (`focco.EMPRESAS_ESTOQUE`), a não ser
+    # que a empresa venha escolhida.
+    estoque_de = list(empresas or EMPRESAS_ESTOQUE)
     empresas = empresas or list(db.EMPRESAS_PADRAO)
     faturamento = _faturamento(empresas, de, ate)
-    estoque, liquido, marcas_mes = _estoque(empresas, de)
+    estoque, liquido, marcas_mes = _estoque(estoque_de, de)
     recebido: dict[str, float] = defaultdict(float)
     # Por representante do título: o gráfico segue o filtro de representante da tela.
     recebido_ven: dict[str, dict[int, float]] = defaultdict(lambda: defaultdict(float))
@@ -704,7 +707,7 @@ def mes_a_mes(de: date, ate: date, empresas: list[int] | None = None) -> dict:
     venda_fim: dict[str, dict[str, float]] = defaultdict(lambda: defaultdict(float))
     for (marca, emp, dep, terceiro, dep_valor, terceiro_valor, _negativo,
          dep_venda, terceiro_venda) in _consultar(_SQL_SALDO_HOJE, {
-            "empresas": empresas, "tipos": list(TIPOS_OCULOS)}):
+            "empresas": estoque_de, "tipos": list(TIPOS_OCULOS)}):
         lugar_fim[_texto(marca)][_lugar_deposito(emp)] += float(dep or 0)
         lugar_fim[_texto(marca)][LUGAR_MALAS] += float(terceiro or 0)
         valor_fim[_texto(marca)][_lugar_deposito(emp)] += float(dep_valor or 0)
@@ -713,7 +716,7 @@ def mes_a_mes(de: date, ate: date, empresas: list[int] | None = None) -> dict:
         venda_fim[_texto(marca)][LUGAR_MALAS] += float(terceiro_venda or 0)
     saldo_hoje = sum(sum(v.values()) for v in lugar_fim.values())
     # Hoje por marca: o líquido, e quanto dele é saldo negativo (produto a produto).
-    hoje_marcas = hoje_por_marca(empresas)
+    hoje_marcas = hoje_por_marca(estoque_de)
 
     saida = []
     saldo_final = saldo_hoje
@@ -791,7 +794,7 @@ def mes_a_mes(de: date, ate: date, empresas: list[int] | None = None) -> dict:
         "SELECT pgview_codigo, MAX(pgview_nome) FROM pg_view_relacionaclnforfun "
         "WHERE pgview_codigo = ANY(%(c)s) GROUP BY 1", {"c": codigos})} if codigos else {}
     return {"de": de.isoformat(), "ate": ate.isoformat(), "saldo_hoje": saldo_hoje,
-            "hoje_marcas": hoje_marcas, "idade": idade(empresas), "nomes_malas": {str(k): v for k, v in nomes.items()},
+            "hoje_marcas": hoje_marcas, "idade": idade(estoque_de), "nomes_malas": {str(k): v for k, v in nomes.items()},
             "meses": saida}
 
 
