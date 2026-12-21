@@ -231,6 +231,18 @@ a anon key do app é um JWT HS256.
 - Reaproveitar as chamadas ao gateway que a `erp-consulta` já faz, com os mesmos padrões e regras.
 - Revisar as descrições das consultas com perguntas reais do Fábio.
 
+**3 CONSULTAS NOVAS TESTADAS NO LOCAL em 21/12/2026 (sem commit, sem deploy).**
+- `faturamento_focco(de, ate)`: contas de `src/lib/faturamentoFocco.ts`. Nov/2026: venda
+  R$ 242.892,31, 2.678 unid., 110 docs; formas e representantes somam a venda. `ate` futuro vira
+  hoje; período invertido ou > 400 dias volta erro legível. Por representante o recebido é SÓ em
+  dinheiro (soma = `recebido.em_dinheiro`): o campo chama `recebido_em_dinheiro` por isso.
+- `estoque_focco_por_marca`: `focoPorMarca` em `resumoGrupo.ts`. Total 68.022 unid., 3.278
+  peças, R$ 1.964.633,69 a custo: idêntico ao cartão Focco do `estoque_grupo` na mesma hora.
+- `inventarios_recentes(vendedor?, limite?)`: banco do app; filtro por nome/código e aviso
+  quando o vendedor não existe. No local os dados são a cópia velha (julho).
+- Armadilha: Supabase local sem resposta nas portas 544xx = Windows reservou a faixa
+  (`excludedportrange`); `net stop winnat; net start winnat` como admin.
+
 ### Etapa 4: ligar no ChatGPT e testar com o Fábio
 - Deploy da função, que só ocorre com o pedido explícito do Erick.
 - O Fábio cria o conector (nome "OPTISTOCK", endereço acima, autenticação OAuth) e faz login.

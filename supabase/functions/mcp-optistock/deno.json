@@ -6,6 +6,7 @@
     "@/hooks/usePowerEstoqueQuery": "./so-tipos.ts",
     "@/hooks/useVendedoresQuery": "./so-tipos.ts",
     "@/hooks/useDashboardQuery": "./so-tipos.ts",
+    "@/hooks/useFoccoMesQuery": "./so-tipos.ts",
     "@/integrations/supabase/client": "./so-tipos.ts",
     "jszip": "./so-tipos.ts",
     "@/lib/centralEstoque": "../../../src/lib/centralEstoque.ts",
@@ -16,6 +17,8 @@
     "@/lib/pecasFocco": "../../../src/lib/pecasFocco.ts",
     "@/lib/estoqueOticas": "../../../src/lib/estoqueOticas.ts",
     "date-fns": "npm:date-fns@3",
-    "@/lib/resumoGrupo": "../../../src/lib/resumoGrupo.ts"
+    "@/lib/resumoGrupo": "../../../src/lib/resumoGrupo.ts",
+    "@/lib/faturamentoFocco": "../../../src/lib/faturamentoFocco.ts",
+    "zod": "npm:zod@4"
   }
 }

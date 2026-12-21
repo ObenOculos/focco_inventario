@@ -1,7 +1,9 @@
 import 'jsr:@supabase/functions-js/edge-runtime.d.ts';
 import { createMcpHandler, McpServer } from 'npm:@modelcontextprotocol/server@2.6.0';
 import { createClient, type SupabaseClient } from 'npm:@supabase/supabase-js@2';
+import { z } from 'zod';
 import {
+  focoPorMarca,
   pendenciasDoGrupo,
   resumoFocco,
   resumoOticas,
@@ -13,6 +15,17 @@ import type { PecaFocco } from '@/hooks/useFoccoPecasQuery';
 import type { EstoquePower } from '@/hooks/usePowerEstoqueQuery';
 import type { EstoqueOticas } from '@/hooks/useOticasEstoqueQuery';
 import type { somarContagens } from '@/lib/centralEstoque';
+import type { PeriodoFocco } from '@/hooks/useFoccoMesQuery';
+import {
+  FORMAS,
+  FORMAS_FORA,
+  faturada,
+  nomeCurto,
+  pctCusto,
+  porRepresentante,
+  somar,
+  somarRecebido,
+} from '@/lib/faturamentoFocco';
 
 /**
  * Edge Function: conector MCP do OPTISTOCK. O ChatGPT do Fábio consulta o app por aqui.
@@ -23,9 +36,10 @@ import type { somarContagens } from '@/lib/centralEstoque';
  *
  * Quem entra: só gerente. O token é o mesmo de um login no app (o servidor OAuth do
  * Supabase emite um JWT comum de usuário), então a checagem é a da `erp-consulta`:
- * `getUser` + `profiles.role = 'gerente'`. NÃO usa o `withSupabase` do `@supabase/server`
- * porque ele exige chave de assinatura assimétrica, e o projeto ainda assina em HS256
- * (o JWKS de produção vem vazio, conferido em 18/12/2026).
+ * `getUser` + `profiles.role = 'gerente'`. Foi escrito sem o `withSupabase` do
+ * `@supabase/server` porque ele exige chave assimétrica e o projeto assinava em HS256. Em
+ * 18/12/2026 a chave virou ES256 (o ChatGPT pede `openid`, e o ID token não sai com HS256);
+ * a HS256 ficou como chave anterior e NÃO pode ser revogada: a anon key do app é JWT HS256.
  *
  * Dados do ERP: chama a própria `erp-consulta` repassando o token do usuário. Assim o
  * segredo do gateway, os padrões das consultas e a regra de gerente continuam num lugar só.
@@ -214,8 +228,248 @@ async function estoqueGrupo(token: string, db: SupabaseClient) {
   });
 }
 
+/** Hoje no fuso da empresa, AAAA-MM-DD. O Deno roda em UTC: às 22h daqui já seria amanhã. */
+const hojeSP = () => new Date().toLocaleDateString('sv-SE', { timeZone: 'America/Sao_Paulo' });
+const agoraSP = () => new Date().toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo' });
+const dinheiro = (n: number) => Math.round(n * 100) / 100;
+
+/** O mesmo teto da tela de Faturamento: o gateway recusa mais que isso. */
+const MAX_DIAS = 400;
+
+class ErroPedido extends Error {}
+
+function conferirPeriodo(de: string, ate: string) {
+  const dias = (Date.parse(ate) - Date.parse(de)) / 86_400_000;
+  if (Number.isNaN(dias)) throw new ErroPedido('Datas inválidas: use AAAA-MM-DD.');
+  if (dias < 0) throw new ErroPedido("'de' é depois de 'ate'.");
+  if (dias > MAX_DIAS) throw new ErroPedido(`Período longo demais: no máximo ${MAX_DIAS} dias.`);
+}
+
+/**
+ * Faturamento da Focco, com as contas da tela Central › Focco › Faturamento
+ * (`src/lib/faturamentoFocco.ts`): entra a nota de venda não cancelada que gera
+ * financeiro; custo e unidades são dessas mesmas notas. Sem lista de clientes.
+ */
+async function faturamentoFocco(token: string, de: string, ate: string) {
+  conferirPeriodo(de, ate);
+  const d = await erp<PeriodoFocco>(token, 'focco-periodo', { de, ate });
+  const faturadas = d.notas.filter(faturada);
+  const soma = somar(faturadas);
+  const ativas = d.notas.filter((n) => !n[7]);
+  const linha = (rotulo: string, notas: typeof d.notas, motivo?: string) => {
+    const s = somar(notas);
+    return {
+      forma: rotulo,
+      ...(motivo ? { por_que_fica_fora: motivo } : {}),
+      venda: dinheiro(s.valor),
+      custo: dinheiro(s.custo),
+      unidades: s.pecas,
+      documentos: s.notas,
+    };
+  };
+  const dentro = FORMAS.map(({ forma, rotulo }) =>
+    linha(rotulo, ativas.filter((n) => n[6] === forma && n[8]))
+  ).filter((l) => l.documentos > 0);
+  const fora = [
+    ...FORMAS_FORA.map(({ forma, rotulo, motivo }) =>
+      linha(rotulo, ativas.filter((n) => n[6] === forma), motivo)
+    ),
+    linha('Canceladas', d.notas.filter((n) => n[7]), 'não aconteceram'),
+  ].filter((l) => l.documentos > 0);
+  const representantes = porRepresentante(d.notas, d.recebidos)
+    .sort((a, b) => b.valor - a.valor)
+    .map((r) => ({
+      codigo: r.codigo,
+      representante: nomeCurto(r.nome),
+      venda: dinheiro(r.valor),
+      custo: dinheiro(r.custo),
+      unidades: r.pecas,
+      documentos: r.notas,
+      // Só o dinheiro (a soma bate com `recebido.em_dinheiro`): com o nome genérico o
+      // ChatGPT comparava com o total que inclui as baixas sem dinheiro.
+      recebido_em_dinheiro: dinheiro(r.recebido),
+    }));
+  return {
+    titulo: 'Faturamento da Focco',
+    periodo: { de, ate },
+    fonte: 'Ciclone (ERP da Focco)',
+    consultado_em: agoraSP(),
+    venda: {
+      valor: dinheiro(soma.valor),
+      custo: dinheiro(soma.custo),
+      custo_pct_da_venda: pctCusto(soma),
+      unidades: soma.pecas,
+      documentos: soma.notas,
+      core_eyes: dinheiro(soma.core),
+      unidades_core_eyes: soma.pecasCore,
+    },
+    recebido: {
+      em_dinheiro: dinheiro(somarRecebido(d.recebidos.filter((r) => r[6]))),
+      baixado_sem_dinheiro: dinheiro(somarRecebido(d.recebidos.filter((r) => !r[6]))),
+    },
+    como_foi_faturado: dentro,
+    fora_da_venda: fora,
+    por_representante: representantes,
+    observacoes: [
+      'Venda = notas de venda que geram financeiro, sem canceladas (a conta da planilha Resumo Gerencial).',
+      'Core Eyes é parte da venda, não soma por fora.',
+      'Custo é o que a nota guardou no dia da venda.',
+      'Recebido é pelo representante do título: pode haver recebido sem venda no período. Por representante, só o recebido em dinheiro.',
+    ],
+  };
+}
+
+/** O estoque da Focco por marca, com as fontes do cartão da Geral (`focoPorMarca`). */
+async function estoqueFoccoPorMarca(token: string) {
+  const [interno, externo, pecas] = await Promise.allSettled([
+    erp<{ dados: EstoqueInterno[] }>(token, 'estoque', { nivel: 'modelo' }),
+    erp<{ dados: EstoqueExterno[] }>(token, 'estoque-externo', { nivel: 'categoria' }),
+    erp<{ pecas: PecaFocco[] }>(token, 'focco-pecas'),
+  ]);
+  registrarFalhas({ interno, externo, pecas });
+  const i = valor(interno);
+  const e = valor(externo);
+  if (!i || !e) throw new ErroFonte('estoque do Ciclone indisponível');
+  const marcas = focoPorMarca(i.dados, e.dados, valor(pecas)?.pecas);
+  const lojas = marcas[0]?.lojas.map((l) => l.rotulo) ?? [];
+  const soma = (f: (m: (typeof marcas)[number]) => number) => marcas.reduce((t, m) => t + f(m), 0);
+  return {
+    titulo: 'Estoque de hoje da Focco por marca',
+    fonte: 'Ciclone (ERP da Focco), ao vivo',
+    consultado_em: agoraSP(),
+    colunas: ['marca', 'peças', ...lojas.map((l) => `unidades ${l}`), 'unidades nas malas', 'unidades total', 'custo', 'preço de venda'],
+    linhas: marcas.map((m) => [
+      m.marca,
+      m.pecas,
+      ...m.lojas.map((l) => l.quantidade),
+      m.malas,
+      m.total,
+      dinheiro(m.custo),
+      dinheiro(m.venda),
+    ]),
+    total: {
+      pecas: valor(pecas) ? soma((m) => m.pecas ?? 0) : null,
+      unidades: soma((m) => m.total),
+      malas: soma((m) => m.malas),
+      custo: dinheiro(soma((m) => m.custo)),
+      venda: dinheiro(soma((m) => m.venda)),
+    },
+    observacoes: [
+      'Marca = coleção no Ciclone. Só óculos, como o cartão Focco do Estoque do grupo: o total bate com ele.',
+      'Peças = referência + cor com saldo; unidades = quantidade. Peças null = lista de peças fora do ar.',
+      'Custo e preço de venda pelo cadastro de hoje.',
+    ],
+  };
+}
+
+const STATUS: Record<string, string> = {
+  pendente: 'aguardando aprovação',
+  revisao: 'em revisão',
+  aprovado: 'aprovado',
+  baixado: 'baixado',
+};
+
+/** Últimos inventários (contagens de mala) do banco do app, com peças e unidades contadas. */
+async function inventariosRecentes(db: SupabaseClient, vendedor: string | undefined, limite: number) {
+  const { data: perfis, error: e1 } = await db
+    .from('profiles')
+    .select('codigo_vendedor, nome')
+    .eq('role', 'vendedor');
+  if (e1) throw new ErroFonte(e1.message);
+  const nomes = new Map((perfis ?? []).map((p) => [String(p.codigo_vendedor), String(p.nome)]));
+
+  let codigos: string[] | null = null;
+  if (vendedor?.trim()) {
+    const alvo = vendedor.trim().toLowerCase();
+    codigos = [...nomes.entries()]
+      .filter(([cod, nome]) => cod === alvo || nome.toLowerCase().includes(alvo))
+      .map(([cod]) => cod);
+    if (!codigos.length) {
+      return { titulo: 'Inventários', aviso: `Nenhum vendedor encontrado para "${vendedor}".` };
+    }
+  }
+
+  let q = db
+    .from('inventarios')
+    .select('id, codigo_vendedor, data_inventario, status')
+    .order('data_inventario', { ascending: false })
+    .limit(limite);
+  if (codigos) q = q.in('codigo_vendedor', codigos);
+  const { data: invs, error: e2 } = await q;
+  if (e2) throw new ErroFonte(e2.message);
+  const lista = invs ?? [];
+
+  // Somar as quantidades aqui: agregar no PostgREST exige uma opção que o projeto não liga.
+  const somas = new Map<string, { pecas: number; unidades: number }>();
+  const ids = lista.map((i) => i.id as string);
+  for (let inicio = 0; ids.length; inicio += LOTE) {
+    const { data, error } = await db
+      .from('itens_inventario')
+      .select('inventario_id, quantidade_fisica')
+      .in('inventario_id', ids)
+      .order('id')
+      .range(inicio, inicio + LOTE - 1);
+    if (error) throw new ErroFonte(error.message);
+    for (const it of data ?? []) {
+      const s = somas.get(it.inventario_id as string) ?? { pecas: 0, unidades: 0 };
+      s.pecas += 1;
+      s.unidades += Number(it.quantidade_fisica) || 0;
+      somas.set(it.inventario_id as string, s);
+    }
+    if (!data || data.length < LOTE) break;
+  }
+
+  return {
+    titulo: 'Inventários (contagens de mala) mais recentes',
+    fonte: 'banco do OPTISTOCK',
+    consultado_em: agoraSP(),
+    colunas: ['data', 'vendedor', 'código', 'situação', 'peças contadas', 'unidades contadas'],
+    linhas: lista.map((i) => {
+      const s = somas.get(i.id as string) ?? { pecas: 0, unidades: 0 };
+      return [
+        new Date(i.data_inventario as string).toLocaleDateString('pt-BR', {
+          timeZone: 'America/Sao_Paulo',
+        }),
+        nomes.get(String(i.codigo_vendedor)) ?? null,
+        i.codigo_vendedor,
+        STATUS[i.status as string] ?? i.status,
+        s.pecas,
+        s.unidades,
+      ];
+    }),
+    observacoes: [
+      'Peças = códigos distintos contados; unidades = quantidade.',
+      'Não traz a divergência contra o ERP: essa conta está na tela Conferência do app.',
+    ],
+  };
+}
+
+/** Erro de entrada ou de fonte vira resposta legível para a IA, não uma exceção crua. */
+async function responderTool(fazer: () => Promise<unknown>) {
+  try {
+    return { content: [{ type: 'text' as const, text: JSON.stringify(await fazer()) }] };
+  } catch (e) {
+    const fora = e instanceof ErroFonte;
+    console.error('mcp-optistock:', String(e));
+    return {
+      isError: true,
+      content: [
+        {
+          type: 'text' as const,
+          text: fora
+            ? `Fonte fora do ar ou com erro agora (${(e as Error).message}). Diga ao usuário que não conseguiu o dado; não estime.`
+            : e instanceof ErroPedido
+              ? (e as Error).message
+              : `Erro inesperado: ${String(e)}. Diga que não conseguiu o dado.`,
+        },
+      ],
+    };
+  }
+}
+
 function montarServidor(token: string, db: SupabaseClient) {
-  const server = new McpServer({ name: 'optistock', version: '0.2.0' });
+  const server = new McpServer({ name: 'optistock', version: '0.3.0' });
+  const data = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'AAAA-MM-DD');
 
   // A descrição é o que a IA lê para decidir quando chamar: vocabulário do negócio, e o
   // aviso de que o número já vem pronto.
@@ -234,10 +488,61 @@ function montarServidor(token: string, db: SupabaseClient) {
         'Peça = produto distinto; unidade = quantidade.',
       annotations: { readOnlyHint: true, openWorldHint: false },
     },
-    async () => {
-      const tabela = await estoqueGrupo(token, db);
-      return { content: [{ type: 'text', text: JSON.stringify(tabela) }] };
-    }
+    () => responderTool(() => estoqueGrupo(token, db))
+  );
+
+  server.registerTool(
+    'faturamento_focco',
+    {
+      title: 'Faturamento da Focco num período',
+      description:
+        'Faturamento da Focco (óculos) entre duas datas: venda, custo e % do custo, unidades ' +
+        'vendidas, documentos, quanto foi Core Eyes, quanto foi recebido, como foi faturado ' +
+        '(nota fiscal, bloco junto da nota, só bloco), o que fica fora da venda e o total por ' +
+        'representante. Use para "quanto vendeu/faturou", "margem", "quem mais vendeu". Para um ' +
+        'mês inteiro, de = dia 1 e ate = último dia (ou hoje, se for o mês corrente). Só Focco: ' +
+        'Power e Óticas não estão nesta consulta. Os totais já vêm calculados: repita, cite a ' +
+        'fonte e o período; não some nem estime. Período máximo de 400 dias.',
+      inputSchema: z.object({
+        de: data.describe('Primeiro dia, AAAA-MM-DD.'),
+        ate: data.describe('Último dia, AAAA-MM-DD (até hoje).'),
+      }),
+      annotations: { readOnlyHint: true, openWorldHint: false },
+    },
+    ({ de, ate }) => responderTool(() => faturamentoFocco(token, de, ate > hojeSP() ? hojeSP() : ate))
+  );
+
+  server.registerTool(
+    'estoque_focco_por_marca',
+    {
+      title: 'Estoque da Focco por marca',
+      description:
+        'Estoque de hoje da Focco (óculos) por marca (coleção): peças, unidades em cada loja, ' +
+        'nas malas e no total, valor a custo e a preço de venda, com o total geral (que bate ' +
+        'com o cartão Focco de estoque_grupo). Use para "quanto tenho da marca X", "qual marca tem mais estoque". ' +
+        'Os totais já vêm calculados: repita e cite a fonte; não some nem estime. ' +
+        'Peça = produto distinto (referência + cor); unidade = quantidade.',
+      annotations: { readOnlyHint: true, openWorldHint: false },
+    },
+    () => responderTool(() => estoqueFoccoPorMarca(token))
+  );
+
+  server.registerTool(
+    'inventarios_recentes',
+    {
+      title: 'Últimos inventários das malas',
+      description:
+        'Os inventários (contagens da mala dos representantes) mais recentes registrados no ' +
+        'OPTISTOCK: data, vendedor, situação (aguardando aprovação, em revisão, aprovado, ' +
+        'baixado), peças e unidades contadas. Filtre por vendedor (nome ou parte dele, ou o ' +
+        'código). Não traz a divergência contra o ERP. Repita os números; não estime.',
+      inputSchema: z.object({
+        vendedor: z.string().max(60).optional().describe('Nome (ou parte) ou código do vendedor.'),
+        limite: z.number().int().min(1).max(50).optional().describe('Quantos trazer (padrão 15).'),
+      }),
+      annotations: { readOnlyHint: true, openWorldHint: false },
+    },
+    ({ vendedor, limite }) => responderTool(() => inventariosRecentes(db, vendedor, limite ?? 15))
   );
 
   return server;

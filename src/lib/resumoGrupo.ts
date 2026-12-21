@@ -224,3 +224,56 @@ export function tabelaDoGrupo(
     ],
   };
 }
+
+/** Peças com saldo de uma referência: a lista vem por cor e tamanho, peça é referência + cor. */
+function pecasComSaldo(p: PecaFocco): number {
+  const porCor = new Map<string, number>();
+  for (const c of p.cores) porCor.set(c[0], (porCor.get(c[0]) ?? 0) + c[2] + c[3] + c[4]);
+  return [...porCor.values()].filter((q) => q > 0).length;
+}
+
+export interface MarcaFocco {
+  marca: string;
+  pecas: number | null;
+  lojas: { rotulo: string; quantidade: number }[];
+  malas: number;
+  total: number;
+  custo: number;
+  venda: number;
+}
+
+/**
+ * O estoque da Focco aberto por marca (coleção no Ciclone), com as MESMAS fontes e o mesmo
+ * filtro de óculos do cartão da Geral: cada marca passa por `resumirEstoqueFocco`, então a
+ * soma das marcas é o total do cartão. O "Saldo de hoje por marca" da aba Focco vem do kardex
+ * (`/focco/mes`), que leva mais de um minuto no ERP: rápido demais para o ChatGPT esperar.
+ */
+export function focoPorMarca(
+  interno: EstoqueInterno[],
+  externo: EstoqueExterno[],
+  pecas: PecaFocco[] | undefined
+): MarcaFocco[] {
+  const marcas = new Set([...interno, ...externo].map((l) => l.marca || 'Sem marca'));
+  const pecasPorMarca = new Map<string, number>();
+  for (const p of pecas ?? []) {
+    const m = p.marca || 'Sem marca';
+    pecasPorMarca.set(m, (pecasPorMarca.get(m) ?? 0) + pecasComSaldo(p));
+  }
+  return [...marcas]
+    .map((marca) => {
+      const daMarca = <T extends { marca: string }>(l: T) => (l.marca || 'Sem marca') === marca;
+      const e = resumirEstoqueFocco(interno.filter(daMarca), externo.filter(daMarca));
+      return {
+        marca,
+        pecas: pecas ? (pecasPorMarca.get(marca) ?? 0) : null,
+        lojas: e.lojas,
+        malas: e.malas,
+        total: e.total,
+        custo: e.custo,
+        venda: e.venda,
+      };
+    })
+    .filter((m) => m.total !== 0 || m.custo !== 0)
+    .sort((a, b) => b.total - a.total);
+}
+
