@@ -1,3 +1,4 @@
+import { SecaoRecolhivel } from '@/components/SecaoRecolhivel';
 import { useMemo, useState } from 'react';
 import { AlertTriangle, ChevronDown, ChevronRight } from 'lucide-react';
 import { Table, TableBody, TableCell, TableHeader, TableRow } from '@/components/ui/table';
@@ -54,35 +55,13 @@ interface Linha {
 type Campo = 'nome' | 'enviadas' | 'devolvidas' | 'ajuste' | 'vendidas' | 'naMala';
 
 export function RemessasPorRepresentante() {
-  const [aberta, setAberta] = useState(false);
   return (
-    <section aria-labelledby="remessas-rep" className="rounded-2xl border bg-card">
-      <button
-        type="button"
-        aria-expanded={aberta}
-        onClick={() => setAberta((v) => !v)}
-        className="flex w-full items-center justify-between gap-3 p-5 text-left"
-      >
-        <span>
-          <span id="remessas-rep" className="block text-lg font-semibold">
-            Remessas e retornos por representante
-          </span>
-          <span className="block text-sm text-muted-foreground">
-            O que foi para cada mala, o que voltou e o que foi vendido
-          </span>
-        </span>
-        {aberta ? (
-          <ChevronDown className="h-5 w-5 text-muted-foreground" aria-hidden="true" />
-        ) : (
-          <ChevronRight className="h-5 w-5 text-muted-foreground" aria-hidden="true" />
-        )}
-      </button>
-      {aberta && (
-        <div className="space-y-3 border-t p-5">
-          <Conteudo />
-        </div>
-      )}
-    </section>
+    <SecaoRecolhivel
+      titulo="Remessas e retornos por representante"
+      apoio="O que foi para cada mala, o que voltou e o que foi vendido"
+    >
+      <Conteudo />
+    </SecaoRecolhivel>
   );
 }
 

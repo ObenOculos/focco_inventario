@@ -44,6 +44,15 @@ export default {
           subtle: 'hsl(var(--destructive-subtle))',
           strong: 'hsl(var(--destructive-strong))',
         },
+        // Identidade das empresas do grupo (ver o bloco no index.css): faixa, barra e ponto.
+        empresa: {
+          focco: 'hsl(var(--empresa-focco))',
+          'focco-subtle': 'hsl(var(--empresa-focco-subtle))',
+          power: 'hsl(var(--empresa-power))',
+          'power-subtle': 'hsl(var(--empresa-power-subtle))',
+          oticas: 'hsl(var(--empresa-oticas))',
+          'oticas-subtle': 'hsl(var(--empresa-oticas-subtle))',
+        },
         success: {
           DEFAULT: 'hsl(var(--success))',
           foreground: 'hsl(var(--success-foreground))',

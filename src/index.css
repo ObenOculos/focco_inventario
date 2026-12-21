@@ -16,7 +16,9 @@
 @layer base {
   :root {
     /* ---- Superfícies e texto ---------------------------------------------------- */
-    --background: 220 14% 97%;
+    /* Fundo um degrau abaixo do cartão (95% × 100%), e não 97%: com 97% o cartão branco dava
+       1,07:1 contra a página e a tela lia como "tudo branco" (Erick, 21/12/2026). */
+    --background: 220 14% 95%;
     --foreground: 224 71% 4%;
 
     --card: 0 0% 100%;
@@ -29,13 +31,16 @@
     --secondary-foreground: 220 20% 16%;
 
     --muted: 220 14% 93%;
-    --muted-foreground: 220 9% 46%;
+    /* Texto secundário a ~7:1 no branco (era 46%, 4,8:1, e 4,5:1 sobre o fundo: no limite do
+       AA). Metade do texto da Visão geral é deste tom, então ele decide a leitura da tela. */
+    --muted-foreground: 220 12% 36%;
 
     --accent: 220 14% 92%;
     --accent-foreground: 224 71% 4%;
 
-    --border: 220 13% 91%;
-    --input: 220 13% 91%;
+    /* Traço visível (1,4:1 no branco; era 91%, 1,26:1, e a borda do cartão sumia). */
+    --border: 220 13% 86%;
+    --input: 220 13% 86%;
 
     /* Preenchimento do campo (input, textarea, select). Note que `--input` acima é o
        TRAÇO do campo, não o fundo — os dois andam juntos e por isso moram lado a lado.
@@ -89,6 +94,23 @@
     --destructive-subtle: 0 86% 97%;
     --destructive-strong: 0 70% 36%;
 
+    /* ---- Empresas do grupo ---------------------------------------------------------
+       Cor de IDENTIDADE, não de estado: Focco azul (a primária), Power ameixa, Óticas
+       ocre. Servem para o olho achar a empresa antes de ler — faixa do cartão, barra,
+       ponto de legenda. Nunca para texto, e sempre com o nome escrito ao lado.
+
+       Escolhidas pelo validador de paleta (21/12/2026): as três se separam para
+       daltônicos (ΔE ≥ 13), ficam ≥ 3:1 no branco e a ≥ 15 de distância de success,
+       warning, info e destructive — empresa pintada de verde ou âmbar diria "a Power
+       está bem/mal". Azul + violeta e verde-água foram descartados por isso.
+       `-subtle` é o fundo claro do selo da empresa.                                  */
+    --empresa-focco: 221 83% 53%;
+    --empresa-focco-subtle: 221 83% 96%;
+    --empresa-power: 330 54% 43%;
+    --empresa-power-subtle: 330 54% 96%;
+    --empresa-oticas: 36 80% 36%;
+    --empresa-oticas-subtle: 36 80% 95%;
+
     /* ---- Menu lateral ------------------------------------------------------------
        O menu ACOMPANHA o tema da página: claro no tema claro, grafite no escuro. Ele é
        um painel flutuante sobre o fundo, separado por borda e sombra — não por cor.
@@ -102,9 +124,9 @@
        com o próprio fundo e esvaziaria o significado do azul nas demais telas.         */
     --sidebar: 0 0% 100%;
     --sidebar-foreground: 224 71% 4%;
-    --sidebar-muted: 220 9% 46%;
+    --sidebar-muted: 220 12% 36%;
     --sidebar-accent: 220 14% 92%;
-    --sidebar-border: 220 13% 91%;
+    --sidebar-border: 220 13% 86%;
     --sidebar-active: 221 83% 53%;
     --sidebar-active-foreground: 210 40% 98%;
 
@@ -201,6 +223,13 @@
     --destructive-foreground: 210 40% 98%;
     --destructive-subtle: 0 63% 14%;
     --destructive-strong: 0 91% 78%;
+
+    --empresa-focco: 217 91% 60%;
+    --empresa-focco-subtle: 217 50% 15%;
+    --empresa-power: 330 60% 62%;
+    --empresa-power-subtle: 330 40% 15%;
+    --empresa-oticas: 36 75% 52%;
+    --empresa-oticas-subtle: 36 50% 14%;
 
     --shadow-2xs: 0 1px 2px 0 rgba(0, 0, 0, 0.2);
     --shadow-xs: 0 1px 3px 0 rgba(0, 0, 0, 0.25);

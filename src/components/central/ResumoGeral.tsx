@@ -1,6 +1,6 @@
 import { useMemo, type ReactNode } from 'react';
 import { useContextoDaTela } from '@/contexts/ChatGestorContext';
-import { AlertTriangle, ChevronRight } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, ChevronRight } from 'lucide-react';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Pendencia } from '@/components/central/estoqueGrupoUi';
 import {
@@ -103,40 +103,10 @@ export function ResumoGeral({
     observacoes: tabela.observacoes,
   });
 
+  // "Precisa de você" vem primeiro (Erick, 21/12/2026): é o que pede ação, e no fim da página
+  // ficava abaixo da dobra.
   return (
     <>
-      <FaixaDoGrupo
-        partes={[
-          { nome: 'Focco', resumo: focco, falhou: focoFalhou },
-          { nome: 'Power', resumo: lentes, falhou: power.isError },
-          { nome: 'Óticas', resumo: lojas, falhou: oticas.isError },
-        ]}
-      />
-
-      <div className="grid gap-3 md:grid-cols-3">
-        <Cartao
-          nome="Focco"
-          apoio="Óculos nas lojas e nas malas"
-          resumo={focco}
-          falhou={focoFalhou}
-          onClick={() => onAbrir('focco')}
-        />
-        <Cartao
-          nome="Power"
-          apoio="Lentes no estoque"
-          resumo={lentes}
-          falhou={power.isError}
-          onClick={() => onAbrir('power')}
-        />
-        <Cartao
-          nome="Óticas"
-          apoio="Produtos nas lojas"
-          resumo={lojas}
-          falhou={oticas.isError}
-          onClick={() => onAbrir('oticas')}
-        />
-      </div>
-
       <section aria-labelledby="precisa-grupo" className="space-y-3">
         <h2 id="precisa-grupo" className="text-lg font-semibold">
           Precisa de você
@@ -172,21 +142,66 @@ export function ResumoGeral({
           />
         </div>
       </section>
+
+      <FaixaDoGrupo
+        partes={[
+          { nome: 'Focco', empresa: 'focco', resumo: focco, falhou: focoFalhou },
+          { nome: 'Power', empresa: 'power', resumo: lentes, falhou: power.isError },
+          { nome: 'Óticas', empresa: 'oticas', resumo: lojas, falhou: oticas.isError },
+        ]}
+      />
+
+      <div className="grid gap-3 md:grid-cols-3">
+        <Cartao
+          nome="Focco"
+          empresa="focco"
+          apoio="Óculos nas lojas e nas malas"
+          resumo={focco}
+          falhou={focoFalhou}
+          onClick={() => onAbrir('focco')}
+        />
+        <Cartao
+          nome="Power"
+          empresa="power"
+          apoio="Lentes no estoque"
+          resumo={lentes}
+          falhou={power.isError}
+          onClick={() => onAbrir('power')}
+        />
+        <Cartao
+          nome="Óticas"
+          empresa="oticas"
+          apoio="Produtos nas lojas"
+          resumo={lojas}
+          falhou={oticas.isError}
+          onClick={() => onAbrir('oticas')}
+        />
+      </div>
+
     </>
   );
 }
 
 /**
- * Tons de uma cor só: as empresas não são estados, e verde/amarelo/vermelho aqui diriam
- * "a Power está mal". A legenda diz qual é qual.
+ * A cor de cada empresa (tokens `empresa-*`, ver o index.css). Até 21/12/2026 eram três tons
+ * do mesmo azul, e o das Óticas quase sumia no branco: a barra e a legenda não diziam qual era
+ * qual. As cores novas não são de estado — verde/âmbar/vermelho diriam "a Power está mal".
+ * Classes escritas inteiras de propósito: o Tailwind não enxerga classe montada.
  */
-const TOM_PARTE = ['bg-primary', 'bg-primary/60', 'bg-primary/30'];
+const COR: Record<Empresa, { solida: string }> = {
+  focco: { solida: 'bg-empresa-focco' },
+  power: { solida: 'bg-empresa-power' },
+  oticas: { solida: 'bg-empresa-oticas' },
+};
 
-function FaixaDoGrupo({
-  partes,
-}: {
-  partes: { nome: string; resumo: Resumo | null; falhou: boolean }[];
-}) {
+interface Parte {
+  nome: string;
+  empresa: Empresa;
+  resumo: Resumo | null;
+  falhou: boolean;
+}
+
+function FaixaDoGrupo({ partes }: { partes: Parte[] }) {
   const carregando = partes.some((p) => !p.resumo && !p.falhou);
   if (carregando) {
     return <Skeleton className="h-36 rounded-2xl" />;
@@ -219,11 +234,11 @@ function FaixaDoGrupo({
           role="img"
           aria-label={descricao}
         >
-          {partes.map((p, i) =>
+          {partes.map((p) =>
             p.resumo ? (
               <span
                 key={p.nome}
-                className={TOM_PARTE[i]}
+                className={COR[p.empresa].solida}
                 style={{ width: `${(p.resumo.custo / total) * 100}%` }}
               />
             ) : null
@@ -243,16 +258,24 @@ function duracao(dias: number) {
   return `${Math.round(dias / 365)} anos`;
 }
 
-function DaPara({ resumo }: { resumo: Resumo }) {
+/** Quanto o estoque dura no ritmo de venda do período; `null` quando a fonte não diz a venda. */
+function quantoDura(resumo: Resumo): string | null {
   if (resumo.vendeu === null) return null;
-  if (resumo.vendeu <= 0) {
-    return <p className="text-sm text-muted-foreground">Sem venda no período</p>;
-  }
-  const dias = Math.round(resumo.quantidade / (resumo.vendeu / resumo.diasDeVenda));
+  if (resumo.vendeu <= 0) return 'Sem venda';
+  return duracao(Math.round(resumo.quantidade / (resumo.vendeu / resumo.diasDeVenda)));
+}
+
+/**
+ * Um dado do cartão: rótulo pequeno em cima, valor forte embaixo. Antes era uma frase ("1.375
+ * peças · A custo R$ 879 mil · Dá para 19 meses de venda") e o olho tinha de ler tudo para
+ * achar o número (Erick, 21/12/2026: "bater o olho e já entender").
+ */
+function Dado({ rotulo, valor }: { rotulo: string; valor: ReactNode }) {
   return (
-    <p className="text-sm text-muted-foreground">
-      Dá para <b className="tabular-nums text-foreground">{duracao(dias)}</b> de venda
-    </p>
+    <span className="flex min-w-0 flex-col">
+      <span className="truncate text-xs font-medium text-muted-foreground">{rotulo}</span>
+      <span className="truncate text-lg font-bold tabular-nums leading-tight">{valor}</span>
+    </span>
   );
 }
 
@@ -282,12 +305,14 @@ function Atualizado({ fonte }: { fonte: Fonte }) {
 
 function Cartao({
   nome,
+  empresa,
   apoio,
   resumo,
   falhou,
   onClick,
 }: {
   nome: string;
+  empresa: Empresa;
   apoio: string;
   resumo: Resumo | null;
   falhou: boolean;
@@ -295,41 +320,43 @@ function Cartao({
 }) {
   let corpo: ReactNode;
   if (resumo) {
+    const dura = quantoDura(resumo);
     corpo = (
       <>
-        <p className="text-4xl font-extrabold tabular-nums tracking-tight">
+        <span className="block text-4xl font-extrabold tabular-nums tracking-tight">
           {fmt(resumo.quantidade)}
-          <span className="ml-2 text-base font-normal text-muted-foreground">{resumo.unidade}</span>
-        </p>
-        <p className="text-sm text-muted-foreground">
-          {resumo.pecas !== null && (
-            <>
-              <b className="tabular-nums text-foreground">{fmt(resumo.pecas)}</b> peças ·{' '}
-            </>
-          )}
-          A custo <b className="tabular-nums text-foreground">{fmtReais(resumo.custo)}</b>
-        </p>
-        <DaPara resumo={resumo} />
-        <div className="mt-auto flex flex-wrap gap-x-4 gap-y-1 border-t pt-3 text-sm">
-          <span className="text-muted-foreground">
-            Vendeu em {resumo.diasDeVenda} dias{' '}
-            {resumo.vendeu === null ? (
-              '—'
-            ) : (
-              <b className="tabular-nums text-foreground">{fmt(resumo.vendeu)}</b>
-            )}
-          </span>
+          <span className="ml-2 text-base font-medium text-muted-foreground">{resumo.unidade}</span>
+        </span>
+        {/* Os quatro dados sempre no mesmo lugar nos três cartões, com "—" no que a fonte não
+            informa: com a Power sem peças, os outros escorregavam e o olho perdia a posição. */}
+        <span className="grid grid-cols-2 gap-x-4 gap-y-3 border-t pt-3">
+          <Dado rotulo="A custo" valor={fmtReais(resumo.custo)} />
+          <Dado rotulo="Peças" valor={resumo.pecas === null ? '—' : fmt(resumo.pecas)} />
+          <Dado
+            rotulo={`Vendeu em ${resumo.diasDeVenda} dias`}
+            valor={resumo.vendeu === null ? '—' : fmt(resumo.vendeu)}
+          />
+          <Dado rotulo="Dura, nesse ritmo" valor={dura ?? '—'} />
+        </span>
+        <span className="mt-auto flex flex-wrap items-center justify-between gap-2 pt-1">
           {resumo.falta === null ? (
-            <Skeleton className="h-5 w-24" />
+            <Skeleton className="h-7 w-32" />
           ) : resumo.falta > 0 ? (
-            <span className="font-semibold text-destructive-strong">
-              Falta em <span className="tabular-nums">{fmt(resumo.falta)}</span> {resumo.faltaDe}
+            <span className="inline-flex items-center gap-1.5 rounded-lg bg-destructive-subtle px-2.5 py-1 text-sm font-semibold text-destructive-strong">
+              <AlertTriangle className="h-4 w-4" aria-hidden="true" />
+              {/* Num span só: solto, cada pedaço vira item do flex e ganha o `gap` no meio. */}
+              <span className="tabular-nums">
+                Falta em {fmt(resumo.falta)} {resumo.faltaDe}
+              </span>
             </span>
           ) : (
-            <span className="font-semibold text-success-strong">Nada faltando</span>
+            <span className="inline-flex items-center gap-1.5 rounded-lg bg-success-subtle px-2.5 py-1 text-sm font-semibold text-success-strong">
+              <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
+              Nada faltando
+            </span>
           )}
-        </div>
-        {resumo.fonte && <Atualizado fonte={resumo.fonte} />}
+          {resumo.fonte && <Atualizado fonte={resumo.fonte} />}
+        </span>
       </>
     );
   } else if (falhou) {
@@ -354,11 +381,13 @@ function Cartao({
       type="button"
       onClick={onClick}
       aria-label={`Abrir ${nome}`}
-      className="flex min-h-48 flex-col gap-2 rounded-2xl border bg-card p-5 text-left transition-shadow hover:shadow-md"
+      className="relative flex min-h-48 flex-col gap-3 overflow-hidden rounded-2xl border bg-card p-5 pt-6 text-left shadow-xs transition-shadow hover:shadow-md"
     >
+      {/* A faixa da empresa: o olho acha a Power pela cor antes de ler o nome. */}
+      <span className={`absolute inset-x-0 top-0 h-1.5 ${COR[empresa].solida}`} aria-hidden="true" />
       <span className="flex w-full items-center justify-between">
         <span>
-          <span className="block text-lg font-semibold">{nome}</span>
+          <span className="block text-lg font-bold">{nome}</span>
           <span className="block text-xs text-muted-foreground">{apoio}</span>
         </span>
         <ChevronRight className="h-5 w-5 text-muted-foreground" aria-hidden="true" />
@@ -377,7 +406,7 @@ function TabelaDoGrupo({
   total,
   pct,
 }: {
-  partes: { nome: string; resumo: Resumo | null; falhou: boolean }[];
+  partes: Parte[];
   total: number;
   pct: (custo: number) => number;
 }) {
@@ -400,11 +429,11 @@ function TabelaDoGrupo({
           </tr>
         </thead>
         <tbody>
-          {partes.map((p, i) => (
+          {partes.map((p) => (
             <tr key={p.nome} className="border-t border-border/60">
-              <td className="px-4 py-2.5 font-medium">
+              <td className="px-4 py-2.5 font-semibold">
                 <span className="flex items-center gap-2">
-                  <span className={`h-2.5 w-2.5 rounded-sm ${TOM_PARTE[i]}`} aria-hidden="true" />
+                  <span className={`h-3 w-3 rounded-sm ${COR[p.empresa].solida}`} aria-hidden="true" />
                   {p.nome}
                 </span>
               </td>
@@ -412,7 +441,7 @@ function TabelaDoGrupo({
                 <>
                   <td className={celula}>{ou(p.resumo.pecas, fmt)}</td>
                   <td className={celula}>{fmt(p.resumo.quantidade)}</td>
-                  <td className={`${celula} border-l`}>{fmtReais(p.resumo.custo)}</td>
+                  <td className={`${celula} border-l font-semibold`}>{fmtReais(p.resumo.custo)}</td>
                   <td className={celula}>{ou(p.resumo.venda, fmtReais)}</td>
                   <td className={`${celula} px-4`}>{pct(p.resumo.custo)}%</td>
                 </>

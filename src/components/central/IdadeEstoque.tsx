@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Info } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Segmentado } from '@/components/comparativo/Segmentado';
+import { SeletorMarcas } from '@/components/SeletorMarcas';
 import {
   Select,
   SelectContent,
@@ -30,7 +31,6 @@ import { reais } from '@/lib/faturamentoFocco';
  */
 
 const SEM_COMPRA = 'sem_compra';
-const TODOS = 'todos';
 
 /** Índices [de, até] na lista de anos, do mais antigo ao mais novo ("sem compra" é o 0). */
 type Intervalo = [number, number];
@@ -75,7 +75,8 @@ export function IdadeEstoque() {
   const consulta = useFoccoMesQuery();
   const [explicar, setExplicar] = useState(false);
   const [escolhido, setEscolhido] = useState<Intervalo | null>(null);
-  const [marca, setMarca] = useState<string>(TODOS);
+  // Vazio = todas.
+  const [marcas, setMarcas] = useState<string[]>([]);
   const idade = consulta.data?.idade;
   if (!idade?.length) return null;
 
@@ -101,15 +102,14 @@ export function IdadeEstoque() {
 
   const pesoMarca = new Map<string, number>();
   for (const x of idade) pesoMarca.set(x.marca, (pesoMarca.get(x.marca) ?? 0) + x.unidades);
-  const opcoesMarca = [
-    { valor: TODOS, rotulo: 'Todas' },
-    ...[...pesoMarca.entries()].sort((a, b) => b[1] - a[1]).map(([m]) => ({ valor: m, rotulo: m })),
-  ];
+  const opcoesMarca = [...pesoMarca.entries()]
+    .sort((a, b) => b[1] - a[1])
+    .map(([m, total]) => ({ valor: m, total }));
 
   // Uma linha por ano, mais nova primeiro; "sem compra" por último.
   const porAno = new Map<string, Soma>();
   for (const x of idade) {
-    if (!noIntervalo.has(x.ano) || (marca !== TODOS && x.marca !== marca)) continue;
+    if (!noIntervalo.has(x.ano) || (marcas.length > 0 && !marcas.includes(x.marca))) continue;
     porAno.set(
       x.ano,
       somar(porAno.get(x.ano) ?? ZERO, {
@@ -126,7 +126,7 @@ export function IdadeEstoque() {
   // O % é das unidades do estoque inteiro: com filtro, ele diz quanto aquele recorte pesa.
   const estoqueTodo = idade.reduce((t, x) => t + x.unidades, 0);
   const pct = (n: number) => (estoqueTodo ? `${Math.round((100 * n) / estoqueTodo)}%` : '—');
-  const filtrado = atalho !== 'tudo' || marca !== TODOS;
+  const filtrado = atalho !== 'tudo' || marcas.length > 0;
   const celula = 'px-3 py-2.5 text-right tabular-nums';
 
   const temComprado = idade.some((x) => x.comprado !== undefined);
@@ -198,17 +198,20 @@ export function IdadeEstoque() {
             </SelectTrigger>
             <SelectContent>{opcoes}</SelectContent>
           </Select>
+          <SeletorMarcas
+            opcoes={opcoesMarca}
+            marcas={marcas}
+            onMarcas={setMarcas}
+            formatarTotal={fmt}
+          />
         </div>
-      </div>
-      <div className="flex flex-wrap items-center gap-2">
-        <Segmentado<string> nome="Marca" opcoes={opcoesMarca} valor={marca} onValor={setMarca} />
         {filtrado && (
           <Button
             variant="ghost"
             size="sm"
             onClick={() => {
               setEscolhido(null);
-              setMarca(TODOS);
+              setMarcas([]);
             }}
           >
             Limpar filtros

@@ -19,6 +19,7 @@ import { usePerguntasDasMalas } from '@/hooks/usePerguntasDasMalas';
 import { PecasFocco } from '@/components/central/PecasFocco';
 import { Pendencia } from '@/components/central/estoqueGrupoUi';
 import { Segmentado } from '@/components/comparativo/Segmentado';
+import { SecaoRecolhivel } from '@/components/SecaoRecolhivel';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
@@ -556,46 +557,6 @@ function FoccoMalas() {
         )}
       </section>
 
-      {/* Só ocupa a tela quando há o que perguntar. */}
-      {perguntas.malas.length > 0 && (
-        <section aria-labelledby="perguntas" className="space-y-3">
-          <h2 id="perguntas" className="text-lg font-semibold">
-            Perguntas para os representantes
-          </h2>
-          <div className="space-y-2.5">
-            {perguntas.malas.map((p) => {
-              const v = vendedores.data?.find((x) => x.codigo_vendedor === p.codigo);
-              return (
-                <PerguntaRepresentante
-                  key={p.codigo}
-                  nome={v?.nome ?? `Vendedor ${p.codigo}`}
-                  inativo={v?.ativo === false}
-                  telefone={v?.telefone ?? null}
-                  perguntas={p.perguntas}
-                  acao={
-                    <Button
-                      variant="outline"
-                      onClick={() =>
-                        navigate(
-                          `/central/mala/${p.codigo}?aba=conferir&inventario=${p.inventario}`
-                        )
-                      }
-                    >
-                      Ver peças
-                    </Button>
-                  }
-                />
-              );
-            })}
-          </div>
-        </section>
-      )}
-      {perguntas.falhou && (
-        <p className="text-sm text-muted-foreground">
-          Não foi possível conferir todas as malas agora; pode faltar alguma pergunta.
-        </p>
-      )}
-
       {/* 2 · Malas */}
       <section aria-labelledby="malas" className="space-y-3 rounded-2xl border bg-card p-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -646,6 +607,49 @@ function FoccoMalas() {
           </div>
         )}
       </section>
+
+      {/* Abaixo das malas (Erick, 21/12/2026): é detalhe de uma mala, não o que se vê primeiro.
+          Só ocupa a tela quando há o que perguntar. */}
+      {perguntas.malas.length > 0 && (
+        // Fechada de início (Erick, 21/12/2026): a lista empurrava as malas para baixo da dobra.
+        <SecaoRecolhivel
+          titulo="Perguntas para os representantes"
+          apoio="O que não bate em cada mala, com a pergunta pronta para o WhatsApp"
+          contagem={perguntas.malas.length}
+        >
+          <div className="space-y-2.5">
+            {perguntas.malas.map((p) => {
+              const v = vendedores.data?.find((x) => x.codigo_vendedor === p.codigo);
+              return (
+                <PerguntaRepresentante
+                  key={p.codigo}
+                  nome={v?.nome ?? `Vendedor ${p.codigo}`}
+                  inativo={v?.ativo === false}
+                  telefone={v?.telefone ?? null}
+                  perguntas={p.perguntas}
+                  acao={
+                    <Button
+                      variant="outline"
+                      onClick={() =>
+                        navigate(
+                          `/central/mala/${p.codigo}?aba=conferir&inventario=${p.inventario}`
+                        )
+                      }
+                    >
+                      Ver peças
+                    </Button>
+                  }
+                />
+              );
+            })}
+          </div>
+        </SecaoRecolhivel>
+      )}
+      {perguntas.falhou && (
+        <p className="text-sm text-muted-foreground">
+          Não foi possível conferir todas as malas agora; pode faltar alguma pergunta.
+        </p>
+      )}
 
       {/* 3 · Todas as contagens, da mais nova para a mais antiga */}
       <RemessasPorRepresentante />

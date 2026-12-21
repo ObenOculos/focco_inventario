@@ -17,11 +17,11 @@ import {
 } from '@/hooks/useFoccoMesQuery';
 import { fmt } from '@/lib/formatoEstoque';
 import { Segmentado } from '@/components/comparativo/Segmentado';
+import { SeletorMarcas } from '@/components/SeletorMarcas';
 import type { MarcaMesFocco } from '@/hooks/useFoccoMesQuery';
 import { emReais, emVenda, somaDe, totalDe } from '@/lib/movimentoFocco';
 import { ExtratoEstoque } from './ExtratoEstoque';
 
-const TODAS = 'todas';
 
 /**
  * Entradas e saídas de óculos da Focco num intervalo de meses (o faturamento mora em
@@ -280,21 +280,19 @@ function EstoqueDoMes({
       </SelectItem>
     ));
   const [explicar, setExplicar] = useState(false);
-  // A marca é filtro (Erick, 14/12/2026): unidades e R$ ficam em colunas fixas.
-  const [marca, setMarca] = useState<string>(TODAS);
+  // A marca é filtro (Erick, 14/12/2026): unidades e R$ ficam em colunas fixas. Mais de uma
+  // de cada vez, junto dos outros filtros (Erick, 21/12/2026). Vazio = todas.
+  const [marcas, setMarcas] = useState<string[]>([]);
   const temMarcas = !!mes.marcas?.length;
   const entrou = mes.entradas.reduce((s, m) => s + m.pecas, 0);
   const saiu = mes.saidas.reduce((s, m) => s + m.pecas, 0);
 
   const todas = mes.marcas ?? [];
-  const recorte = marca === TODAS ? todas : todas.filter((m) => m.marca === marca);
-  const opcoesMarca = [
-    { valor: TODAS, rotulo: 'Todas' },
-    // A maior primeiro: é a que pesa na conta.
-    ...[...todas]
-      .sort((a, b) => somaDe(b.fim) - somaDe(a.fim))
-      .map((m) => ({ valor: m.marca, rotulo: m.marca })),
-  ];
+  const recorte = marcas.length ? todas.filter((m) => marcas.includes(m.marca)) : todas;
+  // A maior primeiro: é a que pesa na conta.
+  const opcoesMarca = [...todas]
+    .sort((a, b) => somaDe(b.fim) - somaDe(a.fim))
+    .map((m) => ({ valor: m.marca }));
 
   return (
     <section
@@ -348,6 +346,9 @@ function EstoqueDoMes({
             </SelectTrigger>
             <SelectContent>{opcoes}</SelectContent>
           </Select>
+          {temMarcas && (
+            <SeletorMarcas opcoes={opcoesMarca} marcas={marcas} onMarcas={setMarcas} />
+          )}
         </div>
       </div>
 
@@ -367,12 +368,6 @@ function EstoqueDoMes({
               </>
             )}
           </p>
-        </div>
-      )}
-
-      {temMarcas && (
-        <div className="flex flex-wrap items-center justify-between gap-2 border-t pt-4">
-          <Segmentado<string> nome="Marca" opcoes={opcoesMarca} valor={marca} onValor={setMarca} />
         </div>
       )}
 

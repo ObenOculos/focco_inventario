@@ -12,16 +12,9 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
-import {
-  DropdownMenu,
-  DropdownMenuCheckboxItem,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from '@/components/ui/dropdown-menu';
 import { SearchFilter } from '@/components/SearchFilter';
-import { ChevronDown, X } from 'lucide-react';
+import { SeletorMarcas } from '@/components/SeletorMarcas';
+import { X } from 'lucide-react';
 import {
   ESCOPOS_BUSCA,
   FILTROS_PEDIDOS_INICIAIS,
@@ -31,7 +24,6 @@ import {
   temRefino,
   type EscopoBusca,
   type FiltrosPedidos,
-  type OpcaoFiltro,
   type PedidoIndexado,
 } from '@/lib/filtrosPedidosErp';
 import { VISOES, type Visao } from '@/lib/colunasPedidosErp';
@@ -124,76 +116,6 @@ function SeletorDimensao({
         ))}
       </SelectContent>
     </Select>
-  );
-}
-
-/**
- * Marca é multi-seleção: conferir OBEN e POWER juntas é pergunta corriqueira, e um `Select`
- * de valor único não responde.
- *
- * Aparece sempre que o resultado tem alguma marca — inclusive com uma só. Havia aqui uma
- * guarda que o escondia nesse caso (a mesma ideia dos seletores de dimensão, que somem
- * quando não há escolha a fazer), e ela estava errada para marca: no Ciclone marca é
- * coleção, é o eixo pelo qual o negócio pensa, e um filtro que às vezes não está na tela é
- * um filtro que o usuário conclui que não existe.
- */
-function SeletorMarcas({
-  opcoes,
-  marcas,
-  onMarcas,
-}: {
-  opcoes: OpcaoFiltro[];
-  marcas: string[];
-  onMarcas: (m: string[]) => void;
-}) {
-  if (opcoes.length === 0 && marcas.length === 0) return null;
-
-  const rotulo =
-    marcas.length === 0
-      ? 'todas'
-      : marcas.length <= 2
-        ? marcas.join(', ')
-        : `${marcas.length} marcas`;
-
-  return (
-    <DropdownMenu>
-      <DropdownMenuTrigger asChild>
-        <Button
-          variant="outline"
-          className={`w-full justify-between font-normal sm:w-52 ${
-            marcas.length > 0 ? 'border-primary/60' : ''
-          }`}
-        >
-          <span className="truncate">
-            <span className="text-muted-foreground">Marca: </span>
-            {rotulo}
-          </span>
-          <ChevronDown className="ml-2 h-4 w-4 shrink-0 opacity-50" aria-hidden="true" />
-        </Button>
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="start" className="max-h-72 w-56 overflow-y-auto">
-        <DropdownMenuItem onSelect={() => onMarcas([])}>Todas as marcas</DropdownMenuItem>
-        <DropdownMenuItem onSelect={() => onMarcas(opcoes.map((o) => o.valor))}>
-          Marcar todas
-        </DropdownMenuItem>
-        <DropdownMenuSeparator />
-        {opcoes.map((o) => (
-          <DropdownMenuCheckboxItem
-            key={o.valor}
-            checked={marcas.includes(o.valor)}
-            // Sem isto o menu fecha a cada marca marcada, e escolher três exige
-            // reabri-lo três vezes.
-            onSelect={(e) => e.preventDefault()}
-            onCheckedChange={(ligado) =>
-              onMarcas(ligado ? [...marcas, o.valor] : marcas.filter((m) => m !== o.valor))
-            }
-          >
-            <span className="min-w-0 truncate">{o.valor}</span>
-            <span className="ml-auto pl-3 tabular-nums text-muted-foreground">{o.total}</span>
-          </DropdownMenuCheckboxItem>
-        ))}
-      </DropdownMenuContent>
-    </DropdownMenu>
   );
 }
 

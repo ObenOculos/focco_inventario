@@ -52,14 +52,19 @@ export function Segmentado<T extends string>({
 }: Props<T>) {
   // `shadow-2xs` é o repouso de controle sobre superfície no design system; `shadow-xs`
   // é o do próprio Card, e usá-lo aqui faria a pastilha flutuar acima do cartão.
+  // O `md` mede 44px por fora (`h-11` com `p-1` e segmento `h-9`), como Button, Input e
+  // SelectTrigger: lado a lado com um Select "De:/Até:" ele ficava 10px mais baixo. O `sm`
+  // continua compacto de propósito — é o subordinado, não divide linha com campo.
   const segmento =
-    tamanho === 'sm' ? 'rounded-lg px-2.5 py-1 text-2xs' : 'rounded-lg px-3 py-1.5 text-xs';
+    tamanho === 'sm'
+      ? 'rounded-lg px-2.5 py-1 text-2xs'
+      : 'inline-flex h-9 items-center rounded-lg px-3 text-xs';
 
   return (
     <div
       role="group"
       aria-label={nome}
-      className="flex shrink-0 items-center rounded-xl bg-muted/60 p-1"
+      className={`flex shrink-0 items-center rounded-xl bg-muted/60 p-1 ${tamanho === 'md' ? 'h-11' : ''}`}
     >
       {opcoes.map((o) => (
         <button

@@ -69,6 +69,24 @@ Quatro estados, **mesmo contrato de quatro tons** em cada um:
 não falhou · `destructive` = erro, bloqueio ou ação irreversível · `info` = neutro informativo.
 Nunca escolher a cor pela estética.
 
+**Calibragem dos neutros (21/12/2026).** A tela lia "tudo branco e cinza" (Erick): 56% do
+texto da Visão geral era `muted-foreground` e o cartão branco dava 1,07:1 contra a página.
+Ficou: `background` 95% (era 97%), `muted-foreground` 36% de luminosidade, ~7:1 no branco
+(era 46%, 4,8:1), e `border`/`input` 86% (eram 91%). Não voltar a clarear sem medir: o texto
+secundário é metade do que se lê.
+
+### Empresas do grupo
+
+Cor de **identidade**, não de estado: `empresa-focco` (azul, a primária), `empresa-power`
+(ameixa), `empresa-oticas` (ocre), cada um com `-subtle`. Uso: faixa no topo do cartão da
+empresa, segmento de barra, ponto de legenda. **Nunca em texto**, e sempre com o nome escrito
+ao lado (a cor sozinha não identifica para quem não distingue cores).
+
+Validadas pelo script de paleta: separáveis para daltônicos, ≥ 3:1 no branco, e a ≥ 15 de
+distância de `success`/`warning`/`info`/`destructive` — empresa verde ou âmbar leria como
+"a Power está bem/mal". Azul + violeta (iguais para deuteranopia) e verde-água (colado no
+`success`) foram testados e descartados. Uma quarta empresa exige rodar o validador de novo.
+
 ### Tema escuro
 
 Os tokens `.dark` existem e estão completos, **mas nada no app aplica a classe `dark`** — não
