@@ -37,7 +37,15 @@ export function ExtratoEstoque({
   unidades,
   reais: emReais,
   venda,
+  desde,
+  ate,
 }: {
+  /**
+   * Datas do saldo inicial e do final ("01/11", "30/11", "hoje"). Sem elas, "Terminou com
+   * 28.294" ao pé da página lia como um segundo estoque (Erick, 21/12/2026).
+   */
+  desde?: string;
+  ate?: string;
   /** O recorte (marca ou todas) em unidades… */
   unidades: MarcaMesFocco;
   /** …o mesmo recorte em R$ a custo (ver `emReais`)… */
@@ -102,7 +110,7 @@ export function ExtratoEstoque({
         <tbody>
           {linha(
             'inicio',
-            'Começou com',
+            desde ? `Começou com · ${desde}` : 'Começou com',
             somaDe(unidades.inicio),
             somaDe(emReais.inicio),
             somaDe(venda.inicio),
@@ -141,7 +149,7 @@ export function ExtratoEstoque({
             )}
           {linha(
             'fim',
-            'Terminou com',
+            ate ? `Terminou com · ${ate}` : 'Terminou com',
             somaDe(unidades.fim),
             somaDe(emReais.fim),
             somaDe(venda.fim),

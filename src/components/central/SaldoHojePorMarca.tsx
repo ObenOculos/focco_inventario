@@ -6,6 +6,9 @@ import { reais } from '@/lib/faturamentoFocco';
  * O saldo de hoje por marca, cada número na sua coluna (Erick, 14/12/2026): peças (códigos
  * auxiliares), unidades com saldo, negativo, líquido, custo e preço de venda.
  *
+ * "Estoque" é o líquido (Erick, 21/12/2026): na página só o 32.034 se chama estoque; o positivo
+ * e o negativo são a decomposição dele, em cinza. A ordem das colunas é a de 14/12.
+ *
  * O negativo vem à parte, como no PDF "Estoque por destino" do Fábio: somado, ele some dentro
  * do positivo e a marca parece em dia. A linha de grade sem cor (código geral) também vem à
  * parte: não é peça, e é ela que separa este total do "Estoque por ano de entrada".
@@ -36,13 +39,15 @@ export function SaldoHojePorMarca() {
   const colunas = (l: Omit<SaldoHojeMarca, 'marca' | 'sem_cor'>, semPeca = false) => (
     <>
       <td className={celula}>{semPeca ? '—' : fmt(l.pecas)}</td>
-      <td className={celula}>{l.positivo ? fmt(l.positivo) : '—'}</td>
+      <td className={`${celula} text-muted-foreground`}>{l.positivo ? fmt(l.positivo) : '—'}</td>
       <td
         className={`${celula} ${l.negativo < 0 ? 'font-semibold text-destructive-strong' : 'text-muted-foreground'}`}
       >
         {l.negativo < 0 ? fmt(l.negativo) : '—'}
       </td>
-      <td className={`${celula} font-semibold ${l.liquido < 0 ? 'text-destructive-strong' : ''}`}>
+      <td
+        className={`${celula} border-l font-bold ${l.liquido < 0 ? 'text-destructive-strong' : ''}`}
+      >
         {fmt(l.liquido)}
       </td>
       <td className={`${celula} border-l`}>{reais(l.custo)}</td>
@@ -64,9 +69,9 @@ export function SaldoHojePorMarca() {
             <tr>
               <th className="px-4 py-3 text-left">Marca</th>
               <th className="px-3 py-3 text-right">Peças</th>
-              <th className="px-3 py-3 text-right">Unidades com saldo</th>
+              <th className="px-3 py-3 text-right">Positivo</th>
               <th className="px-3 py-3 text-right">Negativo</th>
-              <th className="px-3 py-3 text-right">Líquido</th>
+              <th className="border-l px-3 py-3 text-right text-foreground">Estoque</th>
               <th className="border-l px-3 py-3 text-right">Custo</th>
               <th className="px-4 py-3 text-right">Preço de venda</th>
             </tr>
@@ -103,7 +108,8 @@ export function SaldoHojePorMarca() {
       </div>
       <p className="text-xs text-muted-foreground">
         Depósito da Focco 02 e malas (a Focco 01 é o sistema antigo e fica fora). Peça é o código auxiliar (referência + cor); unidade é a quantidade.
-        Negativo é saldo abaixo de zero no Ciclone: venda ou remessa lançada sem a peça ter entrado.
+        Estoque = positivo + negativo; negativo é saldo abaixo de zero no Ciclone: venda ou remessa
+        lançada sem a peça ter entrado.
         Custo e preço de venda são os do cadastro, sobre o líquido.
         {semCor.length > 0 &&
           ' As linhas sem cor ficam fora do "Estoque por ano de entrada", que conta só peças.'}

@@ -224,7 +224,7 @@ export function IdadeEstoque() {
       {explicar && (
         <div className="space-y-1.5 rounded-xl bg-muted p-4 text-sm text-muted-foreground">
           <p>
-            Óculos de hoje, nas duas lojas e nas malas. O ano é o da nota de compra: de cada
+            Óculos de hoje, no depósito da Focco 02 e nas malas. O ano é o da nota de compra: de cada
             referência, as unidades que sobraram são as das compras mais recentes.
           </p>
           <p>
@@ -250,8 +250,8 @@ export function IdadeEstoque() {
                   <th className="border-r px-3 py-3 text-right">% que já saiu</th>
                 </>
               )}
-              <th className="px-3 py-3 text-right">Peças no estoque</th>
-              <th className="px-3 py-3 text-right">Unidades no estoque</th>
+              <th className="px-3 py-3 text-right">Peças</th>
+              <th className="px-3 py-3 text-right">Unidades</th>
               <th className="px-3 py-3 text-right">% das unidades</th>
               <th className="border-l px-3 py-3 text-right">Custo</th>
               <th className="px-4 py-3 text-right">Preço de venda</th>
@@ -280,7 +280,9 @@ export function IdadeEstoque() {
             )}
             {linhas.length > 1 && (
               <tr className="border-t-2 bg-muted/40 font-semibold">
-                <td className="px-4 py-2.5">Total</td>
+                {/* Não é "o estoque" (Erick, 21/12/2026): o estoque é o líquido do saldo por
+                    marca; aqui fica de fora o que não tem ano (sem cor e negativo). */}
+                <td className="px-4 py-2.5">Total com data de entrada</td>
                 {colunas(total)}
               </tr>
             )}
@@ -296,7 +298,7 @@ export function IdadeEstoque() {
       )}
       <p className="text-xs text-muted-foreground">
         Óculos. Custo e preço de venda são os do cadastro de hoje. O % das unidades é sobre as{' '}
-        {fmt(estoqueTodo)} unidades do estoque inteiro.
+        {fmt(estoqueTodo)} unidades com data de entrada.
       </p>
     </section>
   );

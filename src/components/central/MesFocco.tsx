@@ -264,6 +264,18 @@ function EstoqueDoMes({
   onIntervalo: (i: Intervalo) => void;
 }) {
   const [de, ate] = intervalo;
+  // Datas do saldo inicial e final do extrato. O mês em curso termina "hoje", não no dia 31.
+  const datas = useMemo(() => {
+    const dia = (iso: string) => `${iso.slice(8, 10)}/${iso.slice(5, 7)}`;
+    const inicio = meses[de].mes;
+    const ultimo = meses[ate].mes;
+    const hoje = new Date();
+    const mesDeHoje = `${hoje.getFullYear()}-${String(hoje.getMonth() + 1).padStart(2, '0')}`;
+    if (ultimo.startsWith(mesDeHoje)) return { desde: dia(inicio), ate: 'hoje' };
+    const [a, m] = ultimo.split('-').map(Number);
+    const fimDoMes = new Date(a, m, 0).getDate();
+    return { desde: dia(inicio), ate: `${fimDoMes}/${ultimo.slice(5, 7)}` };
+  }, [meses, de, ate]);
   const atalho = ATALHOS.find((a) => {
     const [x, y] = doAtalho(a.valor, meses);
     return x === de && y === ate;
@@ -376,6 +388,8 @@ function EstoqueDoMes({
           unidades={totalDe(recorte)}
           reais={totalDe(recorte.map(emReais))}
           venda={totalDe(recorte.map(emVenda))}
+          desde={datas.desde}
+          ate={datas.ate}
         />
       ) : (
         // Gateway ainda sem a marca: a conta da empresa toda, como antes.
