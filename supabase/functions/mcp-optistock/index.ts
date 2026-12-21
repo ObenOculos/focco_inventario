@@ -459,7 +459,120 @@ async function estoqueOticasPorLoja(token: string, loja: string | undefined) {
       'Unidades sem custo no cadastro (ou com custo absurdo, erro de digitação) contam nas unidades e ficam fora do custo.',
       'Categoria vem do grupo do cadastro; lente é sob encomenda e não entra.',
       'Unidades somam só saldo positivo; cadastro com saldo negativo (erro a corrigir no SSótica) vem à parte em unidades_negativas.',
-      'Movimentação mensal (saldo inicial, entradas, saídas, saldo final) ainda NÃO existe: a planilha é só a foto do dia.',
+      'Entradas e saídas por mês: consulta movimentacao_oticas.',
+    ],
+  };
+}
+
+// ── Movimento mensal das Óticas (21/12/2026) ──────────────────────────────────────────────
+//
+// Entrou = compra, saiu = venda, em unidades, de cada loja em cada mês. Vem da exportação
+// mensal da "Posição atual" do SSótica (erp-gateway/oticas_movimento.py). Não há saldo de
+// abertura/fechamento nem transferência entre lojas: as observações dizem isso, para o modelo
+// não montar "saldo inicial + entrou − saiu".
+
+type Fluxo = { entrou: number; saiu: number; custo_entrou: number; custo_saiu: number };
+type MovimentoOticas = {
+  meses: {
+    mes: string;
+    parcial: boolean;
+    ate: string | null;
+    lojas: (Fluxo & {
+      loja: string;
+      ate: string | null;
+      grupos: (Fluxo & { grupo: string })[];
+      marcas: (Fluxo & { marca: string })[];
+      sem_custo: number;
+      fora_da_soma?: { produto: string; entrou: number; saiu: number }[];
+    })[];
+  }[];
+  lojas: string[];
+};
+
+const RE_MES = /^\d{4}-(0[1-9]|1[0-2])$/;
+
+function fluxo(f: Fluxo) {
+  return {
+    entrou: f.entrou,
+    saiu: f.saiu,
+    saldo_do_mes: f.entrou - f.saiu,
+    custo_entrou: dinheiro(f.custo_entrou),
+    custo_saiu: dinheiro(f.custo_saiu),
+  };
+}
+
+async function movimentacaoOticas(
+  token: string,
+  f: { loja?: string; de?: string; ate?: string; detalhe?: 'categoria' | 'marca' }
+) {
+  for (const [nome, v] of [['de', f.de], ['ate', f.ate]] as const) {
+    if (v && !RE_MES.test(v)) throw new ErroPedido(`'${nome}' deve ser um mês no formato AAAA-MM.`);
+  }
+  if (f.de && f.ate && f.de > f.ate) throw new ErroPedido("'de' é depois de 'ate'.");
+  const m = await erp<MovimentoOticas>(token, 'oticas-movimento');
+
+  const alvo = semAcento(f.loja ?? '');
+  const exata = m.lojas.filter((l) => semAcento(l) === alvo);
+  const lojas = !alvo ? m.lojas : exata.length ? exata : m.lojas.filter((l) => semAcento(l).includes(alvo));
+  if (!lojas.length) throw new ErroPedido(`Nenhuma loja encontrada para "${f.loja}". Lojas: ${m.lojas.join(', ')}.`);
+
+  // Sem período: os últimos 6 meses, o corrente incluído.
+  const todos = m.meses.map((x) => x.mes);
+  const de = f.de ?? todos[Math.max(0, todos.length - 6)];
+  const ate = f.ate ?? todos[todos.length - 1];
+  const meses = m.meses.filter((x) => x.mes >= de && x.mes <= ate);
+  if (!meses.length) {
+    throw new ErroPedido(`Não há movimento entre ${de} e ${ate}. Meses disponíveis: ${todos[0]} a ${todos[todos.length - 1]}.`);
+  }
+
+  const soma = (lista: Fluxo[]): Fluxo =>
+    lista.reduce(
+      (t, x) => ({
+        entrou: t.entrou + x.entrou,
+        saiu: t.saiu + x.saiu,
+        custo_entrou: t.custo_entrou + x.custo_entrou,
+        custo_saiu: t.custo_saiu + x.custo_saiu,
+      }),
+      { entrou: 0, saiu: 0, custo_entrou: 0, custo_saiu: 0 }
+    );
+
+  const porMes = meses.map((x) => {
+    const daqui = x.lojas.filter((l) => lojas.includes(l.loja));
+    return {
+      mes: x.mes,
+      ...(x.parcial ? { parcial_ate: x.ate } : {}),
+      total: fluxo(soma(daqui)),
+      lojas: daqui.map((l) => ({
+        loja: l.loja,
+        ...fluxo(l),
+        ...(l.fora_da_soma?.length ? { fora_da_soma_por_erro_de_cadastro: l.fora_da_soma } : {}),
+        ...(f.detalhe === 'marca'
+          ? { marcas: l.marcas.map((g) => ({ marca: g.marca, ...fluxo(g) })) }
+          : { categorias: l.grupos.map((g) => ({ categoria: g.grupo, ...fluxo(g) })) }),
+      })),
+    };
+  });
+
+  return {
+    titulo: 'Entradas e saídas mensais das óticas',
+    fonte: 'SSótica (tela "Posição atual" exportada mês a mês, atualizada todo dia às 7h45)',
+    consultado_em: agoraSP(),
+    periodo: { de, ate },
+    lojas,
+    total_do_periodo: fluxo(soma(porMes.flatMap((x) => x.lojas.map((l) => ({
+      entrou: l.entrou, saiu: l.saiu, custo_entrou: l.custo_entrou, custo_saiu: l.custo_saiu,
+    }))))),
+    meses: porMes,
+    meses_disponiveis: { de: todos[0], ate: todos[todos.length - 1] },
+    observacoes: [
+      'Entrou = unidades COMPRADAS no mês; saiu = unidades VENDIDAS no mês. saldo_do_mes = entrou − saiu.',
+      'NÃO há saldo inicial nem final por mês: o saldo disponível é só o de hoje (estoque_oticas_por_loja). Não calcule saldo de meses passados.',
+      'Transferência entre lojas e acerto de inventário não aparecem como compra nem venda.',
+      'Só produto ATIVO no SSótica: venda de cadastro depois inativado não aparece.',
+      'Custo = unidades × custo de HOJE no cadastro; produto sem custo (ou com custo absurdo) conta nas unidades e fica fora do R$.',
+      'Mês com parcial_ate ainda não terminou.',
+      'fora_da_soma_por_erro_de_cadastro: lançamento de 200+ unidades de um produto num mês, erro de digitação no SSótica; não entra nos totais. Mencione se aparecer.',
+      'Faturamento em R$ das óticas (preço de venda, formas de pagamento) não é esta consulta.',
     ],
   };
 }
@@ -835,7 +948,7 @@ async function responderTool(fazer: () => Promise<unknown>) {
 }
 
 function montarServidor(token: string, db: SupabaseClient) {
-  const server = new McpServer({ name: 'optistock', version: '0.4.0' });
+  const server = new McpServer({ name: 'optistock', version: '0.5.0' });
   const data = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'AAAA-MM-DD');
 
   // A descrição é o que a IA lê para decidir quando chamar: vocabulário do negócio, e o
@@ -922,14 +1035,37 @@ function montarServidor(token: string, db: SupabaseClient) {
         'Estoque atual de cada ótica (Óticas Luana e Excellence, dados do SSótica): para cada ' +
         'loja, armações, óculos de sol e acessórios em linhas separadas, com unidades e valor a ' +
         'custo, o total da loja e a data da posição. Filtro opcional pelo nome da loja. Use para ' +
-        '"quanto tem de armação na loja X", "estoque das óticas". Não tem movimentação mensal ' +
-        '(saldo inicial/entradas/saídas): diga que ainda não está disponível. Repita os números; não estime.',
+        '"quanto tem de armação na loja X", "estoque das óticas". Para o que entrou e saiu em ' +
+        'cada mês use movimentacao_oticas. Repita os números; não estime.',
       inputSchema: z.object({
         loja: z.string().max(60).optional().describe('Nome (ou parte) da loja.'),
       }),
       annotations: { readOnlyHint: true, openWorldHint: false },
     },
     ({ loja }) => responderTool(() => estoqueOticasPorLoja(token, loja))
+  );
+
+  server.registerTool(
+    'movimentacao_oticas',
+    {
+      title: 'Entradas e saídas mensais das óticas',
+      description:
+        'Quanto ENTROU (compra) e SAIU (venda) do estoque de cada ótica em cada mês, em unidades ' +
+        'e valor a custo, por categoria (armação, solar, acessório) ou por marca. Filtros: loja ' +
+        '(nome ou parte), de/ate no formato AAAA-MM (padrão: últimos 6 meses) e detalhe ' +
+        '("categoria" ou "marca"). Use para "quanto a loja X vendeu/comprou de armação em ' +
+        'novembro", "movimentação mensal das óticas", "qual loja mais girou". Não existe saldo ' +
+        'inicial/final por mês nem transferência entre lojas: não calcule. Repita os números e ' +
+        'cite fonte e data; não estime.',
+      inputSchema: z.object({
+        loja: z.string().max(60).optional().describe('Nome (ou parte) da loja; vazio = todas.'),
+        de: z.string().max(7).optional().describe('Primeiro mês, AAAA-MM.'),
+        ate: z.string().max(7).optional().describe('Último mês, AAAA-MM.'),
+        detalhe: z.enum(['categoria', 'marca']).optional().describe('Quebra de cada loja (padrão: categoria).'),
+      }),
+      annotations: { readOnlyHint: true, openWorldHint: false },
+    },
+    (a) => responderTool(() => movimentacaoOticas(token, a))
   );
 
   server.registerTool(

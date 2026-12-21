@@ -91,6 +91,7 @@ import focco  # noqa: E402
 import focco_mes  # noqa: E402
 import oticas  # noqa: E402
 import oticas_vendas  # noqa: E402
+import oticas_movimento  # noqa: E402
 import panorama  # noqa: E402
 import mala  # noqa: E402
 import pedidos_abertos  # noqa: E402
@@ -1049,6 +1050,22 @@ def oticas_estoque():
     except Exception:
         log.exception("Falha lendo a venda das Óticas")
         dados = {**dados, "vendas": None}
+    return dados
+
+
+@app.get("/oticas/movimento", dependencies=PROTEGIDO)
+def oticas_movimento_mensal():
+    """Entrou (compra) e saiu (venda) de cada loja das Óticas, mês a mês, em unidades e custo.
+
+    Arquivos locais, como `/oticas/estoque`; 404 enquanto o histórico mensal não foi baixado.
+    """
+    try:
+        dados = oticas_movimento.movimento()
+    except Exception as exc:
+        log.exception("Falha lendo o movimento mensal das Óticas")
+        raise HTTPException(500, f"Não consegui ler o movimento das Óticas: {exc}")
+    if dados is None:
+        raise HTTPException(404, "O movimento mensal das Óticas ainda não foi baixado do SSótica.")
     return dados
 
 

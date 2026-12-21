@@ -225,6 +225,11 @@ const OPERACOES: Record<string, { caminho: string; montar: (p: Params) => URLSea
     caminho: '/oticas/estoque',
     montar: () => new URLSearchParams(),
   },
+  // Entrou e saiu de cada loja das Óticas por mês (exportação mensal do SSótica).
+  'oticas-movimento': {
+    caminho: '/oticas/movimento',
+    montar: () => new URLSearchParams(),
+  },
   // Óculos da Focco por referência e cor, com a venda de 30 dias.
   'focco-pecas': {
     caminho: '/focco/pecas',
