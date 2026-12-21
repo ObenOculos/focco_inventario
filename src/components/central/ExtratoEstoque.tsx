@@ -16,6 +16,9 @@ import { LUGARES, somaDe } from '@/lib/movimentoFocco';
 
 // Contraste sutil entre entrada e saída (Erick, 14/12/2026): fundo leve na linha inteira,
 // verde para o que entrou e vermelho para o que saiu. O azul de antes se confundia com o verde.
+// Os NÚMEROS ficam na cor do texto (Erick, 21/12/2026): vermelho sobre rosa em quatro linhas
+// virava um bloco pesado de ler. A cor fica no fundo e no sinal do rótulo; o "−" do número
+// segue dizendo o sentido.
 const LINHA_ENTRADA = 'border-t border-background bg-success-subtle';
 const LINHA_SAIDA = 'border-t border-background bg-destructive-subtle';
 
@@ -69,7 +72,9 @@ export function ExtratoEstoque({
 
   const motivo = (m: { motivo: string; semNota: boolean }, sinal: '+' | '−') => (
     <>
-      <span className={sinal === '+' ? 'text-success-strong' : 'text-destructive-strong'}>
+      <span
+        className={`font-bold ${sinal === '+' ? 'text-success-strong' : 'text-destructive-strong'}`}
+      >
         {sinal}
       </span>{' '}
       {m.motivo}
@@ -113,7 +118,7 @@ export function ExtratoEstoque({
               doMotivo(unidades.entradas, m.motivo),
               doMotivo(emReais.entradas, m.motivo),
               doMotivo(venda.entradas, m.motivo),
-              { sinal: '+', tom: 'text-success-strong', classe: LINHA_ENTRADA }
+              { sinal: '+', tom: '', classe: LINHA_ENTRADA }
             )
           )}
           {saidas.map((m) =>
@@ -123,7 +128,7 @@ export function ExtratoEstoque({
               doMotivo(unidades.saidas, m.motivo),
               doMotivo(emReais.saidas, m.motivo),
               doMotivo(venda.saidas, m.motivo),
-              { sinal: '−', tom: 'text-destructive-strong', classe: LINHA_SAIDA }
+              { sinal: '−', tom: '', classe: LINHA_SAIDA }
             )
           )}
           {entradas.length + saidas.length === 0 &&
