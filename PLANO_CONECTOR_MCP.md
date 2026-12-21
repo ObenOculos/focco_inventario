@@ -289,3 +289,11 @@ a anon key do app é um JWT HS256.
 - Supabase, MCP Authentication: https://supabase.com/docs/guides/auth/oauth-server/mcp-authentication
 - OpenAI, Developer mode: https://developers.openai.com/api/docs/guides/developer-mode.md
 - OpenAI Help, Developer mode e conectores MCP: https://help.openai.com/en/articles/12584461-developer-mode-and-full-mcp-connectors-in-chatgpt
+
+**21/12/2026, noite: `estoque_por_produto` (pedido do Fábio pelo ChatGPT).** Ele testou e só via
+`estoque_grupo`: o ChatGPT guarda a lista de consultas do dia em que o conector foi ligado (18/12);
+as outras já estavam publicadas, falta **atualizar o conector no ChatGPT**. A consulta nova desce ao
+modelo: operação (focco/oticas), local (depósito, malas, representante ou loja), tipo (armação,
+solar, acessório; sem tipo = só óculos), marca e modelo; total do filtro inteiro mesmo com a lista
+cortada. Testada no local: os totais batem com as telas (marca, malas, total da Focco; categoria
+por loja das Óticas); "Crateús" não puxa "Crateús Ext".

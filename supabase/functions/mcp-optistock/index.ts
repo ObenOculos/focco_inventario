@@ -464,6 +464,271 @@ async function estoqueOticasPorLoja(token: string, loja: string | undefined) {
   };
 }
 
+// ── Estoque por produto (pedido do Fábio pelo ChatGPT, 21/12/2026) ──────────────────────
+//
+// "Quais modelos OBEN estão no depósito da empresa 2 e quanto tenho de cada um?" e "Quais
+// modelos de solar tenho na loja de Crateús?". As outras consultas param na marca (Focco) e na
+// categoria (Óticas); esta desce ao modelo, com os filtros que ele listou.
+
+type TipoProduto = 'armacao' | 'solar' | 'acessorio';
+const ROTULO_TIPO: Record<TipoProduto, string> = {
+  armacao: 'armação',
+  solar: 'solar',
+  acessorio: 'acessório',
+};
+
+const semAcento = (t: string) =>
+  t.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
+
+/** Ciclone: o tipo do produto ('OCULOS ...' receituário ou solar; o resto é acessório). */
+function tipoFocco(tipo: string | null | undefined): TipoProduto {
+  const t = semAcento(tipo ?? '');
+  if (!t.startsWith('oculos')) return 'acessorio';
+  return t.includes('solar') ? 'solar' : 'armacao';
+}
+
+/** SSótica: o grupo que o gateway já normalizou (Armações, Óculos de sol, Acessórios). */
+function tipoOtica(grupo: string): TipoProduto {
+  const g = semAcento(grupo);
+  if (g.startsWith('arma')) return 'armacao';
+  return g.includes('sol') ? 'solar' : 'acessorio';
+}
+
+interface LinhaModelo {
+  modelo: string;
+  descricao: string;
+  marca: string;
+  tipo: TipoProduto;
+  cores: Set<string>;
+  unidades: number;
+  custo: number;
+  deposito: number;
+  malas: number;
+}
+
+interface FiltrosProduto {
+  operacao: 'focco' | 'oticas';
+  local?: string;
+  tipo?: TipoProduto;
+  marca?: string;
+  modelo?: string;
+  limite: number;
+}
+
+function fecharLista(linhas: LinhaModelo[], limite: number) {
+  linhas.sort((a, b) => b.unidades - a.unidades || a.modelo.localeCompare(b.modelo));
+  return {
+    total: {
+      modelos: linhas.length,
+      unidades: linhas.reduce((t, l) => t + l.unidades, 0),
+      custo: dinheiro(linhas.reduce((t, l) => t + l.custo, 0)),
+    },
+    mostrando: Math.min(limite, linhas.length),
+    corte: linhas.slice(0, limite),
+  };
+}
+
+async function estoquePorProduto(token: string, f: FiltrosProduto) {
+  return f.operacao === 'focco' ? estoqueProdutoFocco(token, f) : estoqueProdutoOticas(token, f);
+}
+
+async function estoqueProdutoFocco(token: string, f: FiltrosProduto) {
+  const [interno, externo] = await Promise.allSettled([
+    erp<{ dados: EstoqueInterno[] }>(token, 'estoque', { nivel: 'produto' }),
+    erp<{ dados: EstoqueExterno[] }>(token, 'estoque-externo', { nivel: 'produto' }),
+  ]);
+  registrarFalhas({ interno, externo });
+  const i = valor(interno);
+  const e = valor(externo);
+  if (!i || !e) throw new ErroFonte('estoque do Ciclone indisponível');
+
+  // Local: depósito, todas as malas, ou a mala de alguém (nome ou parte dele).
+  const local = semAcento(f.local ?? '');
+  const soDeposito = /^(deposito|empresa 2|loja 2|loja 02|focco 02)/.test(local);
+  const soMalas = local === 'malas' || local === 'mala' || local === 'todas as malas';
+  const terceiros = [...new Set(e.dados.map((x) => x.terceiro))];
+  const quem = local && !soDeposito && !soMalas
+    ? terceiros.filter((t) => semAcento(t).includes(local))
+    : [];
+  if (local && !soDeposito && !soMalas && !quem.length) {
+    throw new ErroPedido(
+      `Nenhum local encontrado para "${f.local}". Use "depósito", "malas" ou o nome de um ` +
+        `representante: ${terceiros.filter(Boolean).sort().join(', ')}.`
+    );
+  }
+
+  const marca = semAcento(f.marca ?? '');
+  const modelo = semAcento(f.modelo ?? '');
+  const por = new Map<string, LinhaModelo>();
+  const somar = (
+    l: {
+      marca: string;
+      tipo: string;
+      codigo_produto?: string | number | null;
+      nome_produto?: string | null;
+      codigo_auxiliar?: string;
+      cor?: string | number | null;
+      quantidade: number;
+      custo: number;
+    },
+    ondeDeposito: boolean
+  ) => {
+    const tipo = tipoFocco(l.tipo);
+    // Sem tipo pedido = óculos (armação + solar), o mesmo recorte do estoque de 32 mil da tela;
+    // sem isso, "modelos OBEN" abria com 6 mil flanelas. Acessório só quando pedido.
+    if (f.tipo ? tipo !== f.tipo : tipo === 'acessorio') return;
+    if (marca && !semAcento(l.marca).includes(marca)) return;
+    const ref = String(l.codigo_produto ?? l.codigo_auxiliar ?? '?');
+    const desc = l.nome_produto ?? '';
+    if (modelo && !semAcento(`${ref} ${desc} ${l.codigo_auxiliar ?? ''}`).includes(modelo)) return;
+    const m = por.get(ref) ?? {
+      modelo: ref,
+      descricao: desc,
+      marca: l.marca,
+      tipo,
+      cores: new Set<string>(),
+      unidades: 0,
+      custo: 0,
+      deposito: 0,
+      malas: 0,
+    };
+    m.unidades += l.quantidade;
+    m.custo += l.custo;
+    if (ondeDeposito) m.deposito += l.quantidade;
+    else m.malas += l.quantidade;
+    if (l.quantidade > 0) m.cores.add(String(l.cor ?? l.codigo_auxiliar ?? ''));
+    por.set(ref, m);
+  };
+  if (!soMalas && !quem.length) for (const l of i.dados) somar(l, true);
+  if (!soDeposito) {
+    for (const l of e.dados) if (!quem.length || quem.includes(l.terceiro)) somar(l, false);
+  }
+
+  // Modelo com saldo zero no recorte não é resposta a "o que tenho".
+  const linhas = [...por.values()].filter((m) => m.unidades !== 0);
+  const { total, mostrando, corte } = fecharLista(linhas, f.limite);
+  const doLocal = soDeposito
+    ? 'depósito da empresa 2'
+    : soMalas
+      ? 'todas as malas'
+      : quem.length
+        ? `mala de ${quem.join(', ')}`
+        : 'depósito da empresa 2 + malas';
+  const separaLocal = !soDeposito && !soMalas && !quem.length;
+  return {
+    titulo: 'Estoque da Focco por modelo',
+    fonte: 'Ciclone (ERP da Focco), ao vivo, só a empresa 2',
+    data_da_posicao: agoraSP(),
+    filtros: {
+      local: doLocal,
+      tipo: f.tipo ? ROTULO_TIPO[f.tipo] : 'óculos (armação + solar)',
+      marca: f.marca ?? 'todas',
+      modelo: f.modelo ?? 'todos',
+    },
+    total,
+    mostrando: `${mostrando} de ${total.modelos} modelos, os de mais unidades primeiro`,
+    colunas: [
+      'referência',
+      'descrição',
+      'marca',
+      'tipo',
+      'cores com saldo',
+      ...(separaLocal ? ['unidades no depósito', 'unidades nas malas'] : []),
+      'unidades',
+      'custo',
+    ],
+    linhas: corte.map((m) => [
+      m.modelo,
+      m.descricao,
+      m.marca,
+      ROTULO_TIPO[m.tipo],
+      m.cores.size,
+      ...(separaLocal ? [m.deposito, m.malas] : []),
+      m.unidades,
+      dinheiro(m.custo),
+    ]),
+    observacoes: [
+      'Modelo = referência do Ciclone; as cores dela estão somadas na linha.',
+      'Empresa 1 do Ciclone (sistema antigo) fora: tudo foi transferido para a empresa 2.',
+      'Unidades = saldo líquido (positivo menos negativo), o mesmo critério do estoque de 32 mil unidades da tela.',
+      'O total vale para o filtro inteiro, mesmo quando a lista foi cortada.',
+      'Tipo: armação = óculos de receituário; solar = óculos de sol; acessório = estojo, flanela e afins. Sem tipo pedido, vêm só óculos (armação + solar).',
+    ],
+  };
+}
+
+async function estoqueProdutoOticas(token: string, f: FiltrosProduto) {
+  const o = await erp<EstoqueOticas>(token, 'oticas-estoque');
+  // Nome exato antes de "contém": "Crateús" não pode trazer junto "Crateús Ext".
+  const alvo = semAcento(f.local ?? '');
+  const exata = o.lojas.filter((l) => semAcento(l.nome) === alvo || l.codigo === alvo);
+  const lojas = !alvo ? o.lojas : exata.length ? exata : o.lojas.filter((l) => semAcento(l.nome).includes(alvo));
+  if (!lojas.length) {
+    throw new ErroPedido(
+      `Nenhuma loja encontrada para "${f.local}". Lojas: ${o.lojas.map((l) => l.nome).join(', ')}.`
+    );
+  }
+  const marca = semAcento(f.marca ?? '');
+  const modelo = semAcento(f.modelo ?? '');
+  const linhas: LinhaModelo[] = [];
+  for (const p of o.produtos) {
+    const tipo = tipoOtica(p.grupo);
+    if (f.tipo ? tipo !== f.tipo : tipo === 'acessorio') continue;
+    if (marca && !semAcento(p.marca).includes(marca)) continue;
+    if (modelo && !semAcento(`${p.codigo} ${p.nome}`).includes(modelo)) continue;
+    let unidades = 0;
+    let custo = 0;
+    for (const l of lojas) {
+      const s = p.lojas[l.codigo];
+      if (!s) continue;
+      // Como o total da loja: só o positivo (o negativo é erro de cadastro, vai à parte).
+      unidades += s.saldo - (s.negativo ?? 0);
+      custo += s.custo ?? 0;
+    }
+    if (unidades <= 0) continue;
+    linhas.push({
+      modelo: p.codigo,
+      descricao: p.nome,
+      marca: p.marca,
+      tipo,
+      cores: new Set(),
+      unidades,
+      custo,
+      deposito: 0,
+      malas: 0,
+    });
+  }
+  const { total, mostrando, corte } = fecharLista(linhas, f.limite);
+  return {
+    titulo: 'Estoque das óticas por produto',
+    fonte: 'SSótica (planilha "Posição atual" de cada loja, baixada todo dia às 7h45)',
+    data_da_posicao: lojas.map((l) => `${l.nome}: ${dataHora(l.foto)}`).join('; '),
+    filtros: {
+      loja: alvo ? lojas.map((l) => l.nome).join(', ') : 'todas as lojas',
+      tipo: f.tipo ? ROTULO_TIPO[f.tipo] : 'óculos (armação + solar)',
+      marca: f.marca ?? 'todas',
+      modelo: f.modelo ?? 'todos',
+    },
+    total,
+    mostrando: `${mostrando} de ${total.modelos} produtos, os de mais unidades primeiro`,
+    colunas: ['código', 'produto', 'marca', 'tipo', 'unidades', 'custo'],
+    linhas: corte.map((m) => [
+      m.modelo,
+      m.descricao,
+      m.marca,
+      ROTULO_TIPO[m.tipo],
+      m.unidades,
+      dinheiro(m.custo),
+    ]),
+    observacoes: [
+      'Produto = cadastro do SSótica; o nome descreve o modelo (tipo, marca, material, público).',
+      'Só produto ATIVO no SSótica e só saldo positivo, como o total da loja.',
+      'Unidades sem custo no cadastro contam nas unidades e ficam fora do custo.',
+      'O total vale para o filtro inteiro, mesmo quando a lista foi cortada.',
+    ],
+  };
+}
+
 const STATUS: Record<string, string> = {
   pendente: 'aguardando aprovação',
   revisao: 'em revisão',
@@ -570,7 +835,7 @@ async function responderTool(fazer: () => Promise<unknown>) {
 }
 
 function montarServidor(token: string, db: SupabaseClient) {
-  const server = new McpServer({ name: 'optistock', version: '0.3.0' });
+  const server = new McpServer({ name: 'optistock', version: '0.4.0' });
   const data = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'AAAA-MM-DD');
 
   // A descrição é o que a IA lê para decidir quando chamar: vocabulário do negócio, e o
@@ -665,6 +930,38 @@ function montarServidor(token: string, db: SupabaseClient) {
       annotations: { readOnlyHint: true, openWorldHint: false },
     },
     ({ loja }) => responderTool(() => estoqueOticasPorLoja(token, loja))
+  );
+
+  server.registerTool(
+    'estoque_por_produto',
+    {
+      title: 'Estoque por modelo, com filtros',
+      description:
+        'Saldo de hoje MODELO A MODELO, com quantidade e valor a custo de cada um. Escolha a ' +
+        'operação (focco = óculos da Focco no Ciclone; oticas = lojas das Óticas no SSótica) e, ' +
+        'se quiser, o local (Focco: "depósito", "malas" ou o nome de um representante; Óticas: ' +
+        'o nome da loja), o tipo (armacao, solar, acessorio; sem tipo = só óculos, armação + solar), ' +
+        'a marca e o modelo/referência. ' +
+        'Use para "quais modelos OBEN estão no depósito e quanto de cada", "quais solares tem na ' +
+        'loja X", "quanto tenho do modelo Y". Para totais por marca ou por local sem descer ao ' +
+        'modelo, prefira estoque_focco_por_local ou estoque_oticas_por_loja. O total já vem ' +
+        'calculado para o filtro inteiro: repita e cite a fonte e a data; não some nem estime. ' +
+        'Se a lista vier cortada (campo "mostrando"), diga isso e ofereça filtrar mais.',
+      inputSchema: z.object({
+        operacao: z.enum(['focco', 'oticas']).describe('focco (óculos, Ciclone) ou oticas (lojas, SSótica).'),
+        local: z
+          .string()
+          .max(60)
+          .optional()
+          .describe('Focco: "depósito", "malas" ou nome do representante. Óticas: nome da loja.'),
+        tipo: z.enum(['armacao', 'solar', 'acessorio']).optional().describe('Tipo de produto.'),
+        marca: z.string().max(40).optional().describe('Marca (ou parte), ex.: OBEN, POWER, CORE.'),
+        modelo: z.string().max(60).optional().describe('Referência ou parte do nome, ex.: OB1108.'),
+        limite: z.number().int().min(1).max(500).optional().describe('Quantos modelos listar (padrão 150).'),
+      }),
+      annotations: { readOnlyHint: true, openWorldHint: false },
+    },
+    (a) => responderTool(() => estoquePorProduto(token, { ...a, limite: a.limite ?? 150 }))
   );
 
   server.registerTool(
