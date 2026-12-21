@@ -1,7 +1,7 @@
 import { useMemo, useState, type ReactNode } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { format, subDays } from 'date-fns';
-import { ChevronRight, ClipboardCheck, Glasses, Package, Receipt, RefreshCw } from 'lucide-react';
+import { ChevronRight, ClipboardCheck, Glasses, Package, Receipt } from 'lucide-react';
 import { useIsFetching, useQueries, useQueryClient } from '@tanstack/react-query';
 import { AppLayout } from '@/components/layout/AppLayout';
 import { PageHeader } from '@/components/PageHeader';
@@ -20,9 +20,10 @@ import { PecasFocco } from '@/components/central/PecasFocco';
 import { Pendencia } from '@/components/central/estoqueGrupoUi';
 import { Segmentado } from '@/components/comparativo/Segmentado';
 import { SecaoRecolhivel } from '@/components/SecaoRecolhivel';
+import { BotaoAtualizar } from '@/components/BotaoAtualizar';
+import { AlternadorAbas, type AbaDoAlternador } from '@/components/AlternadorAbas';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
-import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { useVendedoresQuery } from '@/hooks/useVendedoresQuery';
 import { useInventariosOpcoesQuery } from '@/hooks/useCompararInventariosQuery';
 import { StatusInventarioBadge } from '@/components/StatusInventarioBadge';
@@ -259,14 +260,10 @@ function VisaoGeral({
         description="As três empresas lado a lado. Clique numa para ver o detalhe."
         isFetching={buscando}
         action={
-          <Button
-            variant="outline"
-            onClick={() => void queryClient.invalidateQueries({ queryKey: ['erp'] })}
-            disabled={buscando}
-          >
-            <RefreshCw className="mr-2 h-4 w-4" />
-            Atualizar
-          </Button>
+          <BotaoAtualizar
+            buscando={buscando}
+            onAtualizar={() => queryClient.invalidateQueries({ queryKey: ['erp'] })}
+          />
         }
       />
       <div className="flex">{seletor}</div>
@@ -286,14 +283,10 @@ function VisaoPower({ seletor }: { seletor: ReactNode }) {
         description="Lentes da Power e o que precisa de reposição. Clique numa linha para ver os graus."
         isFetching={buscando}
         action={
-          <Button
-            variant="outline"
-            onClick={() => void queryClient.invalidateQueries({ queryKey: chave })}
-            disabled={buscando}
-          >
-            <RefreshCw className="mr-2 h-4 w-4" />
-            Atualizar
-          </Button>
+          <BotaoAtualizar
+            buscando={buscando}
+            onAtualizar={() => queryClient.invalidateQueries({ queryKey: chave })}
+          />
         }
       />
       <div className="flex">{seletor}</div>
@@ -313,14 +306,10 @@ function VisaoOticas({ seletor }: { seletor: ReactNode }) {
         description="O que cada ótica tem e o que uma loja pode mandar para a outra. Clique numa loja para ver só ela."
         isFetching={buscando}
         action={
-          <Button
-            variant="outline"
-            onClick={() => void queryClient.invalidateQueries({ queryKey: chave })}
-            disabled={buscando}
-          >
-            <RefreshCw className="mr-2 h-4 w-4" />
-            Atualizar
-          </Button>
+          <BotaoAtualizar
+            buscando={buscando}
+            onAtualizar={() => queryClient.invalidateQueries({ queryKey: chave })}
+          />
         }
       />
       <div className="flex">{seletor}</div>
@@ -341,15 +330,18 @@ function VisaoFocco({
   const queryClient = useQueryClient();
   const buscando = useIsFetching() > 0;
 
-  const atualizar = () => {
-    void queryClient.invalidateQueries({ queryKey: ['erp', 'panorama'] });
-    void queryClient.invalidateQueries({ queryKey: ['erp', 'focco'] });
-    void queryClient.invalidateQueries({ queryKey: ['panorama', 'estoque-inventariado'] });
-    void queryClient.invalidateQueries({ queryKey: ['inventarios-aguardando'] });
-    void queryClient.invalidateQueries({ queryKey: ['vendedores'] });
-    void queryClient.invalidateQueries({ queryKey: ['erp', 'movimentos'] });
-    void queryClient.invalidateQueries({ queryKey: ['itens-inventario', 'contados'] });
-  };
+  const atualizar = () =>
+    Promise.all(
+      [
+        ['erp', 'panorama'],
+        ['erp', 'focco'],
+        ['panorama', 'estoque-inventariado'],
+        ['inventarios-aguardando'],
+        ['vendedores'],
+        ['erp', 'movimentos'],
+        ['itens-inventario', 'contados'],
+      ].map((queryKey) => queryClient.invalidateQueries({ queryKey }))
+    );
 
   return (
     <>
@@ -358,52 +350,32 @@ function VisaoFocco({
         description={DESCRICAO_ABA[aba]}
         isFetching={buscando}
         action={
-          <Button variant="outline" onClick={atualizar} disabled={buscando}>
-            <RefreshCw className="mr-2 h-4 w-4" />
-            Atualizar
-          </Button>
+          <BotaoAtualizar buscando={buscando} onAtualizar={atualizar} />
         }
       />
 
-      <div className="flex">{seletor}</div>
+      {/* Empresa à esquerda, aba da Focco à direita, na mesma linha (Erick, 21/12/2026). */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        {seletor}
+        <AlternadorAbas nome="Assunto da Focco" abas={ABAS_FOCCO_UI} valor={aba} onValor={onAba} />
+      </div>
 
-      {/* O Radix desmonta a aba fechada: a venda de cada mala (uma ida ao Ciclone por
-          representante) só roda quando "Malas e contagens" está aberta. */}
-      <Tabs value={aba} onValueChange={(v) => onAba(v as AbaFocco)}>
-        <TabsList className="flex-wrap">
-          <TabsTrigger value="vendas" className="gap-2">
-            <Receipt className="h-4 w-4" aria-hidden="true" />
-            Vendas
-          </TabsTrigger>
-          <TabsTrigger value="estoque" className="gap-2">
-            <Package className="h-4 w-4" aria-hidden="true" />
-            Estoque
-          </TabsTrigger>
-          <TabsTrigger value="referencias" className="gap-2">
-            <Glasses className="h-4 w-4" aria-hidden="true" />
-            Referências
-          </TabsTrigger>
-          <TabsTrigger value="malas" className="gap-2">
-            <ClipboardCheck className="h-4 w-4" aria-hidden="true" />
-            Malas e contagens
-          </TabsTrigger>
-        </TabsList>
-        <TabsContent value="vendas" className="mt-6 space-y-6">
-          <FaturamentoFocco />
-        </TabsContent>
-        <TabsContent value="estoque" className="mt-6 space-y-6">
-          <FoccoEstoque onTentarDeNovo={atualizar} />
-        </TabsContent>
-        <TabsContent value="referencias" className="mt-6 space-y-6">
-          <PecasFocco />
-        </TabsContent>
-        <TabsContent value="malas" className="mt-6 space-y-6">
-          <FoccoMalas />
-        </TabsContent>
-      </Tabs>
+      {/* Só a aba aberta monta: a venda de cada mala (uma ida ao Ciclone por representante)
+          só roda quando "Malas e contagens" está aberta. */}
+      {aba === 'vendas' && <FaturamentoFocco />}
+      {aba === 'estoque' && <FoccoEstoque onTentarDeNovo={atualizar} />}
+      {aba === 'referencias' && <PecasFocco />}
+      {aba === 'malas' && <FoccoMalas />}
     </>
   );
 }
+
+const ABAS_FOCCO_UI: readonly AbaDoAlternador<AbaFocco>[] = [
+  { valor: 'vendas', rotulo: 'Vendas' },
+  { valor: 'estoque', rotulo: 'Estoque' },
+  { valor: 'referencias', rotulo: 'Referências' },
+  { valor: 'malas', rotulo: 'Malas e contagens' },
+];
 
 const DESCRICAO_ABA: Record<AbaFocco, string> = {
   vendas: 'Quanto a Focco faturou e recebeu, como faturou e por representante.',

@@ -127,6 +127,12 @@ export default {
           '0%, 60%, 100%': { transform: 'scale(0.7)', opacity: '0.4' },
           '30%': { transform: 'scale(1)', opacity: '1' },
         },
+        // Faixa de "atualizando" no topo (`RefetchIndicator`): um trecho de 40% da largura
+        // atravessa a janela. Começa e termina fora da tela, então não há salto no recomeço.
+        'faixa-carregando': {
+          '0%': { transform: 'translateX(-100%)' },
+          '100%': { transform: 'translateX(250%)' },
+        },
         'accordion-down': {
           from: {
             height: '0',
@@ -149,6 +155,7 @@ export default {
         // ver `PageLoader`. Mudar a duração exige mudar os atrasos junto, ou a onda
         // deixa de ser uniforme.
         respirar: 'respirar 1.5s ease-in-out infinite',
+        'faixa-carregando': 'faixa-carregando 1.2s ease-in-out infinite',
         'accordion-down': 'accordion-down 0.2s ease-out',
         'accordion-up': 'accordion-up 0.2s ease-out',
       },
