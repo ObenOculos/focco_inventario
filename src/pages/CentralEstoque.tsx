@@ -417,6 +417,12 @@ function FoccoEstoque({ onTentarDeNovo }: { onTentarDeNovo: () => void }) {
         externo={externo.data}
         falhou={interno.isError || externo.isError}
         onTentarDeNovo={onTentarDeNovo}
+        // A mais velha das duas: é a idade do número que aparece somado no topo.
+        consultadoEm={
+          interno.dataUpdatedAt && externo.dataUpdatedAt
+            ? new Date(Math.min(interno.dataUpdatedAt, externo.dataUpdatedAt))
+            : null
+        }
       />
       <SaldoHojePorMarca />
       <IdadeEstoque />

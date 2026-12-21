@@ -20,13 +20,18 @@ interface Props {
   externo: EstoqueExterno[] | undefined;
   falhou: boolean;
   onTentarDeNovo: () => void;
+  /** Quando o app buscou no Ciclone. A Focco é ao vivo (não há robô diário como na Power e
+   *  nas Óticas), mas o cache de 10 minutos pode mostrar um número de alguns minutos atrás. */
+  consultadoEm: Date | null;
 }
+
+const doisDigitos = (n: number) => String(n).padStart(2, '0');
 
 function pct(parte: number, total: number) {
   return total > 0 ? `${Math.round((parte / total) * 100)}%` : '—';
 }
 
-export function EstoqueFocco({ interno, externo, falhou, onTentarDeNovo }: Props) {
+export function EstoqueFocco({ interno, externo, falhou, onTentarDeNovo, consultadoEm }: Props) {
   const focco = useMemo(
     () => (interno && externo ? resumirEstoqueFocco(interno, externo) : null),
     [interno, externo]
@@ -50,9 +55,17 @@ export function EstoqueFocco({ interno, externo, falhou, onTentarDeNovo }: Props
 
   return (
     <section aria-labelledby="estoque-focco" className="space-y-4 rounded-2xl border bg-card p-5">
-      <h2 id="estoque-focco" className="text-lg font-semibold">
-        Estoque da Focco
-      </h2>
+      <div className="flex flex-wrap items-baseline justify-between gap-2">
+        <h2 id="estoque-focco" className="text-lg font-semibold">
+          Estoque da Focco
+        </h2>
+        {consultadoEm && (
+          <span className="text-xs text-muted-foreground">
+            Ciclone · consultado às {doisDigitos(consultadoEm.getHours())}:
+            {doisDigitos(consultadoEm.getMinutes())}
+          </span>
+        )}
+      </div>
 
       {focco ? (
         <>
