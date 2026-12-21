@@ -1,27 +1,27 @@
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { format, subDays } from 'date-fns';
-import { ChevronRight, ClipboardCheck, Glasses, Package, Receipt } from 'lucide-react';
+import { ChevronRight } from 'lucide-react';
 import { useIsFetching, useQueries, useQueryClient } from '@tanstack/react-query';
 import { AppLayout } from '@/components/layout/AppLayout';
 import { PageHeader } from '@/components/PageHeader';
-import { EstoqueFocco } from '@/components/central/EstoqueFocco';
-import { MesFocco } from '@/components/central/MesFocco';
-import { SaldoHojePorMarca } from '@/components/central/SaldoHojePorMarca';
-import { IdadeEstoque } from '@/components/central/IdadeEstoque';
 import { RemessasPorRepresentante } from '@/components/central/RemessasPorRepresentante';
 import { FaturamentoFocco } from '@/components/central/FaturamentoFocco';
-import { ResumoGeral } from '@/components/central/ResumoGeral';
-import { EstoqueOticas } from '@/components/central/EstoqueOticas';
-import { EstoquePower } from '@/components/central/EstoquePower';
+import { EstoqueGrupo } from '@/components/central/EstoqueGrupo';
+import { useEstoqueDoGrupo } from '@/hooks/useEstoqueDoGrupo';
+import { FiltroLocais } from '@/components/central/FiltroLocais';
+import { NOME_EMPRESA, type EmpresaGrupo } from '@/lib/estoqueUnificado';
+import { VendaOticas } from '@/components/central/VendaOticas';
+import { MesesPower } from '@/components/central/MesesPower';
+import { useOticasEstoqueQuery } from '@/hooks/useOticasEstoqueQuery';
+import { usePowerEstoqueQuery } from '@/hooks/usePowerEstoqueQuery';
 import { PerguntaRepresentante } from '@/components/mala/PerguntaRepresentante';
 import { usePerguntasDasMalas } from '@/hooks/usePerguntasDasMalas';
 import { PecasFocco } from '@/components/central/PecasFocco';
 import { Pendencia } from '@/components/central/estoqueGrupoUi';
-import { Segmentado } from '@/components/comparativo/Segmentado';
 import { SecaoRecolhivel } from '@/components/SecaoRecolhivel';
 import { BotaoAtualizar } from '@/components/BotaoAtualizar';
-import { AlternadorAbas, type AbaDoAlternador } from '@/components/AlternadorAbas';
+import { Segmentado, type OpcaoSegmento } from '@/components/comparativo/Segmentado';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import { useVendedoresQuery } from '@/hooks/useVendedoresQuery';
@@ -32,7 +32,6 @@ import { opcoesMovimentos } from '@/hooks/useConsultaErpQuery';
 import { opcoesItensContados, useCatalogoDeGradesQuery } from '@/hooks/useReposicaoMalaQuery';
 import { DIAS_DE_COBERTURA, montarReposicao, pecas, unidades } from '@/lib/reposicaoMala';
 import {
-  useEstoqueExternoQuery,
   useEstoqueInternoQuery,
   useEstoqueInventariadoQuery,
   opcoesEstoqueExterno,
@@ -176,42 +175,45 @@ const ORDEM_ETAPA: Record<EtapaCiclo | 'em-dia', number> = {
   'em-dia': 3,
 };
 
-type Empresa = 'geral' | 'focco' | 'power' | 'oticas';
-
 /**
- * As duas metades da Focco (pedido do Erick, 14/12/2026): o que a empresa TEM e vende, e o
- * trabalho do inventário (malas, contagens, perguntas). Juntas numa página só, o ciclo da
- * mala ficava espremido entre o faturamento e as referências.
+ * A Visão geral é UMA tela para o grupo inteiro, com abas por assunto e o filtro de Loja no
+ * topo valendo para todas (Fábio, 21/12/2026, "como a Visão Geral da cobrança"). Até então
+ * cada empresa tinha a sua aba (Geral / Focco / Power / Óticas) e o mesmo número aparecia em
+ * três lugares com três desenhos.
  */
-type AbaFocco = 'vendas' | 'estoque' | 'referencias' | 'malas';
-// Uma aba por assunto (pedido de 14/12/2026: "evite grandes volumes numa única página").
-const ABAS_FOCCO: AbaFocco[] = ['vendas', 'estoque', 'referencias', 'malas'];
+type Aba = 'estoque' | 'vendas' | 'referencias' | 'malas';
+const ABAS: Aba[] = ['estoque', 'vendas', 'referencias', 'malas'];
 
-// Geral primeiro e como padrão (pedido do Erick, 12/12/2026): é a porta de entrada, e as
-// três empresas viram o detalhe dela.
-const EMPRESAS = [
-  { valor: 'geral', rotulo: 'Geral' },
-  { valor: 'focco', rotulo: 'Focco' },
-  { valor: 'power', rotulo: 'Power' },
-  { valor: 'oticas', rotulo: 'Óticas' },
-] as const;
+const ABAS_UI: readonly OpcaoSegmento<Aba>[] = [
+  { valor: 'estoque', rotulo: 'Estoque' },
+  { valor: 'vendas', rotulo: 'Vendas' },
+  { valor: 'referencias', rotulo: 'Referências' },
+  { valor: 'malas', rotulo: 'Malas e contagens' },
+];
+
+const DESCRICAO_ABA: Record<Aba, string> = {
+  estoque: 'Quanto há, onde está e de que marca. Escolha as lojas no filtro ao lado.',
+  vendas: 'Quanto cada empresa vendeu, mês a mês.',
+  referencias: 'Cada referência da Focco: o que falta, o que está acabando e onde está.',
+  malas: 'O que precisa de você nas malas. Clique numa mala para conferir, aprovar e repor.',
+};
 
 const CHAVE_ULTIMA_ABA = 'central:ultima-aba';
+const CHAVE_LOJAS = 'central:lojas-excluidas';
 
-/**
- * A empresa manda na página INTEIRA, não só no cartão do topo: mala e contagem só existem
- * na Focco, e deixá-las embaixo do estoque da Power sugeria que fossem dela. Cada visão é
- * um componente próprio para que as consultas do Ciclone nem rodem fora da Focco.
- *
- * Fica na URL para o link e o "voltar" do navegador preservarem a empresa.
- */
+function lerExcluidos(): string[] {
+  try {
+    const v = JSON.parse(sessionStorage.getItem(CHAVE_LOJAS) ?? '[]');
+    return Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : [];
+  } catch {
+    return [];
+  }
+}
+
 export default function CentralEstoque() {
   const [urlParams, setParams] = useSearchParams();
   // Volta onde estava (Erick, 21/12/2026): o "Visão geral" do menu leva a `/central` sem
-  // `?empresa=&aba=`, e sair da Focco › Estoque e voltar caía sempre em "Geral" — que, sem
-  // nada carregado, parecia a página inteira recarregando. A última escolha fica na sessão
-  // da aba do navegador (só a escolha, nenhum dado). Enquanto restaura, já desenha o
-  // restaurado: desenhar "Geral" por um instante dispararia as consultas dela à toa.
+  // `?aba=`. A última escolha fica na sessão da aba do navegador (só a escolha, nenhum dado).
   const [pendente, setPendente] = useState<string | null>(() =>
     urlParams.toString() ? null : sessionStorage.getItem(CHAVE_ULTIMA_ABA) || null
   );
@@ -223,211 +225,138 @@ export default function CentralEstoque() {
   useEffect(() => {
     if (pendente === null) sessionStorage.setItem(CHAVE_ULTIMA_ABA, urlParams.toString());
   }, [urlParams, pendente]);
-  const params = pendente !== null ? new URLSearchParams(pendente) : urlParams;
-
-  const pedida = params.get('empresa');
-  const empresa: Empresa = EMPRESAS.find((e) => e.valor === pedida)?.valor ?? 'geral';
-  const abaFocco: AbaFocco = ABAS_FOCCO.find((a) => a === params.get('aba')) ?? 'vendas';
-
-  const seletor = (
-    <Segmentado<Empresa>
-      nome="Empresa"
-      opcoes={EMPRESAS}
-      valor={empresa}
-      onValor={(e) => setParams(e === 'geral' ? {} : { empresa: e })}
-    />
+  const params = useMemo(
+    () => (pendente !== null ? new URLSearchParams(pendente) : urlParams),
+    [pendente, urlParams]
   );
+  const aba: Aba = ABAS.find((a) => a === params.get('aba')) ?? 'estoque';
+
+  const estoque = useEstoqueDoGrupo();
+  const [excluidos, setExcluidosEstado] = useState<string[]>(lerExcluidos);
+  const setExcluidos = (ids: string[]) => {
+    setExcluidosEstado(ids);
+    sessionStorage.setItem(CHAVE_LOJAS, JSON.stringify(ids));
+  };
+
+  // Links antigos (`?empresa=power`, a ficha da mala, a página da lente) apontam para uma
+  // empresa: viram o filtro de Loja só com ela, assim que as três fontes responderem (antes
+  // disso faltariam lojas para excluir e uma ótica chegaria marcada).
+  const empresaDoLink = params.get('empresa') as EmpresaGrupo | null;
+  const tudoRespondeu = Object.values(estoque.situacao).every((s) => s !== 'carregando');
+  useEffect(() => {
+    if (!empresaDoLink || !tudoRespondeu) return;
+    if (['focco', 'power', 'oticas'].includes(empresaDoLink)) {
+      const ids = estoque.locais.filter((l) => l.empresa !== empresaDoLink).map((l) => l.id);
+      setExcluidosEstado(ids);
+      sessionStorage.setItem(CHAVE_LOJAS, JSON.stringify(ids));
+    }
+    const novo = new URLSearchParams(params);
+    novo.delete('empresa');
+    if (empresaDoLink === 'power' || empresaDoLink === 'oticas') novo.delete('aba');
+    setParams(novo, { replace: true });
+  }, [empresaDoLink, tudoRespondeu, estoque.locais, params, setParams]);
+
+  // Loja que sumiu da fonte não pode ficar "excluída" para sempre na sessão.
+  // Filtro que, com tudo carregado, não deixa loja nenhuma (as lojas mudaram de código) volta
+  // a "todas": página vazia por filtro parece dado faltando.
+  const filtrados = excluidos.filter((id) => estoque.locais.some((l) => l.id === id));
+  const excluidosValidos =
+    tudoRespondeu && filtrados.length >= estoque.locais.length ? [] : filtrados;
+  const ativos = estoque.locais.filter((l) => !excluidosValidos.includes(l.id));
+  const empresasAtivas = (['focco', 'power', 'oticas'] as EmpresaGrupo[]).filter(
+    (e) => ativos.some((l) => l.empresa === e) || estoque.situacao[e] !== 'ok'
+  );
+
+  const queryClient = useQueryClient();
+  const buscando = useIsFetching() > 0;
+  const atualizar = () =>
+    Promise.all(
+      [
+        ['erp'],
+        ['panorama', 'estoque-inventariado'],
+        ['inventarios-aguardando'],
+        ['vendedores'],
+        ['itens-inventario', 'contados'],
+      ].map((queryKey) => queryClient.invalidateQueries({ queryKey }))
+    );
+
+  const irPara = (a: Aba) => setParams(a === 'estoque' ? {} : { aba: a });
 
   return (
     <AppLayout>
       <div className="space-y-6">
-        {empresa === 'geral' ? (
-          <VisaoGeral
-            seletor={seletor}
-            onAbrir={(e, aba) => setParams(aba ? { empresa: e, aba } : { empresa: e })}
-          />
-        ) : empresa === 'power' ? (
-          <VisaoPower seletor={seletor} />
-        ) : empresa === 'oticas' ? (
-          <VisaoOticas seletor={seletor} />
-        ) : (
-          <VisaoFocco
-            seletor={seletor}
-            aba={abaFocco}
-            onAba={(aba) =>
-              setParams(aba === 'vendas' ? { empresa: 'focco' } : { empresa: 'focco', aba })
-            }
+        <PageHeader
+          title="Visão geral"
+          description={DESCRICAO_ABA[aba]}
+          isFetching={buscando}
+          action={<BotaoAtualizar buscando={buscando} onAtualizar={atualizar} />}
+        />
+
+        {/* Loja à esquerda e as abas à direita, todas à vista (Fábio, 21/12/2026: sem as
+            setas "< >", que escondiam as outras abas). Sem filtro, as abas continuam à direita. */}
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          {aba === 'estoque' || aba === 'vendas' ? (
+            <FiltroLocais
+              locais={estoque.locais}
+              excluidos={excluidosValidos}
+              onExcluidos={setExcluidos}
+            />
+          ) : (
+            <span />
+          )}
+          <Segmentado<Aba> nome="Assunto" opcoes={ABAS_UI} valor={aba} onValor={irPara} />
+        </div>
+
+        {/* Só a aba aberta monta: a venda de cada mala (uma ida ao Ciclone por representante)
+            só roda quando "Malas e contagens" está aberta. */}
+        {aba === 'estoque' && (
+          <EstoqueGrupo
+            estoque={estoque}
+            excluidos={excluidosValidos}
           />
         )}
+        {aba === 'vendas' && <VendasGrupo empresas={empresasAtivas} />}
+        {aba === 'referencias' && <PecasFocco />}
+        {aba === 'malas' && <FoccoMalas />}
       </div>
     </AppLayout>
   );
 }
 
-function VisaoGeral({
-  seletor,
-  onAbrir,
-}: {
-  seletor: ReactNode;
-  onAbrir: (e: 'focco' | 'power' | 'oticas', aba?: AbaFocco) => void;
-}) {
-  const queryClient = useQueryClient();
-  const buscando = useIsFetching({ queryKey: ['erp'] }) > 0;
-  return (
-    <>
-      <PageHeader
-        title="Visão geral"
-        description="As três empresas lado a lado. Clique numa para ver o detalhe."
-        isFetching={buscando}
-        action={
-          <BotaoAtualizar
-            buscando={buscando}
-            onAtualizar={() => queryClient.invalidateQueries({ queryKey: ['erp'] })}
-          />
-        }
-      />
-      <div className="flex">{seletor}</div>
-      <ResumoGeral onAbrir={onAbrir} />
-    </>
+/** Vendas de cada empresa marcada no filtro, uma embaixo da outra, cada uma com o nome. */
+function VendasGrupo({ empresas }: { empresas: EmpresaGrupo[] }) {
+  const PONTO: Record<EmpresaGrupo, string> = {
+    focco: 'bg-empresa-focco',
+    power: 'bg-empresa-power',
+    oticas: 'bg-empresa-oticas',
+  };
+  const titulo = (e: EmpresaGrupo) => (
+    <h2 className="flex items-center gap-2 text-xl font-bold">
+      <span className={`h-3 w-3 rounded-full ${PONTO[e]}`} aria-hidden="true" />
+      {NOME_EMPRESA[e]}
+    </h2>
   );
-}
-
-function VisaoPower({ seletor }: { seletor: ReactNode }) {
-  const queryClient = useQueryClient();
-  const chave = ['erp', 'power'];
-  const buscando = useIsFetching({ queryKey: chave }) > 0;
   return (
-    <>
-      <PageHeader
-        title="Visão geral"
-        description="Lentes da Power e o que precisa de reposição. Clique numa linha para ver os graus."
-        isFetching={buscando}
-        action={
-          <BotaoAtualizar
-            buscando={buscando}
-            onAtualizar={() => queryClient.invalidateQueries({ queryKey: chave })}
-          />
-        }
-      />
-      <div className="flex">{seletor}</div>
-      <EstoquePower />
-    </>
-  );
-}
-
-function VisaoOticas({ seletor }: { seletor: ReactNode }) {
-  const queryClient = useQueryClient();
-  const chave = ['erp', 'oticas'];
-  const buscando = useIsFetching({ queryKey: chave }) > 0;
-  return (
-    <>
-      <PageHeader
-        title="Visão geral"
-        description="O que cada ótica tem e o que uma loja pode mandar para a outra. Clique numa loja para ver só ela."
-        isFetching={buscando}
-        action={
-          <BotaoAtualizar
-            buscando={buscando}
-            onAtualizar={() => queryClient.invalidateQueries({ queryKey: chave })}
-          />
-        }
-      />
-      <div className="flex">{seletor}</div>
-      <EstoqueOticas />
-    </>
-  );
-}
-
-function VisaoFocco({
-  seletor,
-  aba,
-  onAba,
-}: {
-  seletor: ReactNode;
-  aba: AbaFocco;
-  onAba: (aba: AbaFocco) => void;
-}) {
-  const queryClient = useQueryClient();
-  const buscando = useIsFetching() > 0;
-
-  const atualizar = () =>
-    Promise.all(
-      [
-        ['erp', 'panorama'],
-        ['erp', 'focco'],
-        ['panorama', 'estoque-inventariado'],
-        ['inventarios-aguardando'],
-        ['vendedores'],
-        ['erp', 'movimentos'],
-        ['itens-inventario', 'contados'],
-      ].map((queryKey) => queryClient.invalidateQueries({ queryKey }))
-    );
-
-  return (
-    <>
-      <PageHeader
-        title="Visão geral"
-        description={DESCRICAO_ABA[aba]}
-        isFetching={buscando}
-        action={
-          <BotaoAtualizar buscando={buscando} onAtualizar={atualizar} />
-        }
-      />
-
-      {/* Empresa à esquerda, aba da Focco à direita, na mesma linha (Erick, 21/12/2026). */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        {seletor}
-        <AlternadorAbas nome="Assunto da Focco" abas={ABAS_FOCCO_UI} valor={aba} onValor={onAba} />
-      </div>
-
-      {/* Só a aba aberta monta: a venda de cada mala (uma ida ao Ciclone por representante)
-          só roda quando "Malas e contagens" está aberta. */}
-      {aba === 'vendas' && <FaturamentoFocco />}
-      {aba === 'estoque' && <FoccoEstoque onTentarDeNovo={atualizar} />}
-      {aba === 'referencias' && <PecasFocco />}
-      {aba === 'malas' && <FoccoMalas />}
-    </>
-  );
-}
-
-const ABAS_FOCCO_UI: readonly AbaDoAlternador<AbaFocco>[] = [
-  { valor: 'vendas', rotulo: 'Vendas' },
-  { valor: 'estoque', rotulo: 'Estoque' },
-  { valor: 'referencias', rotulo: 'Referências' },
-  { valor: 'malas', rotulo: 'Malas e contagens' },
-];
-
-const DESCRICAO_ABA: Record<AbaFocco, string> = {
-  vendas: 'Quanto a Focco faturou e recebeu, como faturou e por representante.',
-  estoque: 'Onde estão os óculos e o que entrou e saiu de cada marca.',
-  referencias: 'Cada referência: o que falta, o que está acabando e onde está.',
-  malas: 'O que precisa de você nas malas. Clique numa mala para conferir, aprovar e repor.',
-};
-
-/** Onde estão os óculos e a movimentação por marca (a planilha do Fábio). */
-function FoccoEstoque({ onTentarDeNovo }: { onTentarDeNovo: () => void }) {
-  // O Ciclone vai sem clique: esta é a tela de abrir e ver. O cache de 10 minutos das
-  // consultas do Panorama evita repetir a viagem a cada volta para a página.
-  const interno = useEstoqueInternoQuery({ nivel: 'modelo' });
-  const externo = useEstoqueExternoQuery({ nivel: 'categoria' });
-  return (
-    <>
-      <EstoqueFocco
-        interno={interno.data}
-        externo={externo.data}
-        falhou={interno.isError || externo.isError}
-        onTentarDeNovo={onTentarDeNovo}
-        // A mais velha das duas: é a idade do número que aparece somado no topo.
-        consultadoEm={
-          interno.dataUpdatedAt && externo.dataUpdatedAt
-            ? new Date(Math.min(interno.dataUpdatedAt, externo.dataUpdatedAt))
-            : null
-        }
-      />
-      <SaldoHojePorMarca />
-      <IdadeEstoque />
-      <MesFocco />
-    </>
+    <div className="space-y-10">
+      {empresas.includes('focco') && (
+        <div className="space-y-4">
+          {titulo('focco')}
+          <FaturamentoFocco />
+        </div>
+      )}
+      {empresas.includes('oticas') && (
+        <div className="space-y-4">
+          {titulo('oticas')}
+          <VendasOticas />
+        </div>
+      )}
+      {empresas.includes('power') && (
+        <div className="space-y-4">
+          {titulo('power')}
+          <VendasPower />
+        </div>
+      )}
+    </div>
   );
 }
 
@@ -877,4 +806,31 @@ function LinhaDaMala({
       </span>
     </button>
   );
+}
+
+/** Fonte fora do ar ou ainda carregando: a mesma frase nas duas empresas de planilha. */
+function SemDado({ falhou, texto }: { falhou: boolean; texto: string }) {
+  return falhou ? (
+    <p className="rounded-2xl border bg-card p-5 text-sm text-muted-foreground">{texto}</p>
+  ) : (
+    <Skeleton className="h-64 rounded-2xl" />
+  );
+}
+
+function VendasOticas() {
+  const q = useOticasEstoqueQuery();
+  const vendas = q.data?.vendas;
+  if (vendas && vendas.meses.length > 0) return <VendaOticas vendas={vendas} />;
+  return (
+    <SemDado
+      falhou={q.isError || q.isSuccess}
+      texto="A venda das óticas não respondeu agora (pasta do DRE na rede)."
+    />
+  );
+}
+
+function VendasPower() {
+  const q = usePowerEstoqueQuery();
+  if (q.data) return <MesesPower meses={q.data.meses} />;
+  return <SemDado falhou={q.isError} texto="As planilhas do Microbit não responderam agora." />;
 }

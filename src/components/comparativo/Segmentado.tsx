@@ -12,7 +12,7 @@
  * sem relação, que é exatamente o oposto do que a disposição quer dizer.
  */
 
-interface OpcaoSegmento<T extends string> {
+export interface OpcaoSegmento<T extends string> {
   valor: T;
   rotulo: string;
 }

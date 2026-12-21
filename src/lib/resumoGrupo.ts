@@ -58,7 +58,7 @@ export interface Resumo {
  * citada ao Fábio sairia 3 horas errada. Por isso o fuso vai explícito: o Brasil não tem
  * horário de verão desde 2019, então -03:00 vale o ano todo.
  */
-function lerData(iso: string | null | undefined): Date | null {
+export function lerData(iso: string | null | undefined): Date | null {
   if (!iso) return null;
   if (/[zZ]|[+-]\d\d:?\d\d$/.test(iso)) return new Date(iso);
   return new Date(/^\d{4}-\d{2}-\d{2}$/.test(iso) ? `${iso}T00:00:00-03:00` : `${iso}-03:00`);
