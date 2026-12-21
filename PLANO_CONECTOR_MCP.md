@@ -174,7 +174,7 @@ Playground (platform.openai.com) é a API paga, não é ali.
   `@supabase/server` ficou de fora porque exige chave assimétrica e o projeto assina em HS256
   (JWKS de produção vazio). ERP: chama a `erp-consulta` repassando o token.
 - Teste local (gateway real, banco local): 401 com `WWW-Authenticate` sem token; `initialize`,
-  `tools/list` e `tools/call` OK em ~22 s. Focco 68.044 unid., Power 17.035, Óticas 4.728.
+  `tools/list` e `tools/call` OK em ~22 s; os totais das três operações bateram com a tela.
   As pendências de mala vieram do banco LOCAL (cópia velha), não valem como conferência.
 - Para testar de novo: `npm run db:start`, `supabase/functions/.env` com `ERP_GATEWAY_URL`
   (`http://host.docker.internal:8000`) e `ERP_GATEWAY_SECRET`, `npx supabase functions serve
@@ -232,12 +232,12 @@ a anon key do app é um JWT HS256.
 - Revisar as descrições das consultas com perguntas reais do Fábio.
 
 **3 CONSULTAS NOVAS TESTADAS NO LOCAL em 21/12/2026 (sem commit, sem deploy).**
-- `faturamento_focco(de, ate)`: contas de `src/lib/faturamentoFocco.ts`. Nov/2026: venda
-  R$ 242.892,31, 2.678 unid., 110 docs; formas e representantes somam a venda. `ate` futuro vira
+- `faturamento_focco(de, ate)`: contas de `src/lib/faturamentoFocco.ts`. Nov/2026: venda,
+  unidades e documentos iguais à tela; formas e representantes somam a venda. `ate` futuro vira
   hoje; período invertido ou > 400 dias volta erro legível. Por representante o recebido é SÓ em
   dinheiro (soma = `recebido.em_dinheiro`): o campo chama `recebido_em_dinheiro` por isso.
-- `estoque_focco_por_marca`: `focoPorMarca` em `resumoGrupo.ts`. Total 68.022 unid., 3.278
-  peças, R$ 1.964.633,69 a custo: idêntico ao cartão Focco do `estoque_grupo` na mesma hora.
+- `estoque_focco_por_marca`: `focoPorMarca` em `resumoGrupo.ts`. Total de unidades, peças e
+  custo idêntico ao cartão Focco do `estoque_grupo` na mesma hora.
 - `inventarios_recentes(vendedor?, limite?)`: banco do app; filtro por nome/código e aviso
   quando o vendedor não existe. No local os dados são a cópia velha (julho).
 - NO AR 21/12 (f7f9dfe + deploy da função).
@@ -247,8 +247,9 @@ a anon key do app é um JWT HS256.
   migração (Erick: "tudo foi transferido para a loja 2"). Corte num lugar só, no gateway:
   `focco.EMPRESAS_ESTOQUE = [2]`, padrão de `/estoque`, `/estoque-externo`, `/focco/pecas` e da
   parte de estoque de `/focco/mes`. Faturamento e pedidos seguem nas duas. Panorama continua
-  podendo escolher a empresa (consulta). Total da Focco: 68.022 → **32.034 unid., R$ 879.322,44**
-  (cartão, por marca e por local batem).
+  podendo escolher a empresa (consulta). O total da Focco caiu
+  para menos da metade (a 1 contava a mesma mercadoria de novo); cartão, por marca e por local
+  batem entre si.
 - `estoque_focco_por_marca × local` → consulta `estoque_focco_por_local`: depósito + mala de cada
   um (nome), peças/unidades/custo, totais depósito/malas/geral, data da posição.
 - Óticas → `estoque_oticas_por_loja`: armações/sol/acessórios por loja, unidades e custo, total
