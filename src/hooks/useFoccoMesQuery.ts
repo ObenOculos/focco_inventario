@@ -198,10 +198,29 @@ export type RecebidoFocco = [
   valor: number,
 ];
 
+/**
+ * Um item de nota de venda, por referência + cor (ponto 5 do Fábio, 22/12/2026). A nota vem
+ * pelo `id` da `NotaFocco`; data, vendedor e cliente estão lá. No bloco 50% unidades e custo
+ * vêm zerados, pela mesma regra das peças da nota.
+ */
+export type ItemVendaFocco = [
+  nota: string,
+  referencia: string,
+  cor: string,
+  nome: string,
+  marca: string,
+  tipo: string,
+  unidades: number,
+  valor: number,
+  custo: number,
+];
+
 export interface PeriodoFocco {
   de: string;
   ate: string;
   notas: NotaFocco[];
+  /** Ausente quando o gateway ainda é o anterior a 22/12/2026. */
+  itens?: ItemVendaFocco[];
   recebidos: RecebidoFocco[];
 }
 

@@ -4,6 +4,7 @@ import { CartaoResumo, type MetricaCartao } from '@/components/CartaoResumo';
 import { FaturamentoFocco, FiltroPeriodo } from '@/components/central/FaturamentoFocco';
 import { MesesPower } from '@/components/central/MesesPower';
 import { VendaOticas } from '@/components/central/VendaOticas';
+import { VendaPorProduto } from '@/components/central/VendaPorProduto';
 import { Skeleton } from '@/components/ui/skeleton';
 import { useFoccoPeriodoQuery } from '@/hooks/useFoccoMesQuery';
 import { useOticasEstoqueQuery } from '@/hooks/useOticasEstoqueQuery';
@@ -254,7 +255,11 @@ export function VendasDoGrupo({
         />
       )}
 
-      {/* 3 · O detalhe de cada empresa, no mesmo período */}
+      {/* 3 · O que saiu, produto a produto (ponto 5 do Fábio, 22/12/2026). Só a Focco manda
+          a venda por item; SSótica e Microbit exportam o total do mês. */}
+      {comFocco && focco.data && <VendaPorProduto dados={focco.data} />}
+
+      {/* 4 · O detalhe de cada empresa, no mesmo período */}
       {comFocco && (
         <Detalhe empresa="focco">
           <FaturamentoFocco periodo={periodo} onPeriodo={setPeriodo} />

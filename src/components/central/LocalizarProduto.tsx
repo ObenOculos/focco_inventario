@@ -2,6 +2,7 @@ import { Fragment, useMemo, useState } from 'react';
 import { ChevronRight, MapPin, Package, Search, Wallet } from 'lucide-react';
 import { CartaoResumo } from '@/components/CartaoResumo';
 import { SeletorMarcas } from '@/components/SeletorMarcas';
+import { ConsultaGrauPower } from '@/components/central/ConsultaGrauPower';
 import { FiltroSelect } from '@/components/central/FiltroSelect';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -314,6 +315,10 @@ export function LocalizarProduto({ estoque }: { estoque: EstoqueDoGrupo }) {
           </div>
         )}
       </CartaoResumo>
+
+      {/* A Power acima é por grupo de lente (o custo do Microbit é por grupo); o grau tem a
+          consulta dele (ponto 1 do Fábio, 22/12/2026). */}
+      {(!empresa || empresa === 'power') && <ConsultaGrauPower />}
     </div>
   );
 }

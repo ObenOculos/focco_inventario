@@ -27,7 +27,14 @@ const TD = 'px-3 py-2.5 text-right tabular-nums';
 const dia = (iso: string) => format(new Date(iso), 'dd/MM');
 
 /** Diferença com sinal E palavra: a cor sozinha não diz falta de sobra a quem não vê cor. */
-export function Diferenca({ valor }: { valor: number | null }) {
+export function Diferenca({
+  valor,
+  empilhada = false,
+}: {
+  valor: number | null;
+  /** A palavra embaixo do número: a coluna fica estreita na tabela das malas. */
+  empilhada?: boolean;
+}) {
   if (valor === null) return <span className="text-muted-foreground">—</span>;
   if (valor === 0)
     return (
@@ -41,7 +48,9 @@ export function Diferenca({ valor }: { valor: number | null }) {
     >
       {valor > 0 ? '+' : '−'}
       {fmt(Math.abs(valor))}{' '}
-      <span className="text-xs font-normal">{valor < 0 ? 'falta' : 'sobra'}</span>
+      <span className={`text-xs font-normal ${empilhada ? 'block' : ''}`}>
+        {valor < 0 ? 'falta' : 'sobra'}
+      </span>
     </span>
   );
 }

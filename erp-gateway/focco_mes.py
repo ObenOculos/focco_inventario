@@ -213,6 +213,37 @@ GROUP BY n.pgemp_codigo, n.pgfll_codigo, n.vdnfs_sequencianotafiscal
 ORDER BY n.vdnfs_datamovimento, n.vdnfs_numeronotafiscal
 """
 
+# Os itens das mesmas notas de _SQL_NOTAS, por referencia + cor (ponto 5 do Fabio, 22/12/2026:
+# "unidade, vendedor, produto, referencia, cor, quantidade e data"). A nota vem pela chave
+# empresa-sequencia; data, vendedor e forma ja estao na nota e nao se repetem aqui.
+_SQL_ITENS_VENDA = """
+SELECT n.pgemp_codigo,
+       n.vdnfs_sequencianotafiscal,
+       prod.eqpdg_codigo,
+       MAX(prod.eqcor_codigo),
+       MAX(gen.eqpdg_nome),
+       MAX(col.eqcol_descricao),
+       MAX(tpr.eqtpr_descricao),
+       SUM(COALESCE(prod.vdnfp_quantidade, 0)),
+       SUM(COALESCE(prod.vdnfp_valorliquidoreal, 0)),
+       SUM(COALESCE(prod.vdnfp_quantidade, 0) * COALESCE(prod.vdnfp_valorcusto, 0))
+FROM vd_notafiscalsaida n
+JOIN vd_notafiscalsaidaproduto prod
+      ON  n.pgemp_codigo = prod.pgemp_codigo
+      AND n.pgfll_codigo = prod.pgfll_codigo
+      AND n.vdnfs_sequencianotafiscal = prod.vdnfs_sequencianotafiscal
+JOIN pg_operacaofiscal opr ON opr.pgopr_codigo = n.pgopr_codigo
+LEFT JOIN eq_produtogenerico gen
+      ON gen.pgemp_codigo = n.pgemp_codigo AND gen.eqpdg_codigo = prod.eqpdg_codigo
+LEFT JOIN eq_colecao col ON col.eqcol_codigo = gen.eqcol_codigo
+LEFT JOIN eq_tipoproduto tpr ON tpr.eqtpr_codigo = gen.eqtpr_codigo
+WHERE n.pgemp_codigo = ANY(%(empresas)s)
+  AND n.vdnfs_datamovimento BETWEEN %(de)s AND %(ate)s
+  AND opr.pgopr_descricao ILIKE 'VENDA%%'
+GROUP BY n.pgemp_codigo, n.pgfll_codigo, n.vdnfs_sequencianotafiscal,
+         prod.eqpdg_codigo, prod.eqcor_codigo
+"""
+
 # Uma linha por titulo baixado. A forma e a da maior parte da baixa: uma baixa paga com
 # duas formas e rara, e dividi-la por titulo inventaria precisao que o Ciclone nao tem.
 _SQL_RECEBIDO = """
@@ -854,6 +885,22 @@ def periodo(de: date, ate: date, empresas: list[int] | None = None) -> dict:
             0.0 if repete else round(float(custo or 0), 2),
         ])
 
+    # Os itens de cada nota, em tupla (milhares no ano): nota, referência, cor, nome, marca,
+    # tipo, unidades, valor, custo. Os do bloco 50% saem com 0 unidade e 0 custo, pela mesma
+    # regra das peças da nota: as peças já contam na nota que ele completa.
+    repete_nota = {n[0] for n in notas if n[6] == "bloco50"}
+    itens = []
+    for emp, seq, ref, cor, nome, marca, tipo, qtd, valor, custo in _consultar(_SQL_ITENS_VENDA, {
+            "empresas": empresas, "de": de, "ate": ate}):
+        chave = f"{emp}-{seq}"
+        repete = chave in repete_nota
+        c = _texto(cor)
+        itens.append([
+            chave, _texto(ref), "" if c.upper() == "COR" else c, _texto(nome), _texto(marca),
+            _texto(tipo), 0 if repete else float(qtd or 0), round(float(valor or 0), 2),
+            0.0 if repete else round(float(custo or 0), 2),
+        ])
+
     recebidos = []
     for dia, titulo, parcela, cliente, ven, vendedor, forma, nome_forma, valor in _consultar(
             _SQL_RECEBIDO, {"empresas": empresas, "de": de, "ate": ate}):
@@ -863,4 +910,5 @@ def periodo(de: date, ate: date, empresas: list[int] | None = None) -> dict:
             _texto(nome_forma).title() or "Sem forma", forma in FORMAS_DINHEIRO,
             round(float(valor or 0), 2),
         ])
-    return {"de": de.isoformat(), "ate": ate.isoformat(), "notas": notas, "recebidos": recebidos}
+    return {"de": de.isoformat(), "ate": ate.isoformat(), "notas": notas, "itens": itens,
+            "recebidos": recebidos}

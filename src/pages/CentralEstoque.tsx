@@ -25,6 +25,8 @@ import {
   type MovimentoNoPeriodo,
 } from '@/hooks/useTresEstoquesDasMalas';
 import { FiltroSelect } from '@/components/central/FiltroSelect';
+import { FiltroPeriodo } from '@/components/central/FiltroPeriodo';
+import { ULTIMOS_30_DIAS, type Periodo } from '@/lib/periodo';
 import { Input } from '@/components/ui/input';
 import { somarTres } from '@/lib/tresEstoques';
 import { nomeCurto } from '@/lib/faturamentoFocco';
@@ -474,10 +476,8 @@ function FoccoMalas({ estoque }: { estoque: ReturnType<typeof useEstoqueDoGrupo>
   // Filtros da tabela (Erick, 22/12/2026): qual contagem vale, o intervalo do movimento e o
   // representante. O Teórico não segue o intervalo: é saldo, conta desde a mala vazia.
   const [base, setBase] = useState<BaseInventario>('aprovada');
-  const [periodo, setPeriodo] = useState(() => ({
-    de: format(subDays(new Date(), 29), 'yyyy-MM-dd'),
-    ate: format(new Date(), 'yyyy-MM-dd'),
-  }));
+  const [periodo, setPeriodo] = useState<Periodo>(ULTIMOS_30_DIAS);
+  const [escolhendoDatas, setEscolhendoDatas] = useState(false);
   const periodoValido = !!periodo.de && !!periodo.ate && periodo.de <= periodo.ate;
   const [representante, setRepresentante] = useState<string | null>(null);
   const tres = useTresEstoquesDasMalas(codigosCalculo, !!central, base);
@@ -606,66 +606,33 @@ function FoccoMalas({ estoque }: { estoque: ReturnType<typeof useEstoqueDoGrupo>
           ) : undefined
         }
       >
-        <div className="mb-3 flex flex-wrap items-center gap-2">
-          <FiltroSelect
-            rotulo="Representante"
-            valor={representante}
-            onValor={setRepresentante}
-            className="sm:w-64"
-            opcoes={opcoesRepresentante}
+        <div className="mb-3 space-y-2">
+          {/* Desenho do app de cobrança: o período numa linha, os recortes na de baixo. */}
+          <FiltroPeriodo
+            rotulo="Movimento"
+            valor={periodo}
+            onValor={setPeriodo}
+            escolhendo={escolhendoDatas}
+            onEscolhendo={setEscolhendoDatas}
           />
-          <Segmentado<BaseInventario>
-            nome="Inventário"
-            opcoes={[
-              { valor: 'aprovada', rotulo: 'Última aprovada' },
-              { valor: 'ultima', rotulo: 'Última enviada' },
-            ]}
-            valor={base}
-            onValor={setBase}
-          />
-          <label className="flex items-center gap-1.5 text-sm">
-            <span className="text-muted-foreground">Movimento de:</span>
-            <Input
-              type="date"
-              value={periodo.de}
-              onChange={(e) => setPeriodo((p) => ({ ...p, de: e.target.value }))}
-              aria-invalid={!periodoValido}
-              className="w-40 tabular-nums"
+          <div className="flex flex-wrap items-center gap-2">
+            <FiltroSelect
+              rotulo="Representante"
+              valor={representante}
+              onValor={setRepresentante}
+              className="sm:w-64"
+              opcoes={opcoesRepresentante}
             />
-          </label>
-          <label className="flex items-center gap-1.5 text-sm">
-            <span className="text-muted-foreground">Até:</span>
-            <Input
-              type="date"
-              value={periodo.ate}
-              onChange={(e) => setPeriodo((p) => ({ ...p, ate: e.target.value }))}
-              aria-invalid={!periodoValido}
-              className="w-40 tabular-nums"
+            <Segmentado<BaseInventario>
+              nome="Inventário"
+              opcoes={[
+                { valor: 'aprovada', rotulo: 'Contagem aprovada' },
+                { valor: 'ultima', rotulo: 'Última enviada' },
+              ]}
+              valor={base}
+              onValor={setBase}
             />
-          </label>
-          {(
-            [
-              ['30 dias', 29],
-              ['90 dias', 89],
-              ['No ano', null],
-            ] as const
-          ).map(([rotulo, dias]) => (
-            <Button
-              key={rotulo}
-              variant="ghost"
-              onClick={() =>
-                setPeriodo({
-                  de: format(
-                    dias === null ? startOfYear(new Date()) : subDays(new Date(), dias),
-                    'yyyy-MM-dd'
-                  ),
-                  ate: format(new Date(), 'yyyy-MM-dd'),
-                })
-              }
-            >
-              {rotulo}
-            </Button>
-          ))}
+          </div>
         </div>
         {vendedores.isError || contados.isError || fila.isError ? (
           <p className="rounded-xl bg-destructive-subtle p-4 text-sm text-destructive-strong">
@@ -892,8 +859,12 @@ interface LinhaTabelaMala {
   sistema: number;
 }
 
-const TH_M = 'px-3 py-3 text-right font-semibold';
-const TD_M = 'px-3 py-2.5 text-right tabular-nums';
+// Números estreitos (`w-px` + sem quebra): a coluna do representante fica com a sobra.
+const TH_M = 'w-px whitespace-nowrap px-3 py-2.5 text-right font-semibold';
+const TD_M = 'w-px whitespace-nowrap px-3 py-2.5 text-right tabular-nums';
+/** Divisória entre os blocos (saldo · movimento · inventário): mais forte que a da grade. */
+// `!`: a grade da tabela (`[&_td+td]`) pesa mais no CSS e clareava a cor da divisória.
+const BLOCO = 'border-l-2 !border-l-border';
 
 /**
  * As malas numa TABELA (Fábio lê melhor tabela), em três blocos (Erick, 22/12/2026):
@@ -923,19 +894,39 @@ function TabelaMalas({
 }) {
   return (
     <div className="overflow-x-auto rounded-xl border border-border/80">
-      <table className="w-full text-sm">
+      <table className="w-full text-sm [&_td+td]:border-l [&_td+td]:border-border/40 [&_th+th]:border-l [&_th+th]:border-border/40">
         <thead className="bg-muted/40 text-xs uppercase tracking-wider text-muted-foreground">
-          <tr>
-            <th className="px-4 py-3 text-left font-semibold">Representante</th>
-            <th className={`${TH_M} border-l border-border/60`}>Sistema</th>
+          {/* Cabeçalho em dois andares (Erick, 22/12/2026): o nome do bloco em cima, a coluna
+              embaixo. As três lógicas — saldo, movimento, inventário — se leem separadas. */}
+          <tr className="text-2xs">
+            <th rowSpan={2} className="px-4 py-2.5 text-left align-bottom font-semibold">
+              Representante
+            </th>
+            <th colSpan={3} className={`${BLOCO} px-3 pt-2.5 text-center font-semibold leading-tight`}>
+              Saldo desde a mala vazia
+            </th>
+            <th colSpan={3} className={`${BLOCO} px-3 pt-2.5 text-center font-semibold leading-tight`}>
+              Movimento no período
+            </th>
+            <th colSpan={2} className={`${BLOCO} px-3 pt-2.5 text-center font-semibold leading-tight`}>
+              Inventário
+            </th>
+            <th
+              rowSpan={2}
+              className={`${BLOCO} whitespace-nowrap px-3 py-2.5 pr-4 text-left align-bottom font-semibold`}
+            >
+              Próximo passo
+            </th>
+          </tr>
+          <tr className="border-t border-border/40">
+            <th className={`${TH_M} ${BLOCO}`}>Sistema</th>
             <th className={`${TH_M} bg-muted-foreground/10 text-foreground`}>Teórico</th>
-            <th className={TH_M}>Sistema − Teórico</th>
-            <th className={`${TH_M} border-l border-border/60`}>Remessa</th>
+            <th className={TH_M}>Diferença</th>
+            <th className={`${TH_M} ${BLOCO}`}>Remessa</th>
             <th className={TH_M}>Venda</th>
             <th className={TH_M}>Retorno</th>
-            <th className={`${TH_M} border-l border-border/60`}>Inventário</th>
-            <th className={TH_M}>Inventário − Teórico</th>
-            <th className="px-3 py-3 pr-4 text-left font-semibold">Próximo passo</th>
+            <th className={`${TH_M} ${BLOCO}`}>Contou</th>
+            <th className={TH_M}>Diferença</th>
           </tr>
         </thead>
         <tbody>
@@ -946,7 +937,7 @@ function TabelaMalas({
             const m = l.mala;
             const mov = movimento.get(l.codigo);
             const celulaMov = (campo: keyof MovimentoNoPeriodo, borda = false) => (
-              <td className={`${TD_M} ${borda ? 'border-l border-border/60' : ''}`}>
+              <td className={`${TD_M} ${borda ? BLOCO : ''}`}>
                 {mov && mov !== 'falhou' ? (
                   mov[campo] === 0 ? (
                     <span className="text-muted-foreground/60">—</span>
@@ -986,9 +977,7 @@ function TabelaMalas({
                     {m ? quandoContou(m) : 'não conta no app'}
                   </span>
                 </td>
-                <td className={`${TD_M} border-l border-border/60`}>
-                  {fmt(soma?.sistema ?? l.sistema)}
-                </td>
+                <td className={`${TD_M} ${BLOCO}`}>{fmt(soma?.sistema ?? l.sistema)}</td>
                 <td className={`${TD_M} bg-muted/30 font-semibold`}>
                   {soma ? (
                     fmt(soma.teorico)
@@ -999,12 +988,12 @@ function TabelaMalas({
                   )}
                 </td>
                 <td className={TD_M}>
-                  {soma ? <Diferenca valor={soma.sistema - soma.teorico} /> : espera}
+                  {soma ? <Diferenca valor={soma.sistema - soma.teorico} empilhada /> : espera}
                 </td>
                 {celulaMov('remessa', true)}
                 {celulaMov('venda')}
                 {celulaMov('retorno')}
-                <td className={`${TD_M} border-l border-border/60`}>
+                <td className={`${TD_M} ${BLOCO}`}>
                   {soma ? (
                     soma.inventario === null ? (
                       <span className="text-muted-foreground">—</span>
@@ -1029,12 +1018,13 @@ function TabelaMalas({
                   {soma ? (
                     <Diferenca
                       valor={soma.inventario === null ? null : soma.inventario - soma.teorico}
+                      empilhada
                     />
                   ) : (
                     espera
                   )}
                 </td>
-                <td className="px-3 py-2.5 pr-4">
+                <td className={`${BLOCO} whitespace-nowrap px-3 py-2.5 pr-4`}>
                   {m ? (
                     <ProximoPasso
                       etapa={proximaEtapa(m, giro)}

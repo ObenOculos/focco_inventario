@@ -12,6 +12,7 @@ import { CartaoResumo } from '@/components/CartaoResumo';
 import { SeletorMarcas } from '@/components/SeletorMarcas';
 import { Segmentado } from '@/components/comparativo/Segmentado';
 import { FiltroSelect } from '@/components/central/FiltroSelect';
+import { MovimentoReferencia } from '@/components/central/MovimentoReferencia';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import { useFoccoMesQuery } from '@/hooks/useFoccoMesQuery';
@@ -419,6 +420,10 @@ export function MovimentacaoMensal() {
             saidas={periodo.saidas}
             ajustes={periodo.ajustes}
           />
+
+          {/* O linha a linha de uma referência nos mesmos meses (ponto 3: data, motivo,
+              origem, destino e documento de cada movimento). */}
+          {operacao === 'focco' && deEf && ateEf && <MovimentoReferencia de={deEf} ate={ateEf} />}
         </>
       )}
     </div>
@@ -534,7 +539,7 @@ function ComposicaoPeriodo({
     <CartaoResumo
       icone={Scale}
       titulo={titulo}
-      info="Cada motivo do período com a origem e o destino. Para ver cada nota de uma referência, abra a referência na aba Reposição; para cada mala, o Extrato da mala."
+      info="Cada motivo do período com a origem e o destino. Para ver cada movimento de uma referência, com data e documento, use o quadro Movimento de uma referência logo abaixo; para cada mala, o Extrato da mala."
     >
       <div className="grid gap-4 md:grid-cols-3">
         <ListaMotivos titulo="Entradas" linhas={entradas} sinal="+" />
