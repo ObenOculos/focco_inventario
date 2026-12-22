@@ -215,7 +215,11 @@ export interface ItemPromocao {
   preco: string;
 }
 
-/** O rascunho mora no navegador: é preparação, não decisão gravada (ver o plano). */
+/**
+ * O rascunho antigo, do navegador. Desde 22/12/2026 a promoção mora em `promocao_itens` (ver
+ * `usePromocaoItens`); o localStorage sobra para subir o que já estava marcado e para quando
+ * a tabela ainda não existe no banco.
+ */
 const CHAVE = 'estoque-parado:promocao:v1';
 
 export function lerRascunho(): Record<string, ItemPromocao> {
@@ -232,6 +236,14 @@ export function gravarRascunho(r: Record<string, ItemPromocao>) {
     localStorage.setItem(CHAVE, JSON.stringify(r));
   } catch {
     /* navegador sem espaço ou em modo privado: segue só na memória */
+  }
+}
+
+export function apagarRascunhoLocal() {
+  try {
+    localStorage.removeItem(CHAVE);
+  } catch {
+    /* sem acesso ao localStorage: nada a apagar */
   }
 }
 

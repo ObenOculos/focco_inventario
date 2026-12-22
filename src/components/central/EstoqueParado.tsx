@@ -23,10 +23,8 @@ import { LOJA_PADRAO } from '@/lib/centralEstoque';
 import {
   casaFaixa,
   FAIXAS_PARADO,
-  gravarRascunho,
   lerDinheiro,
   lerQuantidade,
-  lerRascunho,
   montarParado,
   ordemParado,
   paraPromocao,
@@ -36,6 +34,7 @@ import {
 import { dataBr, reais } from '@/lib/faturamentoFocco';
 import { fmt } from '@/lib/formatoEstoque';
 import { imprimirRelatorio } from '@/lib/imprimir';
+import { usePromocaoItens } from '@/hooks/usePromocaoItens';
 import { rotuloMes } from '@/lib/movimentacaoMensal';
 
 const TH = 'px-3 py-3 text-right font-semibold';
@@ -281,13 +280,8 @@ function CadastroEUltimaVenda({
   const [cadDe, setCadDe] = useState('');
   const [cadAte, setCadAte] = useState('');
   const [mostrar, setMostrar] = useState(POR_PAGINA);
-  const [rascunho, setRascunhoEstado] = useState<Record<string, ItemPromocao>>(lerRascunho);
+  const { rascunho, setRascunho, pronto: promocaoPronta, noBanco } = usePromocaoItens();
   const [revisando, setRevisando] = useState(false);
-
-  const setRascunho = (r: Record<string, ItemPromocao>) => {
-    setRascunhoEstado(r);
-    gravarRascunho(r);
-  };
   const reiniciar = () => setMostrar(POR_PAGINA);
 
   const daEmpresa = useMemo(
@@ -555,6 +549,7 @@ function CadastroEUltimaVenda({
                       <Checkbox
                         checked={!!rascunho[i.id]}
                         onCheckedChange={() => alternar(i)}
+                        disabled={!promocaoPronta}
                         aria-label={`Marcar para promoção: ${i.ref} ${i.cor} em ${i.local}`}
                       />
                     </td>
@@ -614,6 +609,7 @@ function CadastroEUltimaVenda({
         onFechar={() => setRevisando(false)}
         rascunho={rascunho}
         onRascunho={setRascunho}
+        noBanco={noBanco}
       />
     </CartaoResumo>
   );
@@ -626,11 +622,14 @@ function RevisarPromocao({
   onFechar,
   rascunho,
   onRascunho,
+  noBanco,
 }: {
   aberto: boolean;
   onFechar: () => void;
   rascunho: Record<string, ItemPromocao>;
   onRascunho: (r: Record<string, ItemPromocao>) => void;
+  /** false = a tabela ainda não existe no banco e o rascunho fica neste navegador. */
+  noBanco: boolean;
 }) {
   const itens = Object.values(rascunho);
   const locais = useMemo(
@@ -709,7 +708,10 @@ function RevisarPromocao({
           <DialogTitle>Promoção por loja ou mala</DialogTitle>
           <DialogDescription>
             Visão interna, com custo e margem. O relatório do vendedor sai só com referência, cor,
-            quantidade e preço promocional. A seleção fica guardada neste navegador.
+            quantidade e preço promocional.{' '}
+            {noBanco
+              ? 'A seleção é gravada sozinha e aparece para os outros gerentes.'
+              : 'A seleção fica guardada neste navegador até a tabela da promoção existir no banco.'}
           </DialogDescription>
         </DialogHeader>
 

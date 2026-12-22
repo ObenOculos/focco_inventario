@@ -7,6 +7,7 @@ import { Card, CardContent } from '@/components/ui/card';
 import { ClipboardList } from 'lucide-react';
 import { ListaCardsSkeleton } from '@/components/skeletons/CardSkeleton';
 import { CardInventario } from '@/components/historico/CardInventario';
+import { ExtratosRecebidos } from '@/components/historico/ExtratosRecebidos';
 
 export default function Historico() {
   const { profile } = useAuth();
@@ -23,6 +24,8 @@ export default function Historico() {
           title="Histórico de Inventários"
           description="Suas contagens anteriores e em que pé está cada uma"
         />
+
+        <ExtratosRecebidos codigoVendedor={profile?.codigo_vendedor ?? null} />
 
         {carregando ? (
           <ListaCardsSkeleton />

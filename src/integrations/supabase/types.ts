@@ -113,6 +113,47 @@ export type Database = {
         }
         Relationships: []
       }
+      extratos_mala: {
+        Row: {
+          ate: string
+          codigo_vendedor: string
+          conteudo: Json
+          created_at: string
+          criado_por: string
+          de: string
+          id: string
+          titulo: string
+        }
+        Insert: {
+          ate: string
+          codigo_vendedor: string
+          conteudo: Json
+          created_at?: string
+          criado_por?: string
+          de: string
+          id?: string
+          titulo: string
+        }
+        Update: {
+          ate?: string
+          codigo_vendedor?: string
+          conteudo?: Json
+          created_at?: string
+          criado_por?: string
+          de?: string
+          id?: string
+          titulo?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "extratos_mala_criado_por_fkey"
+            columns: ["criado_por"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       inventarios: {
         Row: {
           codigo_vendedor: string
@@ -370,6 +411,65 @@ export type Database = {
           updated_at?: string
         }
         Relationships: []
+      }
+      promocao_itens: {
+        Row: {
+          atualizado_por: string
+          cor: string
+          created_at: string
+          custo_unitario: number
+          id: string
+          local: string
+          local_id: string
+          marca: string
+          preco: number | null
+          preco_tabela: number | null
+          quantidade: number | null
+          referencia: string
+          saldo: number
+          updated_at: string
+        }
+        Insert: {
+          atualizado_por?: string
+          cor?: string
+          created_at?: string
+          custo_unitario: number
+          id: string
+          local: string
+          local_id: string
+          marca?: string
+          preco?: number | null
+          preco_tabela?: number | null
+          quantidade?: number | null
+          referencia: string
+          saldo: number
+          updated_at?: string
+        }
+        Update: {
+          atualizado_por?: string
+          cor?: string
+          created_at?: string
+          custo_unitario?: number
+          id?: string
+          local?: string
+          local_id?: string
+          marca?: string
+          preco?: number | null
+          preco_tabela?: number | null
+          quantidade?: number | null
+          referencia?: string
+          saldo?: number
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "promocao_itens_atualizado_por_fkey"
+            columns: ["atualizado_por"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+        ]
       }
     }
     Views: {

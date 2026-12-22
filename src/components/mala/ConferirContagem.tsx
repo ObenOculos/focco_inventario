@@ -42,6 +42,7 @@ import {
   FileText,
   Info,
   Loader2,
+  Send,
   MoreHorizontal,
   Plus,
   RotateCcw,
@@ -127,6 +128,7 @@ import { normalizarGrafia } from '@/lib/codigoAuxiliar';
 import { chavePedido, usePedidosConsideradosQuery } from '@/hooks/usePedidosConsiderados';
 import { agruparPedidos, pedidosComoNotas, somarPedidosAosMovimentos } from '@/lib/pedidosAbertos';
 import { montarExtratoMala } from '@/lib/extratoMala';
+import { useEnviarExtrato } from '@/hooks/useExtratosMala';
 import { imprimirRelatorio } from '@/lib/imprimir';
 import { diaDaNota, juntarPorNota, textoDasNotas } from '@/lib/notasMala';
 import { pecas, pecasEUnidades } from '@/lib/reposicaoMala';
@@ -905,8 +907,9 @@ export function ConferirContagem({
       : 'Antes';
   const rotuloAtual = atual ? diaCurto(atual.data_inventario) : 'Agora';
   /** PDF para o representante conferir sozinho: a mala inteira, sem o recorte de marca. */
-  const gerarExtrato = () => {
-    const extrato = montarExtratoMala({
+  const enviarExtrato = useEnviarExtrato();
+  const montarExtrato = () =>
+    montarExtratoMala({
       nome,
       de: janela.de,
       ate: janela.ate,
@@ -919,9 +922,20 @@ export function ConferirContagem({
       pedidos: pedidosAbertos,
       considerados,
     });
-    if (!imprimirRelatorio(extrato))
+  const gerarExtrato = () => {
+    if (!imprimirRelatorio(montarExtrato()))
       toast.error('O navegador bloqueou a janela do extrato. Libere pop-ups para este site.');
   };
+  /** Grava o extrato para o vendedor abrir no Histórico do app dele (ponto 4 do Fábio). */
+  const enviarAoVendedor = () =>
+    enviarExtrato.mutate(
+      { codigoVendedor: codigo, de: janela.de, ate: janela.ate, relatorio: montarExtrato() },
+      {
+        onSuccess: () => toast.success(`Extrato enviado. ${nome} vê no Histórico do app.`),
+        onError: (e) =>
+          toast.error(`Não consegui enviar o extrato: ${e instanceof Error ? e.message : e}`),
+      }
+    );
   const movimentoNaTela = comMovimento && pronto;
   /** A mala inteira, sem o recorte de marca: a pergunta vai ao representante, não à marca. */
   const perguntasIniciais = useMemo(
@@ -1701,10 +1715,25 @@ export function ConferirContagem({
               </div>
             ) : null}
             {pronto && temBase && comMovimento && (
-              <Button variant="outline" onClick={gerarExtrato}>
-                <FileText className="mr-2 h-4 w-4" />
-                Extrato para o vendedor
-              </Button>
+              <div className="flex flex-wrap gap-2">
+                <Button variant="outline" className="flex-1" onClick={gerarExtrato}>
+                  <FileText className="mr-2 h-4 w-4" />
+                  Extrato para o vendedor
+                </Button>
+                <Button
+                  variant="outline"
+                  className="flex-1"
+                  onClick={enviarAoVendedor}
+                  disabled={enviarExtrato.isPending}
+                >
+                  {enviarExtrato.isPending ? (
+                    <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                  ) : (
+                    <Send className="mr-2 h-4 w-4" />
+                  )}
+                  Enviar ao app do vendedor
+                </Button>
+              </div>
             )}
           </div>
         </CardContent>
