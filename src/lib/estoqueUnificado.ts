@@ -550,5 +550,40 @@ export function arvoreEstoque(linhas: LinhaEstoque[], locais: LocalEstoque[]): N
       soltas: pulando.soltas,
     };
   };
-  return montar(linhas, 0, '').nos;
+  // Empresa em cima de tudo (Erick, 22/12/2026): Focco, Power e Óticas têm cadastros
+  // diferentes, e misturar as marcas das três numa lista só escondia de quem é cada uma.
+  const porEmpresa = new Map<EmpresaGrupo, LinhaEstoque[]>();
+  for (const l of linhas) {
+    const e = empresaDe(l.local);
+    porEmpresa.set(e, [...(porEmpresa.get(e) ?? []), l]);
+  }
+  return ORDEM_EMPRESA.filter((e) => porEmpresa.has(e))
+    .map((e): NoEstoque => {
+      const g = porEmpresa.get(e) ?? [];
+      const abaixo = montar(g, 0, e);
+      const p = contarPecas(g, empresaDe);
+      return {
+        chave: e,
+        rotulo: 'Empresa',
+        valor: ROTULO_EMPRESA_FONTE[e],
+        ...somar(g),
+        onde: ondeDe(g, nomeDe),
+        porGrupo: porGrupoDe(g),
+        pecas: p.pecas,
+        pecasIncompleto: p.incompleto,
+        empresas: [e],
+        filhos: abaixo.nos,
+        referencias: porReferencia(abaixo.soltas, locais),
+        linhas: g,
+      };
+    })
+    .filter((n) => n.unidades !== 0 || n.custo !== 0);
 }
+
+const ORDEM_EMPRESA: EmpresaGrupo[] = ['focco', 'power', 'oticas'];
+/** O nome da empresa com o sistema de onde vem o número. */
+export const ROTULO_EMPRESA_FONTE: Record<EmpresaGrupo, string> = {
+  focco: 'Focco (Ciclone)',
+  power: 'Power (Microbit)',
+  oticas: 'Óticas (SSótica)',
+};

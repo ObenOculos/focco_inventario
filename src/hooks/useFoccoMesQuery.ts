@@ -123,7 +123,24 @@ export interface MesFocco {
   /** A mesma conta por marca. Ausente em resposta de gateway antigo. */
   marcas?: MarcaMesFocco[];
   malas?: MalaMesFocco[];
+  /**
+   * Entrou e saiu por marca × lugar × motivo (Fábio, 22/12/2026: "por unidade e mala").
+   * Aqui a remessa aparece dos DOIS lados (sai do depósito, entra na mala), para cada lugar
+   * fechar sozinho; no total da empresa os dois lados se anulam. Ausente em gateway antigo.
+   */
+  fluxo?: FluxoFocco[];
 }
+
+/** marca, lugar, motivo, unidades que entraram, que saíram, R$ entrou, R$ saiu (a custo). */
+export type FluxoFocco = [
+  marca: string,
+  lugar: string,
+  motivo: string,
+  entrou: number,
+  saiu: number,
+  valorEntrou: number,
+  valorSaiu: number,
+];
 
 export interface FoccoMes {
   de: string;

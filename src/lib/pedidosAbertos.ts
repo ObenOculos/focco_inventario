@@ -1,4 +1,9 @@
-import type { ItemPedidoAberto, MovimentoErp, NotaDoMovimento } from '@/hooks/useConsultaErpQuery';
+import {
+  semNotaAinda,
+  type ItemPedidoAberto,
+  type MovimentoErp,
+  type NotaDoMovimento,
+} from '@/hooks/useConsultaErpQuery';
 import { chavePedido } from '@/hooks/usePedidosConsiderados';
 
 /**
@@ -22,6 +27,11 @@ export interface PedidoAberto {
   pecas: number;
   unidades: number;
   valor: number;
+  /** Separação conferida no Ciclone (todos os itens são do mesmo pedido). */
+  conferido: boolean;
+  /** Unidades destes itens que já saíram em outra nota depois do pedido. */
+  faturadoDepois: number;
+  notasDepois: string[];
   itens: ItemPedidoAberto[];
 }
 
@@ -47,6 +57,9 @@ export function agruparPedidos(itens: readonly ItemPedidoAberto[]): PedidoAberto
         pecas: 0,
         unidades: 0,
         valor: 0,
+        conferido: !!i.conferido,
+        faturadoDepois: 0,
+        notasDepois: [],
         itens: [],
       };
       por.set(chave, p);
@@ -54,6 +67,11 @@ export function agruparPedidos(itens: readonly ItemPedidoAberto[]): PedidoAberto
     p.itens.push(i);
     p.unidades += i.quantidade;
     p.valor += i.valor;
+    p.faturadoDepois += Math.min(i.quantidade, i.faturado_depois ?? 0);
+    for (const n of (i.notas_depois ?? '').split(',')) {
+      const nota = n.trim();
+      if (nota && !p.notasDepois.includes(nota)) p.notasDepois.push(nota);
+    }
   }
   for (const p of por.values()) p.pecas = new Set(p.itens.map((i) => i.key)).size;
   return [...por.values()].sort(
@@ -84,7 +102,8 @@ export function somarPedidosAosMovimentos(
       m = { key: i.key, codigo_auxiliar: i.codigo_auxiliar, nome: i.nome, remessa: 0, venda: 0 };
       por.set(i.key, m);
     }
-    m[i.tipo] += i.quantidade;
+    // A parte que já saiu em nota já está nos movimentos: somar de novo baixaria duas vezes.
+    m[i.tipo] += semNotaAinda(i);
   }
   return [...por.values()];
 }
@@ -95,14 +114,14 @@ export function pedidosComoNotas(
   considerados: ReadonlySet<string>
 ): NotaDoMovimento[] {
   return itens
-    .filter((i) => considerados.has(chavePedido(i.empresa, i.pedido)))
+    .filter((i) => considerados.has(chavePedido(i.empresa, i.pedido)) && semNotaAinda(i) > 0)
     .map((i) => ({
       key: i.key,
       tipo: i.tipo,
       loja: i.empresa,
       nota: rotuloPedido(i.pedido),
       data: i.emissao.slice(0, 10),
-      quantidade: i.quantidade,
+      quantidade: semNotaAinda(i),
       pedido: i.pedido,
       cliente: i.cliente_nome || null,
     }));

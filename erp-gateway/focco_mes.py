@@ -439,6 +439,8 @@ def _estoque(empresas: list[int], de: date):
                                      "entradas_venda": defaultdict(float),
                                      "saidas_venda": defaultdict(float),
                                      "lugar": defaultdict(float), "canceladas": 0,
+                                     # (marca, lugar, motivo) -> [entrou, saiu, R$ entrou, R$ saiu]
+                                     "fluxo": defaultdict(lambda: [0.0, 0.0, 0.0, 0.0]),
                                      # Remessa e retorno por quem recebeu: o documento começa
                                      # pelo código do cadastro ("16 / 16252" = cadastro 16).
                                      "malas": defaultdict(lambda: {"remessa": 0.0, "retorno": 0.0,
@@ -456,6 +458,19 @@ def _estoque(empresas: list[int], de: date):
         k = (mes, emp, _texto(doc), funcao)
         dep_doc, mala_doc = por_doc[k]
         motivo = _motivo(funcao, dep_doc, mala_doc, operacao_doc.get(k, ""))
+        # Fluxo por LUGAR (Fábio, 22/12/2026: "por unidade e mala"). Aqui a transferência
+        # aparece dos dois lados, saindo do depósito e entrando na mala, porque o lugar
+        # sozinho precisa fechar; no total da empresa ela se anula (os dois lados se somam).
+        for lugar, q, v in ((_lugar_deposito(emp), deposito, dep_valor),
+                            (LUGAR_MALAS, mala, mala_valor)):
+            if not q:
+                continue
+            mot = motivo
+            if lugar == LUGAR_MALAS and motivo in MUDA_DE_LUGAR:
+                mot = "Recebido do depósito" if motivo == "Remessa para a mala" else "Devolvido ao depósito"
+            f = m["fluxo"][(_texto(marca), lugar, mot)]
+            f[0 if q > 0 else 1] += abs(q)
+            f[2 if q > 0 else 3] += abs(v)
         if motivo in MUDA_DE_LUGAR:
             # Para o grupo é a mesma peça em outro lugar. Conta o que saiu do depósito
             # (remessa) ou entrou nele (retorno), que é o lado que a nota confirma.
@@ -755,6 +770,18 @@ def mes_a_mes(de: date, ate: date, empresas: list[int] | None = None) -> dict:
                 "saidas": _lista(mov["saidas"], mov["saidas_valor"],
                                  mov["saidas_venda"]) if mov else [],
             })
+            # O custo das notas canceladas não volta exatamente pelo mesmo valor (o X é
+            # valorizado pelo custo do dia do cancelamento): a sobra em R$ vira uma linha
+            # própria do fluxo, para o início + fluxo = fim fechar também em reais.
+            fluxo_mes = estoque.get(chave, {}).get("fluxo")
+            if fluxo_mes is not None:
+                for lugar in set(fim_v) | set(ini_v):
+                    andou = sum(v[2] - v[3] for (mc, lg, _mt), v in fluxo_mes.items()
+                                if mc == marca and lg == lugar)
+                    sobra = fim_v.get(lugar, 0.0) - ini_v.get(lugar, 0.0) - andou
+                    if abs(sobra) >= 0.01:
+                        f = fluxo_mes[(marca, lugar, "Diferença de custo")]
+                        f[2 if sobra > 0 else 3] += abs(sobra)
             lugar_fim[marca] = defaultdict(float, ini)
             valor_fim[marca] = defaultdict(float, ini_v)
             venda_fim[marca] = defaultdict(float, ini_r)
@@ -782,6 +809,10 @@ def mes_a_mes(de: date, ate: date, empresas: list[int] | None = None) -> dict:
                 "remessa": e["lugar"].get("Remessa para a mala", 0.0),
                 "retorno": e["lugar"].get("Retorno da mala", 0.0),
                 "notas_canceladas_estoque": e["canceladas"],
+                # Tupla porque são centenas: marca, lugar, motivo, entrou, saiu, R$ entrou, R$ saiu.
+                "fluxo": [[mc, lg, mt, round(v[0], 2), round(v[1], 2), round(v[2], 2), round(v[3], 2)]
+                          for (mc, lg, mt), v in sorted(e.get("fluxo", {}).items())
+                          if v[0] or v[1] or v[2] or v[3]],
                 "marcas": por_marca,
                 "malas": [{"codigo": k, "remessa": v["remessa"], "retorno": v["retorno"],
                            "ajuste": v["ajuste"]}

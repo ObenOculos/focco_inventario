@@ -4,7 +4,6 @@ import {
   DropdownMenu,
   DropdownMenuCheckboxItem,
   DropdownMenuContent,
-  DropdownMenuItem,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
@@ -17,6 +16,10 @@ import { NOME_EMPRESA, type EmpresaGrupo, type LocalEstoque } from '@/lib/estoqu
  * Guarda os EXCLUÍDOS, não os escolhidos, também como lá: vazio = todos. Assim uma ótica nova
  * que aparecer no SSótica já entra marcada, e "todas" não precisa ser reescrito a cada loja.
  * Desmarcar a última volta para todas: uma página vazia por filtro parece dado faltando.
+ *
+ * Com TODAS marcadas, o primeiro clique ESCOLHE (Erick, 22/12/2026): clicar em "Messejana"
+ * deixava todas menos ela, o contrário do que se espera de um filtro. Daí em diante, cada
+ * clique soma ou tira uma loja.
  */
 export function FiltroLocais({
   locais,
@@ -50,8 +53,14 @@ export function FiltroLocais({
   const definir = (novosExcluidos: string[]) =>
     onExcluidos(novosExcluidos.length >= locais.length ? [] : novosExcluidos);
 
+  const todas = excluidos.length === 0;
+  /** Só estes ids ligados. */
+  const somente = (ids: string[]) =>
+    definir(locais.filter((l) => !ids.includes(l.id)).map((l) => l.id));
+
   const alternarEmpresa = (e: EmpresaGrupo, ligar: boolean) => {
     const ids = locais.filter((l) => l.empresa === e).map((l) => l.id);
+    if (todas) return somente(ids);
     definir(
       ligar ? excluidos.filter((x) => !ids.includes(x)) : [...new Set([...excluidos, ...ids])]
     );
@@ -74,7 +83,16 @@ export function FiltroLocais({
         </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="max-h-96 w-64 overflow-y-auto">
-        <DropdownMenuItem onSelect={() => onExcluidos([])}>Todas as lojas</DropdownMenuItem>
+        <DropdownMenuCheckboxItem
+          className="font-semibold"
+          checked={todas}
+          onCheckedChange={() => onExcluidos([])}
+        >
+          Todas as lojas
+        </DropdownMenuCheckboxItem>
+        <p className="px-2 pb-1.5 pt-0.5 text-xs text-muted-foreground">
+          Clique para escolher; clique em outras para somar.
+        </p>
         {empresas.map((e) => {
           const daEmpresa = locais.filter((l) => l.empresa === e);
           const ligados = daEmpresa.filter((l) => !excluidos.includes(l.id)).length;
@@ -85,26 +103,38 @@ export function FiltroLocais({
               <DropdownMenuCheckboxItem
                 className="font-semibold"
                 checked={
-                  ligados === daEmpresa.length ? true : ligados === 0 ? false : 'indeterminate'
+                  todas
+                    ? false
+                    : ligados === daEmpresa.length
+                      ? true
+                      : ligados === 0
+                        ? false
+                        : 'indeterminate'
                 }
                 onSelect={(ev) => ev.preventDefault()}
                 onCheckedChange={() => alternarEmpresa(e, ligados < daEmpresa.length)}
               >
                 {NOME_EMPRESA[e]}
-                <span className="ml-auto pl-3 text-xs font-normal text-muted-foreground">
-                  {ligados}/{daEmpresa.length}
-                </span>
+                {!todas && (
+                  <span className="ml-auto pl-3 text-xs font-normal text-muted-foreground">
+                    {ligados}/{daEmpresa.length}
+                  </span>
+                )}
               </DropdownMenuCheckboxItem>
               {daEmpresa.length > 1 &&
                 daEmpresa.map((l) => (
                   <DropdownMenuCheckboxItem
                     key={l.id}
                     className="pl-12"
-                    checked={!excluidos.includes(l.id)}
+                    checked={!todas && !excluidos.includes(l.id)}
                     // Sem isto o menu fecha a cada loja marcada.
                     onSelect={(ev) => ev.preventDefault()}
                     onCheckedChange={(ligado) =>
-                      definir(ligado ? excluidos.filter((x) => x !== l.id) : [...excluidos, l.id])
+                      todas
+                        ? somente([l.id])
+                        : definir(
+                            ligado ? excluidos.filter((x) => x !== l.id) : [...excluidos, l.id]
+                          )
                     }
                   >
                     {l.nome}

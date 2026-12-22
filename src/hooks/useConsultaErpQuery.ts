@@ -319,7 +319,20 @@ export interface ItemPedidoAberto {
   marca: string;
   quantidade: number;
   valor: number;
+  /** A separação do pedido foi conferida no Ciclone: a peça saiu da prateleira. Gateway novo. */
+  conferido?: boolean;
+  /**
+   * A mesma peça (produto + cor) já faturada DEPOIS da emissão, para o mesmo cliente, em
+   * outra nota (Fábio, 22/12/2026). Se o pedido conta na mala, essa parte contaria duas vezes.
+   */
+  faturado_depois?: number;
+  /** Números dessas notas, separados por vírgula. */
+  notas_depois?: string;
 }
+
+/** Quanto do item do pedido ainda não virou nota: o que pode contar sem baixar duas vezes. */
+export const semNotaAinda = (i: ItemPedidoAberto) =>
+  Math.max(0, i.quantidade - (i.faturado_depois ?? 0));
 
 export interface ParametrosPedidosAbertos {
   /** Emissão do pedido. */

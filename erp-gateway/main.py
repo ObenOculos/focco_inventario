@@ -1052,6 +1052,12 @@ def oticas_estoque():
                 x["lancamentos"] = absurdos.get((x["loja"], x["produto"]), [])
     except Exception:
         log.exception("Falha cruzando o movimento mensal com os cadastros a conferir")
+    # Mês da última venda por loja e produto (estoque parado, Fábio 22/12/2026). Opcional.
+    try:
+        dados = {**dados, "ultima_venda": oticas_movimento.ultima_venda(),
+                 "ultima_venda_desde": oticas_movimento.primeiro_mes()}
+    except Exception:
+        log.exception("Falha lendo a última venda das Óticas")
     # A venda vem de outra pasta (a do DRE) e vai junto: a Edge Function tem lista fixa de
     # rotas, e esta já passa. Falhar aqui não pode derrubar o estoque.
     try:

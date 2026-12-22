@@ -1,5 +1,10 @@
 import { useQuery } from '@tanstack/react-query';
-import { chamarErp, ErroErp, esperaEntreTentativas, repetirSeTransitorio } from '@/lib/erpTransport';
+import {
+  chamarErp,
+  ErroErp,
+  esperaEntreTentativas,
+  repetirSeTransitorio,
+} from '@/lib/erpTransport';
 
 /** Óculos da Focco por referência e cor, e o extrato de cada uma (ver `erp-gateway/focco.py`). */
 
@@ -22,6 +27,14 @@ export interface PecaFocco {
   cores: CorFocco[];
   /** Em quantas malas a referência está. */
   malas: number;
+  /** Dia do cadastro (o mais antigo entre as empresas). Ausente em gateway antigo. */
+  cadastro?: string | null;
+  /**
+   * Última venda de cada cor por vendedor da nota: [cor, vendedor, 'AAAA-MM-DD']. A venda do
+   * representante baixa do depósito no Ciclone; "vendeu nesta mala" = ele é o vendedor da nota.
+   * Vendedor 0 = nota sem vendedor. Ausente em gateway antigo.
+   */
+  vendas?: [cor: string, vendedor: number, dia: string][];
 }
 
 export interface MovimentoFocco {
@@ -58,7 +71,10 @@ const OPCOES = {
 };
 
 export function useFoccoPecasQuery() {
-  return useQuery<{ dias_de_venda: number; pecas: PecaFocco[] }, ErroErp>({
+  return useQuery<
+    { dias_de_venda: number; pecas: PecaFocco[]; vendas_desde?: string | null },
+    ErroErp
+  >({
     queryKey: ['erp', 'focco', 'pecas'],
     queryFn: () => chamarErp('focco-pecas'),
     ...OPCOES,

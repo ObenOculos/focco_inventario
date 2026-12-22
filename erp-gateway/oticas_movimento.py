@@ -119,3 +119,35 @@ def lancamentos_absurdos() -> dict[tuple[str, str], list[dict]]:
                 saida[(l["loja"], x["produto"])].append(
                     {"mes": m["mes"], "entrou": x["entrou"], "saiu": x["saiu"]})
     return saida
+
+
+def ultima_venda() -> dict[str, dict[str, str]]:
+    """Mês ('AAAA-MM') da última venda de cada produto em cada loja: {loja: {chave: mês}}.
+
+    Para o estoque parado (Fábio, 22/12/2026, ponto 6): o SSótica não dá a data da venda por
+    produto, mas a exportação mensal dá quanto cada produto vendeu em cada mês. A precisão é o
+    MÊS, e só alcança os meses já baixados — antes disso a venda é "desconhecida", não "nunca".
+    A chave da loja é a mesma do `/oticas/estoque` (o nome da pasta).
+    """
+    saida: dict[str, dict[str, str]] = {}
+    if not PASTA.is_dir():
+        return saida
+    for dir_loja in PASTA.iterdir():
+        codigo = dir_loja.name.lower()
+        if not dir_loja.is_dir() or codigo not in oticas._NOMES:
+            continue
+        ultimas = saida.setdefault(codigo, {})
+        for arquivo in sorted(dir_loja.glob("????-??.xlsx")):
+            mes = arquivo.stem
+            for it in oticas._ler(arquivo)["itens"]:
+                if it["vendeu"] > 0 and mes > ultimas.get(it["chave"], ""):
+                    ultimas[it["chave"]] = mes
+    return saida
+
+
+def primeiro_mes() -> str | None:
+    """O mês mais antigo baixado: antes dele, 'sem venda' quer dizer 'não sabemos'."""
+    if not PASTA.is_dir():
+        return None
+    meses = [a.stem for d in PASTA.iterdir() if d.is_dir() for a in d.glob("????-??.xlsx")]
+    return min(meses) if meses else None

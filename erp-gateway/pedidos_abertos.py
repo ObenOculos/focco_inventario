@@ -63,7 +63,31 @@ SELECT
     COALESCE(pp.vdpvp_nomeproduto, '')    AS nome,
     COALESCE(col.eqcol_descricao, '')     AS marca,
     COALESCE(pp.vdpvp_quantidade, 0)      AS quantidade,
-    COALESCE(pp.vdpvp_valortotalliquido, 0) AS valor
+    COALESCE(pp.vdpvp_valortotalliquido, 0) AS valor,
+    /* Conferencia de separacao feita ('C'): a peca saiu da prateleira, mesmo sem nota. */
+    (p.vdpdv_situacaoconferencia = 'C')   AS conferido,
+    /* Fabio, 22/12/2026: a mesma peca ja faturada DEPOIS do pedido, para o mesmo cliente,
+       em outra nota. Se o pedido estiver marcado para contar na mala, contaria duas vezes. */
+    (SELECT COALESCE(SUM(np.vdnfp_quantidade), 0)
+     FROM vd_notafiscalsaida n2
+     JOIN vd_notafiscalsaidaproduto np
+           ON np.pgemp_codigo = n2.pgemp_codigo AND np.pgfll_codigo = n2.pgfll_codigo
+          AND np.vdnfs_sequencianotafiscal = n2.vdnfs_sequencianotafiscal
+     WHERE n2.pgemp_codigo = p.pgemp_codigo AND n2.pgcln_codigo = p.pgcln_codigo
+       AND n2.vdnfs_situacao <> 'C'
+       AND n2.vdnfs_dataemissao >= p.vdpdv_datahoraemissao::date
+       AND np.eqpdg_codigo = pp.eqpdg_codigo AND np.eqcor_codigo = pp.eqcor_codigo
+    )                                     AS faturado_depois,
+    (SELECT STRING_AGG(DISTINCT CAST(n2.vdnfs_numeronotafiscal AS TEXT), ', ')
+     FROM vd_notafiscalsaida n2
+     JOIN vd_notafiscalsaidaproduto np
+           ON np.pgemp_codigo = n2.pgemp_codigo AND np.pgfll_codigo = n2.pgfll_codigo
+          AND np.vdnfs_sequencianotafiscal = n2.vdnfs_sequencianotafiscal
+     WHERE n2.pgemp_codigo = p.pgemp_codigo AND n2.pgcln_codigo = p.pgcln_codigo
+       AND n2.vdnfs_situacao <> 'C'
+       AND n2.vdnfs_dataemissao >= p.vdpdv_datahoraemissao::date
+       AND np.eqpdg_codigo = pp.eqpdg_codigo AND np.eqcor_codigo = pp.eqcor_codigo
+    )                                     AS notas_depois
 FROM vd_pedidovenda p
 JOIN vd_pedidovendaproduto pp
       ON  pp.pgemp_codigo = p.pgemp_codigo
@@ -131,6 +155,9 @@ def pedidos_abertos(de: date, ate: date, vendedores: list[int] | None = None,
     df["key"] = df["codigo_auxiliar"].map(movimentos.normalizar_codigo)
     df["quantidade"] = pd.to_numeric(df["quantidade"], errors="coerce").fillna(0)
     df["valor"] = pd.to_numeric(df["valor"], errors="coerce").fillna(0)
+    df["faturado_depois"] = pd.to_numeric(df["faturado_depois"], errors="coerce").fillna(0)
+    df["conferido"] = df["conferido"].fillna(False).astype(bool)
+    df["notas_depois"] = df["notas_depois"].fillna("")
     return df.reset_index(drop=True)
 
 

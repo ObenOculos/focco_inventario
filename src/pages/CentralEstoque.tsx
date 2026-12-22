@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
-import { format, subDays } from 'date-fns';
+import { format, startOfYear, subDays } from 'date-fns';
 import {
   Briefcase,
   CalendarX,
@@ -16,8 +16,16 @@ import { AppLayout } from '@/components/layout/AppLayout';
 import { PageHeader } from '@/components/PageHeader';
 import { RemessasPorRepresentante } from '@/components/central/RemessasPorRepresentante';
 import { VendasDoGrupo } from '@/components/central/VendasDoGrupo';
-import { ContaDaMala, Diferenca } from '@/components/central/TresEstoquesMala';
-import { useTresEstoquesDasMalas, type MalaTres } from '@/hooks/useTresEstoquesDasMalas';
+import { Diferenca } from '@/components/central/TresEstoquesMala';
+import {
+  useMovimentoDasMalas,
+  useTresEstoquesDasMalas,
+  type BaseInventario,
+  type MalaTres,
+  type MovimentoNoPeriodo,
+} from '@/hooks/useTresEstoquesDasMalas';
+import { FiltroSelect } from '@/components/central/FiltroSelect';
+import { Input } from '@/components/ui/input';
 import { somarTres } from '@/lib/tresEstoques';
 import { nomeCurto } from '@/lib/faturamentoFocco';
 import { EstoqueGrupo } from '@/components/central/EstoqueGrupo';
@@ -26,7 +34,11 @@ import { FiltroLocais } from '@/components/central/FiltroLocais';
 import { ID_MALAS, type EmpresaGrupo } from '@/lib/estoqueUnificado';
 import { PerguntaRepresentante } from '@/components/mala/PerguntaRepresentante';
 import { usePerguntasDasMalas } from '@/hooks/usePerguntasDasMalas';
-import { PecasFocco } from '@/components/central/PecasFocco';
+import { LocalizarProduto } from '@/components/central/LocalizarProduto';
+import { MovimentacaoMensal } from '@/components/central/MovimentacaoMensal';
+import { EstoqueParado } from '@/components/central/EstoqueParado';
+import { RemessasRetornos } from '@/components/central/RemessasRetornos';
+import { ReposicaoOperacoes } from '@/components/central/ReposicaoOperacoes';
 import { SecaoRecolhivel } from '@/components/SecaoRecolhivel';
 import { BotaoAtualizar } from '@/components/BotaoAtualizar';
 import { Segmentado, type OpcaoSegmento } from '@/components/comparativo/Segmentado';
@@ -182,20 +194,48 @@ const ORDEM_ETAPA: Record<EtapaCiclo | 'em-dia', number> = {
  * cada empresa tinha a sua aba (Geral / Focco / Power / Óticas) e o mesmo número aparecia em
  * três lugares com três desenhos.
  */
-type Aba = 'estoque' | 'vendas' | 'referencias' | 'malas';
-const ABAS: Aba[] = ['estoque', 'vendas', 'referencias', 'malas'];
+type Aba =
+  | 'estoque'
+  | 'localizar'
+  | 'movimentacao'
+  | 'vendas'
+  | 'referencias'
+  | 'parado'
+  | 'remessas'
+  | 'malas';
+const ABAS: Aba[] = [
+  'estoque',
+  'localizar',
+  'movimentacao',
+  'vendas',
+  'referencias',
+  'parado',
+  'remessas',
+  'malas',
+];
 
 const ABAS_UI: readonly OpcaoSegmento<Aba>[] = [
   { valor: 'estoque', rotulo: 'Estoque' },
+  { valor: 'localizar', rotulo: 'Localizar' },
+  { valor: 'movimentacao', rotulo: 'Movimentação' },
   { valor: 'vendas', rotulo: 'Vendas' },
-  { valor: 'referencias', rotulo: 'Referências' },
+  { valor: 'referencias', rotulo: 'Reposição' },
+  { valor: 'parado', rotulo: 'Parado' },
+  { valor: 'remessas', rotulo: 'Remessas' },
   { valor: 'malas', rotulo: 'Malas e contagens' },
 ];
 
 const DESCRICAO_ABA: Record<Aba, string> = {
   estoque: 'Quanto há, onde está e de que marca. Escolha as lojas no filtro ao lado.',
+  movimentacao:
+    'Mês a mês: saldo inicial, entradas, saídas, ajustes e saldo final de cada operação.',
+  localizar: 'Digite uma referência ou um tipo e veja todos os locais onde ele tem saldo.',
   vendas: 'Quanto cada empresa vendeu, mês a mês.',
-  referencias: 'Cada referência da Focco: o que falta, o que está acabando e onde está.',
+  referencias:
+    'O que falta e onde tem: Focco por cor, Óticas entre lojas, Power pela grade de graus.',
+  parado: 'O que está sem vender, desde quando, e a promoção por loja ou mala.',
+  remessas:
+    'Cada remessa para a mala: enviado, devolvido, vendido e em aberto; e o XML do retorno.',
   malas: 'O que precisa de você nas malas. Clique numa mala para conferir, aprovar e repor.',
 };
 
@@ -296,7 +336,7 @@ export default function CentralEstoque() {
         {/* Loja à esquerda e as abas à direita, todas à vista (Fábio, 21/12/2026: sem as
             setas "< >", que escondiam as outras abas). Sem filtro, as abas continuam à direita. */}
         <div className="flex flex-wrap items-center justify-between gap-3">
-          {aba === 'estoque' || aba === 'vendas' ? (
+          {aba === 'vendas' ? (
             <FiltroLocais
               locais={estoque.locais}
               excluidos={excluidosValidos}
@@ -305,7 +345,10 @@ export default function CentralEstoque() {
           ) : (
             <span />
           )}
-          <Segmentado<Aba> nome="Assunto" opcoes={ABAS_UI} valor={aba} onValor={irPara} />
+          {/* Com muitas abas, o alternador rola na horizontal no celular em vez de quebrar. */}
+          <div className="max-w-full overflow-x-auto">
+            <Segmentado<Aba> nome="Assunto" opcoes={ABAS_UI} valor={aba} onValor={irPara} />
+          </div>
         </div>
 
         {/* Só a aba aberta monta: a venda de cada mala (uma ida ao Ciclone por representante)
@@ -314,15 +357,25 @@ export default function CentralEstoque() {
           <EstoqueGrupo
             estoque={estoque}
             excluidos={excluidosValidos}
+            filtroLoja={
+              <FiltroLocais
+                locais={estoque.locais}
+                excluidos={excluidosValidos}
+                onExcluidos={setExcluidos}
+              />
+            }
             onSoLocal={(id) => {
               // Clique num local em "Onde está": a página inteira passa a ser só dele.
               setExcluidos(estoque.locais.filter((l) => l.id !== id).map((l) => l.id));
-              window.scrollTo({ top: 0, behavior: 'smooth' });
             }}
           />
         )}
+        {aba === 'localizar' && <LocalizarProduto estoque={estoque} />}
+        {aba === 'movimentacao' && <MovimentacaoMensal />}
         {aba === 'vendas' && <VendasDoGrupo ativos={ativos} empresas={empresasAtivas} />}
-        {aba === 'referencias' && <PecasFocco />}
+        {aba === 'referencias' && <ReposicaoOperacoes />}
+        {aba === 'parado' && <EstoqueParado />}
+        {aba === 'remessas' && <RemessasRetornos />}
         {aba === 'malas' && <FoccoMalas estoque={estoque} />}
       </div>
     </AppLayout>
@@ -418,7 +471,17 @@ function FoccoMalas({ estoque }: { estoque: ReturnType<typeof useEstoqueDoGrupo>
         : (central?.malas ?? []).map((m) => m.codigo_vendedor),
     [central, sistemaPor, calcularTodas]
   );
-  const tres = useTresEstoquesDasMalas(codigosCalculo, !!central);
+  // Filtros da tabela (Erick, 22/12/2026): qual contagem vale, o intervalo do movimento e o
+  // representante. O Teórico não segue o intervalo: é saldo, conta desde a mala vazia.
+  const [base, setBase] = useState<BaseInventario>('aprovada');
+  const [periodo, setPeriodo] = useState(() => ({
+    de: format(subDays(new Date(), 29), 'yyyy-MM-dd'),
+    ate: format(new Date(), 'yyyy-MM-dd'),
+  }));
+  const periodoValido = !!periodo.de && !!periodo.ate && periodo.de <= periodo.ate;
+  const [representante, setRepresentante] = useState<string | null>(null);
+  const tres = useTresEstoquesDasMalas(codigosCalculo, !!central, base);
+  const movimento = useMovimentoDasMalas(codigosCalculo, periodoValido ? periodo : null, !!central);
   const faltamCalcular = calcularTodas
     ? 0
     : [...sistemaPor.keys()].filter((c) => !codigosCalculo.includes(c)).length;
@@ -434,27 +497,36 @@ function FoccoMalas({ estoque }: { estoque: ReturnType<typeof useEstoqueDoGrupo>
       mala: m,
       sistema: sistemaPor.get(m.codigo_vendedor)?.unidades ?? 0,
     }));
-    // Quem tem mala no Ciclone mas não conta no app: entra no fim, sem próximo passo. Com um
-    // quadro de cima ligado, sai — os quadros falam do ciclo do app.
-    const soCiclone = filtro
-      ? []
-      : [...sistemaPor]
-          .filter(([c]) => !noApp.has(c))
-          .map(([codigo, v]) => ({
-            codigo,
-            nome: nomeCurto(v.nome),
-            mala: null,
-            sistema: v.unidades,
-          }))
-          .sort((a, b) => b.sistema - a.sistema);
-    return [...doApp, ...soCiclone];
-  }, [central, visiveis, sistemaPor, filtro]);
-  /** A mala cuja conta está aberta no modal. */
-  const [malaConta, setMalaConta] = useState<{
-    codigo: string;
-    nome: string;
-    mala: LinhaMala | null;
-  } | null>(null);
+    // Quem tem mala no Ciclone mas não conta no app: só pelo botão de baixo (Erick, 22/12/2026),
+    // que também calcula o Teórico delas. Com um quadro de cima ligado, sai — os quadros falam
+    // do ciclo do app.
+    const soCiclone =
+      filtro || !calcularTodas
+        ? []
+        : [...sistemaPor]
+            .filter(([c]) => !noApp.has(c))
+            .map(([codigo, v]) => ({
+              codigo,
+              nome: nomeCurto(v.nome),
+              mala: null,
+              sistema: v.unidades,
+            }))
+            .sort((a, b) => b.sistema - a.sistema);
+    const todas = [...doApp, ...soCiclone];
+    return representante ? todas.filter((l) => l.codigo === representante) : todas;
+  }, [central, visiveis, sistemaPor, filtro, calcularTodas, representante]);
+  const opcoesRepresentante = useMemo(
+    () =>
+      [
+        ...(central?.malas ?? []).map((m) => ({ valor: m.codigo_vendedor, rotulo: m.nome })),
+        ...(calcularTodas
+          ? [...sistemaPor]
+              .filter(([c]) => !(central?.malas ?? []).some((m) => m.codigo_vendedor === c))
+              .map(([c, v]) => ({ valor: c, rotulo: nomeCurto(v.nome) }))
+          : []),
+      ].sort((a, b) => a.rotulo.localeCompare(b.rotulo, 'pt-BR')),
+    [central, sistemaPor, calcularTodas]
+  );
 
   /** A mala abre na aba do próximo passo: quem tem algo a repor cai direto no pedido. */
   const abrir = (m: LinhaMala) => {
@@ -534,6 +606,67 @@ function FoccoMalas({ estoque }: { estoque: ReturnType<typeof useEstoqueDoGrupo>
           ) : undefined
         }
       >
+        <div className="mb-3 flex flex-wrap items-center gap-2">
+          <FiltroSelect
+            rotulo="Representante"
+            valor={representante}
+            onValor={setRepresentante}
+            className="sm:w-64"
+            opcoes={opcoesRepresentante}
+          />
+          <Segmentado<BaseInventario>
+            nome="Inventário"
+            opcoes={[
+              { valor: 'aprovada', rotulo: 'Última aprovada' },
+              { valor: 'ultima', rotulo: 'Última enviada' },
+            ]}
+            valor={base}
+            onValor={setBase}
+          />
+          <label className="flex items-center gap-1.5 text-sm">
+            <span className="text-muted-foreground">Movimento de:</span>
+            <Input
+              type="date"
+              value={periodo.de}
+              onChange={(e) => setPeriodo((p) => ({ ...p, de: e.target.value }))}
+              aria-invalid={!periodoValido}
+              className="w-40 tabular-nums"
+            />
+          </label>
+          <label className="flex items-center gap-1.5 text-sm">
+            <span className="text-muted-foreground">Até:</span>
+            <Input
+              type="date"
+              value={periodo.ate}
+              onChange={(e) => setPeriodo((p) => ({ ...p, ate: e.target.value }))}
+              aria-invalid={!periodoValido}
+              className="w-40 tabular-nums"
+            />
+          </label>
+          {(
+            [
+              ['30 dias', 29],
+              ['90 dias', 89],
+              ['No ano', null],
+            ] as const
+          ).map(([rotulo, dias]) => (
+            <Button
+              key={rotulo}
+              variant="ghost"
+              onClick={() =>
+                setPeriodo({
+                  de: format(
+                    dias === null ? startOfYear(new Date()) : subDays(new Date(), dias),
+                    'yyyy-MM-dd'
+                  ),
+                  ate: format(new Date(), 'yyyy-MM-dd'),
+                })
+              }
+            >
+              {rotulo}
+            </Button>
+          ))}
+        </div>
         {vendedores.isError || contados.isError || fila.isError ? (
           <p className="rounded-xl bg-destructive-subtle p-4 text-sm text-destructive-strong">
             Não foi possível carregar as malas. Tente atualizar.
@@ -553,33 +686,26 @@ function FoccoMalas({ estoque }: { estoque: ReturnType<typeof useEstoqueDoGrupo>
             <TabelaMalas
               linhas={linhasTabela}
               tres={tresPor}
+              movimento={movimento}
               calculados={codigosCalculo}
               giros={giro.giros}
               calculando={!giro.pronto && !giro.falhou}
-              onAbrir={setMalaConta}
+              onAbrir={abrir}
             />
-            {faltamCalcular > 0 && !filtro && (
+            {!filtro && (faltamCalcular > 0 || calcularTodas) && (
               <Button
                 variant="outline"
                 className="mt-3 w-full"
-                onClick={() => setCalcularTodas(true)}
+                onClick={() => setCalcularTodas((v) => !v)}
               >
-                Calcular Teórico e Inventário das outras {faltamCalcular} malas (leva uns minutos)
+                {calcularTodas
+                  ? 'Esconder as malas que não contam no app'
+                  : `Mostrar as outras ${faltamCalcular} malas do Ciclone, que não contam no app (o cálculo leva uns minutos)`}
               </Button>
             )}
           </>
         )}
       </CartaoResumo>
-
-      <ContaDaMala
-        mala={malaConta}
-        onFechar={() => setMalaConta(null)}
-        acao={
-          malaConta?.mala ? (
-            <Button onClick={() => abrir(malaConta.mala!)}>Abrir a ficha da mala</Button>
-          ) : undefined
-        }
-      />
 
       {/* Abaixo das malas (Erick, 21/12/2026): é detalhe de uma mala, não o que se vê primeiro.
           Só ocupa a tela quando há o que perguntar. */}
@@ -770,9 +896,11 @@ const TH_M = 'px-3 py-3 text-right font-semibold';
 const TD_M = 'px-3 py-2.5 text-right tabular-nums';
 
 /**
- * As malas numa TABELA (Fábio lê melhor tabela): Sistema × Teórico × Inventário de cada uma,
- * a venda de 30 dias e o próximo passo. Clicar abre a conta da mala num modal, com a abertura
- * por categoria e o botão para a ficha.
+ * As malas numa TABELA (Fábio lê melhor tabela), em três blocos (Erick, 22/12/2026):
+ *  - Sistema e Teórico: o saldo, desde a mala vazia;
+ *  - Remessa, Venda e Retorno: o movimento no intervalo do filtro;
+ *  - Inventário: a contagem escolhida, levada até hoje pelas notas.
+ * Clicar abre a ficha da mala, onde está o peça a peça. Sem modal: os totais já estão aqui.
  */
 function TabelaMalas({
   linhas,
@@ -781,14 +909,17 @@ function TabelaMalas({
   giros,
   calculando,
   onAbrir,
+  movimento,
 }: {
   linhas: LinhaTabelaMala[];
   tres: Map<string, MalaTres>;
+  movimento: Map<string, MovimentoNoPeriodo | null | 'falhou'>;
   /** As malas cujo Teórico está sendo calculado; nas outras, "clique para calcular". */
   calculados: string[];
   giros: Map<string, GiroMala>;
   calculando: boolean;
-  onAbrir: (m: { codigo: string; nome: string; mala: LinhaMala | null }) => void;
+  /** Só a mala do app tem ficha. */
+  onAbrir: (m: LinhaMala) => void;
 }) {
   return (
     <div className="overflow-x-auto rounded-xl border border-border/80">
@@ -796,12 +927,14 @@ function TabelaMalas({
         <thead className="bg-muted/40 text-xs uppercase tracking-wider text-muted-foreground">
           <tr>
             <th className="px-4 py-3 text-left font-semibold">Representante</th>
-            <th className={TH_M}>Sistema</th>
+            <th className={`${TH_M} border-l border-border/60`}>Sistema</th>
             <th className={`${TH_M} bg-muted-foreground/10 text-foreground`}>Teórico</th>
-            <th className={TH_M}>Inventário</th>
             <th className={TH_M}>Sistema − Teórico</th>
+            <th className={`${TH_M} border-l border-border/60`}>Remessa</th>
+            <th className={TH_M}>Venda</th>
+            <th className={TH_M}>Retorno</th>
+            <th className={`${TH_M} border-l border-border/60`}>Inventário</th>
             <th className={TH_M}>Inventário − Teórico</th>
-            <th className={TH_M}>Vendeu 30d</th>
             <th className="px-3 py-3 pr-4 text-left font-semibold">Próximo passo</th>
           </tr>
         </thead>
@@ -811,11 +944,22 @@ function TabelaMalas({
             const soma = t?.pecas ? somarTres(t.pecas, !!t.contagem) : null;
             const giro = l.mala ? giros.get(l.codigo) : undefined;
             const m = l.mala;
-            const vendeu = giro
-              ? fmt(giro.vendeu)
-              : m?.inventarioAprovado && calculando
-                ? '…'
-                : '—';
+            const mov = movimento.get(l.codigo);
+            const celulaMov = (campo: keyof MovimentoNoPeriodo, borda = false) => (
+              <td className={`${TD_M} ${borda ? 'border-l border-border/60' : ''}`}>
+                {mov && mov !== 'falhou' ? (
+                  mov[campo] === 0 ? (
+                    <span className="text-muted-foreground/60">—</span>
+                  ) : (
+                    fmt(mov[campo])
+                  )
+                ) : (
+                  <span className="text-xs text-muted-foreground">
+                    {!calculados.includes(l.codigo) ? '—' : mov === 'falhou' ? 'falhou' : '…'}
+                  </span>
+                )}
+              </td>
+            );
             const espera = (
               <span className="text-xs text-muted-foreground">
                 {!calculados.includes(l.codigo) ? '—' : t?.falhou ? 'falhou' : '…'}
@@ -824,8 +968,9 @@ function TabelaMalas({
             return (
               <tr
                 key={l.codigo}
-                onClick={() => onAbrir({ codigo: l.codigo, nome: l.nome, mala: m })}
-                className="cursor-pointer border-t border-border/60 hover:bg-muted/40"
+                onClick={m ? () => onAbrir(m) : undefined}
+                title={m ? 'Abrir a ficha da mala' : undefined}
+                className={`border-t border-border/60 ${m ? 'cursor-pointer hover:bg-muted/40' : ''}`}
               >
                 <td className="px-4 py-2.5">
                   <span className="block font-semibold">{l.nome}</span>
@@ -841,7 +986,9 @@ function TabelaMalas({
                     {m ? quandoContou(m) : 'não conta no app'}
                   </span>
                 </td>
-                <td className={TD_M}>{fmt(soma?.sistema ?? l.sistema)}</td>
+                <td className={`${TD_M} border-l border-border/60`}>
+                  {fmt(soma?.sistema ?? l.sistema)}
+                </td>
                 <td className={`${TD_M} bg-muted/30 font-semibold`}>
                   {soma ? (
                     fmt(soma.teorico)
@@ -852,6 +999,12 @@ function TabelaMalas({
                   )}
                 </td>
                 <td className={TD_M}>
+                  {soma ? <Diferenca valor={soma.sistema - soma.teorico} /> : espera}
+                </td>
+                {celulaMov('remessa', true)}
+                {celulaMov('venda')}
+                {celulaMov('retorno')}
+                <td className={`${TD_M} border-l border-border/60`}>
                   {soma ? (
                     soma.inventario === null ? (
                       <span className="text-muted-foreground">—</span>
@@ -859,8 +1012,11 @@ function TabelaMalas({
                       <>
                         {fmt(soma.inventario)}
                         {t?.contagem && (
-                          <span className="block text-2xs text-muted-foreground">
+                          <span
+                            className={`block text-2xs ${t.contagem.aprovada ? 'text-muted-foreground' : 'text-warning-strong'}`}
+                          >
                             contou {format(new Date(t.contagem.data), 'dd/MM')}
+                            {!t.contagem.aprovada && ' · não aprovada'}
                           </span>
                         )}
                       </>
@@ -868,9 +1024,6 @@ function TabelaMalas({
                   ) : (
                     espera
                   )}
-                </td>
-                <td className={TD_M}>
-                  {soma ? <Diferenca valor={soma.sistema - soma.teorico} /> : espera}
                 </td>
                 <td className={TD_M}>
                   {soma ? (
@@ -881,7 +1034,6 @@ function TabelaMalas({
                     espera
                   )}
                 </td>
-                <td className={TD_M}>{vendeu}</td>
                 <td className="px-3 py-2.5 pr-4">
                   {m ? (
                     <ProximoPasso

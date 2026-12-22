@@ -39,6 +39,7 @@ import {
   ChevronDown,
   CheckCircle2,
   Download,
+  FileText,
   Info,
   Loader2,
   MoreHorizontal,
@@ -125,6 +126,8 @@ import { normalizarCodigoErp } from '@/lib/codigoErp';
 import { normalizarGrafia } from '@/lib/codigoAuxiliar';
 import { chavePedido, usePedidosConsideradosQuery } from '@/hooks/usePedidosConsiderados';
 import { agruparPedidos, pedidosComoNotas, somarPedidosAosMovimentos } from '@/lib/pedidosAbertos';
+import { montarExtratoMala } from '@/lib/extratoMala';
+import { imprimirRelatorio } from '@/lib/imprimir';
 import { diaDaNota, juntarPorNota, textoDasNotas } from '@/lib/notasMala';
 import { pecas, pecasEUnidades } from '@/lib/reposicaoMala';
 import {
@@ -901,6 +904,24 @@ export function ConferirContagem({
       ? 'Início'
       : 'Antes';
   const rotuloAtual = atual ? diaCurto(atual.data_inventario) : 'Agora';
+  /** PDF para o representante conferir sozinho: a mala inteira, sem o recorte de marca. */
+  const gerarExtrato = () => {
+    const extrato = montarExtratoMala({
+      nome,
+      de: janela.de,
+      ate: janela.ate,
+      partida: anterior
+        ? `contagem de ${rotuloAnterior}`
+        : `mala vazia em ${diaCurto(`${janela.de}T12:00:00`)}`,
+      chegada: atual ? `contagem de ${rotuloAtual}` : 'hoje',
+      linhas: todas.map(comEdicao),
+      notas: notasDoPeriodo,
+      pedidos: pedidosAbertos,
+      considerados,
+    });
+    if (!imprimirRelatorio(extrato))
+      toast.error('O navegador bloqueou a janela do extrato. Libere pop-ups para este site.');
+  };
   const movimentoNaTela = comMovimento && pronto;
   /** A mala inteira, sem o recorte de marca: a pergunta vai ao representante, não à marca. */
   const perguntasIniciais = useMemo(
@@ -1679,6 +1700,12 @@ export function ConferirContagem({
                 <MaisAcoes atual={atual} onDesfazer={() => setRevertendo(true)} />
               </div>
             ) : null}
+            {pronto && temBase && comMovimento && (
+              <Button variant="outline" onClick={gerarExtrato}>
+                <FileText className="mr-2 h-4 w-4" />
+                Extrato para o vendedor
+              </Button>
+            )}
           </div>
         </CardContent>
       </Card>
@@ -2063,8 +2090,8 @@ export function ConferirContagem({
                   Aceitar a falta: {pecasEUnidades(emMassa.falta.pecas, emMassa.falta.unidades)}
                 </p>
                 <p className="text-muted-foreground">
-                  {reais(emMassa.falta.valor)} deixam de aparecer como falta. Faça isso só se a
-                  peça está mesmo na mala e não foi bipada.
+                  {reais(emMassa.falta.valor)} deixam de aparecer como falta. Faça isso só se a peça
+                  está mesmo na mala e não foi bipada.
                 </p>
               </li>
             )}

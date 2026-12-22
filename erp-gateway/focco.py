@@ -150,11 +150,95 @@ def _montar_pecas(produto: str | None) -> tuple[dict[str, dict], dict[str, list]
     return pecas, malas
 
 
+# Estoque parado (Fábio, 22/12/2026, ponto 6): data de cadastro e última venda por local.
+# Três consultas simples juntadas aqui: a junção kardex x nota por texto, num SQL só, passou
+# de 5 minutos; separadas, levam ~3 s. Empresas 1 e 2: a referência é a mesma, e a venda da
+# empresa 1 é o histórico dela antes de tudo passar para a 2.
+_SQL_CADASTRO = """
+SELECT eqpdg_codigo, MIN(eqpdg_datahoraregistro)
+FROM eq_produtogenerico
+WHERE eqtpr_codigo = ANY(%(tipos)s)
+GROUP BY 1
+"""
+
+_SQL_VENDAS_KARDEX = """
+SELECT k.eqpdg_codigo, k.eqpdm_observacao, k.pgemp_codigo, k.pgfll_codigo, k.eqpdm_documento,
+       MAX(k.eqpdm_data)
+FROM eq_produtoespecificomovimento k
+JOIN eq_produtogenerico gen
+  ON gen.pgemp_codigo = k.pgemp_codigo AND gen.eqpdg_codigo = k.eqpdg_codigo
+WHERE k.pgemp_codigo = ANY(%(empresas)s)
+  AND k.eqpdm_funcao = 'V' AND k.eqpdm_entradasaida = 'S'
+  AND k.eqpdm_tipoestoquemovimento = 'I'
+  AND gen.eqtpr_codigo = ANY(%(tipos)s)
+GROUP BY 1, 2, 3, 4, 5
+"""
+
+_SQL_CANCELADOS = """
+SELECT DISTINCT pgemp_codigo, pgfll_codigo, eqpdg_codigo, eqpdm_documento
+FROM eq_produtoespecificomovimento
+WHERE pgemp_codigo = ANY(%(empresas)s) AND eqpdm_funcao = 'X'
+"""
+
+_SQL_VENDEDOR_DA_NOTA = """
+SELECT pgemp_codigo, pgfll_codigo, pgcln_codigo, vdnfs_numeronotafiscal, pgven_codigo
+FROM vd_notafiscalsaida
+WHERE pgemp_codigo = ANY(%(empresas)s)
+"""
+
+
+def _ultimas_vendas() -> tuple[dict[str, list], str | None]:
+    """Por referência: [[grade da observação, vendedor da nota, 'AAAA-MM-DD'], ...].
+
+    A venda do representante baixa do DEPÓSITO no Ciclone (a mala só muda por remessa e
+    retorno), então "vendeu nesta mala" é a nota em que o representante é o vendedor.
+    Vendedor 0 = nota sem vendedor. Também devolve o dia mais antigo do kardex: antes dele,
+    "nunca vendeu" vira "não sabemos".
+    """
+    p = {"empresas": [1, 2], "tipos": list(TIPOS_OCULOS)}
+    cancelados = {(e, f, _texto(c), _texto(d)) for e, f, c, d in _consultar(_SQL_CANCELADOS, p)}
+    vendedor = {(e, f, str(cl), str(nf)): int(v or 0)
+                for e, f, cl, nf, v in _consultar(_SQL_VENDEDOR_DA_NOTA, p)}
+    por: dict[tuple, date] = {}
+    desde = None
+    for cod, obs, emp, fll, doc, dia in _consultar(_SQL_VENDAS_KARDEX, p):
+        cod, doc = _texto(cod), _texto(doc)
+        if (emp, fll, cod, doc) in cancelados:
+            continue
+        cliente, _, nota = doc.partition(" / ")
+        ven = vendedor.get((emp, fll, cliente.strip(), nota.strip()), 0)
+        k = (cod, " ".join(_texto(obs).split()), ven)
+        if dia and (k not in por or dia > por[k]):
+            por[k] = dia
+        if dia and (desde is None or dia < desde):
+            desde = dia
+    saida: dict[str, list] = defaultdict(list)
+    for (cod, grade, ven), dia in por.items():
+        saida[cod].append([grade, ven, dia.isoformat()])
+    return saida, (desde.isoformat() if desde else None)
+
+
 def pecas() -> dict:
     """Todas as referências com saldo ou venda, com as cores dentro."""
     lista = [p for p in _montar_pecas(None)[0].values() if p["cores"] or p["vendeu30"]]
+    # Opcional: sem isto a tela de estoque parado diz "sem dado", o resto segue.
+    try:
+        cadastro = {_texto(c): d for c, d in _consultar(_SQL_CADASTRO, {"tipos": list(TIPOS_OCULOS)})}
+        vendas, desde = _ultimas_vendas()
+        for p in lista:
+            d = cadastro.get(p["codigo"])
+            p["cadastro"] = d.date().isoformat() if d else None
+            # A grade da observação ("C01 55") vira a cor da peça, como na venda de 30 dias.
+            cor_da_grade = {_grade(c[0], c[1]): c[0] for c in p["cores"]}
+            p["vendas"] = [[cor_da_grade.get(g, g.split(" ")[0] if g else ""), ven, dia]
+                           for g, ven, dia in vendas.get(p["codigo"], [])]
+        extra = {"vendas_desde": desde}
+    except Exception:
+        import logging
+        logging.getLogger("erp-gateway").exception("Falha na última venda por local")
+        extra = {}
     lista.sort(key=lambda p: (-p["vendeu30"], p["codigo"]))
-    return {"dias_de_venda": DIAS_DE_VENDA, "pecas": lista}
+    return {"dias_de_venda": DIAS_DE_VENDA, "pecas": lista, **extra}
 
 
 # O motivo da saída que só mexe no depósito está na operação da nota: assistência ou perda.

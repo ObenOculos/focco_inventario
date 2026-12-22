@@ -23,8 +23,8 @@ const SEM_MOVIMENTO: MovimentoErp[] = [];
 
 export interface MalaTres {
   codigo: string;
-  /** A contagem aprovada usada, ou `null` se ele não tem nenhuma. */
-  contagem: { id: string; data: string } | null;
+  /** A contagem usada, ou `null` se ele não tem nenhuma. `aprovada` falso = ainda espera. */
+  contagem: { id: string; data: string; aprovada: boolean } | null;
   /** `null` enquanto carrega. */
   pecas: PecaTres[] | null;
   falhou: boolean;
@@ -40,22 +40,35 @@ export interface MalaTres {
  * `ligado` falso não consulta nada: com 20 malas são ~60 consultas ao Ciclone, e elas só
  * valem quando alguém escolhe as malas no filtro.
  */
-export function useTresEstoquesDasMalas(codigos: readonly string[], ligado: boolean) {
+/**
+ * Qual contagem entra no Inventário (Erick, 22/12/2026): a última APROVADA, que é a regra da
+ * ficha, ou a última ENVIADA, mesmo esperando aprovação — sem ela, quem mandou contagem nova
+ * aparecia com a de meses atrás. Devolvida para recontar nunca entra.
+ */
+export type BaseInventario = 'aprovada' | 'ultima';
+
+export function useTresEstoquesDasMalas(
+  codigos: readonly string[],
+  ligado: boolean,
+  base: BaseInventario = 'aprovada'
+) {
   const inventarios = useInventariosOpcoesQuery();
   const regras = useErpRegrasQuery(ligado);
   const sistema = useEstoqueExternoQuery(ligado ? { nivel: 'produto' } : null);
   const hoje = format(new Date(), 'yyyy-MM-dd');
 
-  /** A última contagem APROVADA de cada um (a lista vem da mais nova para a mais antiga). */
+  /** A contagem de cada um, pela `base` (a lista vem da mais nova para a mais antiga). */
   const aprovadas = useMemo(
     () =>
       codigos.map((c) => {
         const i = (inventarios.data ?? []).find(
-          (x) => x.codigo_vendedor === c && x.status === 'aprovado'
+          (x) =>
+            x.codigo_vendedor === c &&
+            (base === 'aprovada' ? x.status === 'aprovado' : x.status !== 'revisao')
         );
-        return i ? { id: i.id, data: i.data_inventario } : null;
+        return i ? { id: i.id, data: i.data_inventario, aprovada: i.status === 'aprovado' } : null;
       }),
-    [codigos, inventarios.data]
+    [codigos, inventarios.data, base]
   );
   const prontoParaPedir = ligado && !!inventarios.data;
 
@@ -148,4 +161,48 @@ export function useTresEstoquesDasMalas(codigos: readonly string[], ligado: bool
   );
 
   return { malas, carregandoContagens: inventarios.isLoading };
+}
+
+export interface MovimentoNoPeriodo {
+  remessa: number;
+  venda: number;
+  retorno: number;
+}
+
+/**
+ * Remessa, venda e retorno de cada mala num intervalo (Erick, 22/12/2026): o ritmo da mala,
+ * à parte do Teórico, que é saldo e por isso sempre conta desde a mala vazia. Mesma consulta
+ * da ficha (`paramsDaConferencia`), então o cache é compartilhado. `null` enquanto carrega.
+ */
+export function useMovimentoDasMalas(
+  codigos: readonly string[],
+  janela: { de: string; ate: string } | null,
+  ligado: boolean
+) {
+  const regras = useErpRegrasQuery(ligado);
+  const consultas = useQueries({
+    queries: codigos.map((c) =>
+      opcoesMovimentos(ligado && janela ? paramsDaConferencia(c, janela, regras.data) : null)
+    ),
+  });
+  return useMemo(() => {
+    const por = new Map<string, MovimentoNoPeriodo | null | 'falhou'>();
+    codigos.forEach((c, i) => {
+      const q = consultas[i];
+      if (q?.isError) return por.set(c, 'falhou');
+      if (!q?.data) return por.set(c, null);
+      por.set(
+        c,
+        q.data.reduce(
+          (t, m) => ({
+            remessa: t.remessa + m.remessa,
+            venda: t.venda + m.venda,
+            retorno: t.retorno + (m.retorno ?? 0),
+          }),
+          { remessa: 0, venda: 0, retorno: 0 }
+        )
+      );
+    });
+    return por;
+  }, [codigos, consultas]);
 }

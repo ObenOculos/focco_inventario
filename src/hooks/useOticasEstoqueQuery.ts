@@ -70,6 +70,13 @@ export interface EstoqueOticas {
    * pasta da rede não respondeu; ausente em gateway antigo.
    */
   vendas?: VendasOticas | null;
+  /**
+   * Mês (AAAA-MM) da última venda de cada produto, por loja: `{ codigo da loja: { codigo do
+   * produto: mês } }`. Vem da exportação mensal; antes de `ultima_venda_desde` não se sabe.
+   * Ausente em gateway anterior a 22/12/2026.
+   */
+  ultima_venda?: Record<string, Record<string, string>>;
+  ultima_venda_desde?: string | null;
 }
 
 export interface VendaLojaMes {
@@ -91,6 +98,46 @@ export function useOticasEstoqueQuery() {
   return useQuery<EstoqueOticas, ErroErp>({
     queryKey: ['erp', 'oticas', 'estoque'],
     queryFn: () => chamarErp<EstoqueOticas>('oticas-estoque'),
+    staleTime: 10 * 60 * 1000,
+    retry: repetirSeTransitorio,
+    retryDelay: esperaEntreTentativas,
+  });
+}
+
+/** Fluxo de um recorte das Óticas num mês, em unidades e R$ a custo de hoje. */
+export interface FluxoOticas {
+  entrou: number;
+  saiu: number;
+  custo_entrou: number;
+  custo_saiu: number;
+}
+
+export interface LojaMovimentoOticas extends FluxoOticas {
+  /** Nome da loja ("Crateús"), não o código. */
+  loja: string;
+  ate: string | null;
+  grupos: ({ grupo: string } & FluxoOticas)[];
+  marcas: ({ marca: string } & FluxoOticas)[];
+  sem_custo: number;
+  fora_da_soma: { produto: string; entrou: number; saiu: number }[];
+}
+
+export interface MovimentoOticas {
+  meses: ({
+    mes: string;
+    parcial: boolean;
+    ate: string | null;
+    lojas: LojaMovimentoOticas[];
+  } & FluxoOticas)[];
+  lojas: string[];
+}
+
+/** Entrou (compra) e saiu (venda) de cada ótica, mês a mês (`oticas_movimento.py`). */
+export function useOticasMovimentoQuery(ligado = true) {
+  return useQuery<MovimentoOticas, ErroErp>({
+    queryKey: ['erp', 'oticas', 'movimento'],
+    queryFn: () => chamarErp<MovimentoOticas>('oticas-movimento'),
+    enabled: ligado,
     staleTime: 10 * 60 * 1000,
     retry: repetirSeTransitorio,
     retryDelay: esperaEntreTentativas,

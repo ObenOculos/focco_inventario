@@ -10,7 +10,8 @@
  */
 import { useMemo, useState } from 'react';
 import { format, startOfYear } from 'date-fns';
-import { Info } from 'lucide-react';
+import { AlertTriangle, ClipboardList, Info, PackageCheck, Receipt } from 'lucide-react';
+import { CartaoResumo } from '@/components/CartaoResumo';
 import { toast } from 'sonner';
 import { AppLayout } from '@/components/layout/AppLayout';
 import { PageHeader } from '@/components/PageHeader';
@@ -74,6 +75,13 @@ const CONTA: { valor: FiltroConta; rotulo: string }[] = [
   { valor: 'nao', rotulo: 'Não contando' },
 ];
 
+type FiltroSituacao = typeof TODOS | 'separado' | 'em_nota';
+const SITUACOES: { valor: FiltroSituacao; rotulo: string }[] = [
+  { valor: TODOS, rotulo: 'Todos' },
+  { valor: 'separado', rotulo: 'Separado' },
+  { valor: 'em_nota', rotulo: 'Já em nota' },
+];
+
 type Campo = 'pedido' | 'emissao' | 'representante' | 'cliente' | 'pecas' | 'unidades' | 'valor';
 
 export default function PedidosAbertos() {
@@ -84,6 +92,7 @@ export default function PedidosAbertos() {
   });
   const [tipo, setTipo] = useState<FiltroTipo>(TODOS);
   const [conta, setConta] = useState<FiltroConta>(TODOS);
+  const [situacao, setSituacao] = useState<FiltroSituacao>(TODOS);
   const [representante, setRepresentante] = useState<string>(TODOS);
   const [ordem, setOrdem] = useState<Ordenacao<Campo>>({ campo: 'emissao', direcao: 'desc' });
   const [aberto, setAberto] = useState<PedidoAberto | null>(null);
@@ -110,7 +119,8 @@ export default function PedidosAbertos() {
         (p) =>
           (tipo === TODOS || p.tipo === tipo) &&
           (representante === TODOS || String(p.representanteCod) === representante) &&
-          (conta === TODOS || considerados.has(p.chave) === (conta === 'sim'))
+          (conta === TODOS || considerados.has(p.chave) === (conta === 'sim')) &&
+          (situacao === TODOS || (situacao === 'separado' ? p.conferido : p.faturadoDepois > 0))
       )
       .sort((a, b) => {
         const x = a[ordem.campo];
@@ -119,15 +129,18 @@ export default function PedidosAbertos() {
           return x.localeCompare(y, 'pt-BR') * sinal;
         return (Number(x) - Number(y)) * sinal;
       });
-  }, [pedidos, tipo, representante, conta, considerados, ordem]);
+  }, [pedidos, tipo, representante, conta, situacao, considerados, ordem]);
 
   const total = visiveis.reduce(
     (t, p) => ({
       pecas: t.pecas + p.pecas,
       unidades: t.unidades + p.unidades,
       valor: t.valor + p.valor,
+      separadas: t.separadas + (p.conferido ? p.unidades : 0),
+      emNota: t.emNota + p.faturadoDepois,
+      contando: t.contando + (considerados.has(p.chave) ? p.unidades - p.faturadoDepois : 0),
     }),
-    { pecas: 0, unidades: 0, valor: 0 }
+    { pecas: 0, unidades: 0, valor: 0, separadas: 0, emNota: 0, contando: 0 }
   );
 
   const trocarData = (campo: 'de' | 'ate', valor: string) => {
@@ -166,8 +179,40 @@ export default function PedidosAbertos() {
       <div className="space-y-6">
         <PageHeader
           title="Pedidos em aberto"
-          description="Pedidos de mala que ainda não viraram nota no Ciclone."
+          description="Pedidos de mala que ainda não viraram nota no Ciclone: o pedido, o que já foi separado, o que saiu em outra nota e o que conta na mala."
         />
+
+        {/* Pedido × saída física × nota × baixa (Fábio, 22/12/2026, ponto 7). A baixa no
+            Ciclone só acontece com a nota: pedido em aberto não tem movimento no kardex. */}
+        <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+          <CartaoResumo
+            icone={ClipboardList}
+            titulo="Pedido sem nota"
+            numero={fmt(total.unidades)}
+            frase={`unidades em ${fmt(visiveis.length)} ${visiveis.length === 1 ? 'pedido' : 'pedidos'}, sem baixa no Ciclone`}
+            info="No Ciclone, o estoque só baixa quando a nota é emitida. Enquanto o pedido está aberto, o depósito ainda mostra a peça, mesmo que ela já esteja com o representante."
+          />
+          <CartaoResumo
+            icone={PackageCheck}
+            titulo="Separado"
+            numero={fmt(total.separadas)}
+            frase="unidades com a separação conferida: saíram da prateleira"
+          />
+          <CartaoResumo
+            icone={Receipt}
+            titulo="Já em outra nota"
+            tom={total.emNota > 0 ? 'atencao' : 'neutro'}
+            numero={fmt(total.emNota)}
+            frase="unidades da mesma peça faturadas depois para o mesmo cliente"
+            info="O Ciclone às vezes fatura a remessa num pedido novo e deixa o antigo aberto. Essa parte é descontada sozinha do pedido marcado na conferência da mala: não baixa duas vezes. Vale cancelar o pedido antigo no Ciclone."
+          />
+          <CartaoResumo
+            icone={AlertTriangle}
+            titulo="Contando na mala"
+            numero={fmt(total.contando)}
+            frase="unidades dos pedidos marcados, sem o que já virou nota"
+          />
+        </div>
 
         <div className="flex flex-wrap items-center gap-2">
           <div className="flex items-center gap-1.5">
@@ -189,6 +234,12 @@ export default function PedidosAbertos() {
             />
           </div>
           <Segmentado<FiltroTipo> nome="Tipo" opcoes={TIPOS} valor={tipo} onValor={setTipo} />
+          <Segmentado<FiltroSituacao>
+            nome="Situação"
+            opcoes={SITUACOES}
+            valor={situacao}
+            onValor={setSituacao}
+          />
           <Segmentado<FiltroConta>
             nome="Na conferência"
             opcoes={CONTA}
@@ -227,7 +278,8 @@ export default function PedidosAbertos() {
             <TooltipContent className="max-w-sm text-sm">
               A conferência da mala só conta nota. Marque o pedido que já foi entregue ao
               representante para ele contar como remessa (ou venda) na página da mala. Quando a nota
-              sair, desmarque: senão a peça conta duas vezes. A data é a da emissão do pedido.
+              sair, a parte faturada é descontada sozinha (coluna &quot;Já em nota&quot;); desmarque
+              quando o pedido inteiro tiver virado nota. A data é a da emissão do pedido.
             </TooltipContent>
           </Tooltip>
         </div>
@@ -273,6 +325,14 @@ export default function PedidosAbertos() {
                       <span className="block text-xs tabular-nums text-muted-foreground">
                         {fmt(p.pecas)} peças · {fmt(p.unidades)} unidades · {reais(p.valor)}
                       </span>
+                      {(p.conferido || p.faturadoDepois > 0) && (
+                        <span className="mt-1 flex flex-wrap gap-1.5">
+                          {p.conferido && <Badge variant="success">Separado</Badge>}
+                          {p.faturadoDepois > 0 && (
+                            <Badge variant="warning">{fmt(p.faturadoDepois)} já em nota</Badge>
+                          )}
+                        </span>
+                      )}
                     </button>
                   </CardContent>
                 </Card>
@@ -331,6 +391,8 @@ export default function PedidosAbertos() {
                     onOrdenar={onOrdenar}
                     alinhamento="right"
                   />
+                  <TableHead>Separado</TableHead>
+                  <TableHead className="text-right">Já em nota</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
@@ -349,6 +411,25 @@ export default function PedidosAbertos() {
                     <TableCell className="text-right tabular-nums">{fmt(p.pecas)}</TableCell>
                     <TableCell className="text-right tabular-nums">{fmt(p.unidades)}</TableCell>
                     <TableCell className="text-right tabular-nums">{reais(p.valor)}</TableCell>
+                    <TableCell>
+                      {p.conferido ? (
+                        <Badge variant="success">Separado</Badge>
+                      ) : (
+                        <span className="text-muted-foreground">—</span>
+                      )}
+                    </TableCell>
+                    <TableCell className="text-right tabular-nums">
+                      {p.faturadoDepois > 0 ? (
+                        <span className="font-semibold text-warning-strong">
+                          {fmt(p.faturadoDepois)}
+                          <span className="block text-xs font-normal">
+                            NF {p.notasDepois.join(', ')}
+                          </span>
+                        </span>
+                      ) : (
+                        <span className="text-muted-foreground">—</span>
+                      )}
+                    </TableCell>
                   </TableRow>
                 ))}
               </TableBody>
@@ -365,6 +446,12 @@ export default function PedidosAbertos() {
                   </TableCell>
                   <TableCell className="text-right font-semibold tabular-nums">
                     {reais(total.valor)}
+                  </TableCell>
+                  <TableCell className="font-semibold tabular-nums">
+                    {fmt(total.separadas)}
+                  </TableCell>
+                  <TableCell className="text-right font-semibold tabular-nums">
+                    {fmt(total.emNota)}
                   </TableCell>
                 </TableRow>
               </TableFooter>
@@ -401,6 +488,7 @@ export default function PedidosAbertos() {
                     <TableHead>Marca</TableHead>
                     <TableHead className="text-right">Unidades</TableHead>
                     <TableHead className="text-right">Valor</TableHead>
+                    <TableHead className="text-right">Já em nota</TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>
@@ -413,6 +501,18 @@ export default function PedidosAbertos() {
                       <TableCell>{i.marca}</TableCell>
                       <TableCell className="text-right tabular-nums">{fmt(i.quantidade)}</TableCell>
                       <TableCell className="text-right tabular-nums">{reais(i.valor)}</TableCell>
+                      <TableCell className="text-right tabular-nums">
+                        {i.faturado_depois ? (
+                          <span className="text-warning-strong">
+                            {fmt(Math.min(i.quantidade, i.faturado_depois))}
+                            {i.notas_depois && (
+                              <span className="block text-xs">NF {i.notas_depois}</span>
+                            )}
+                          </span>
+                        ) : (
+                          '—'
+                        )}
+                      </TableCell>
                     </TableRow>
                   ))}
                 </TableBody>

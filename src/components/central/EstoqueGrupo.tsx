@@ -1,4 +1,6 @@
-import { Fragment, useMemo, useState } from 'react';
+import { Fragment, useMemo, useState, type ReactNode } from 'react';
+
+type Agrupar = 'local' | 'categoria';
 import {
   AlertTriangle,
   ChevronRight,
@@ -8,9 +10,10 @@ import {
   Tag,
   Tags,
   Wallet,
+  X,
 } from 'lucide-react';
 import { CartaoResumo, DicaInfo, type MetricaCartao } from '@/components/CartaoResumo';
-import { ContaDaMala } from '@/components/central/TresEstoquesMala';
+import { Segmentado } from '@/components/comparativo/Segmentado';
 import { Input } from '@/components/ui/input';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
@@ -22,7 +25,9 @@ import {
   grupoDoLocal,
   GRUPOS_LOCAL,
   type GrupoLocal,
+  ID_DEPOSITO,
   ID_MALAS,
+  ID_POWER,
   NIVEIS_ESTOQUE,
   somar,
   type NoEstoque,
@@ -35,9 +40,10 @@ import {
   type LinhaEstoque,
   type LocalEstoque,
   type Soma,
+  ROTULO_EMPRESA_FONTE,
 } from '@/lib/estoqueUnificado';
 import { fmt } from '@/lib/formatoEstoque';
-import { reais } from '@/lib/faturamentoFocco';
+import { nomeCurto, reais } from '@/lib/faturamentoFocco';
 import type { Fonte } from '@/lib/resumoGrupo';
 import type { useEstoqueDoGrupo } from '@/hooks/useEstoqueDoGrupo';
 
@@ -75,9 +81,12 @@ export function EstoqueGrupo({
   estoque,
   excluidos,
   onSoLocal,
+  filtroLoja,
 }: {
   estoque: EstoqueDoGrupo;
   excluidos: string[];
+  /** O filtro Loja, dentro da seção (Erick, 22/12/2026); vale também para os cartões. */
+  filtroLoja: ReactNode;
   /** Deixa só este local no filtro Loja da página (clique em "Onde está o estoque"). */
   onSoLocal: (id: string) => void;
 }) {
@@ -119,8 +128,46 @@ export function EstoqueGrupo({
     }
     return r;
   }, [linhasAtivas, ativos]);
-  /** A mala cuja conta (Sistema × Teórico × Inventário) está aberta no modal. */
-  const [malaAberta, setMalaAberta] = useState<{ codigo: string; nome: string } | null>(null);
+  const [agrupar, setAgrupar] = useState<Agrupar>('local');
+  /**
+   * A mala aberta na visão Categoria (Erick, 22/12/2026): clicar na mala mostra marca › tipo ›
+   * grupo dela. O Sistema × Teórico × Inventário saiu daqui: mora na aba "Malas e contagens".
+   */
+  const [malaEscolhida, setMalaEscolhida] = useState<{ codigo: string; nome: string } | null>(null);
+  const linhasCategoria = useMemo(
+    () =>
+      malaEscolhida
+        ? linhasAtivas.filter(
+            (l) => l.local === ID_MALAS && String(l.subCodigo) === malaEscolhida.codigo
+          )
+        : linhasAtivas,
+    [linhasAtivas, malaEscolhida]
+  );
+  const marcasFocco = useMemo(() => colunasDeMarca(linhasAtivas), [linhasAtivas]);
+  const seletor = (
+    <div className="flex flex-wrap items-center gap-2">
+      {filtroLoja}
+      <Segmentado<Agrupar>
+        nome="Agrupar por"
+        opcoes={[
+          { valor: 'local', rotulo: 'Local' },
+          { valor: 'categoria', rotulo: 'Categoria' },
+        ]}
+        valor={agrupar}
+        onValor={(v) => {
+          setAgrupar(v);
+          if (v === 'local') setMalaEscolhida(null);
+        }}
+      />
+      {agrupar === 'categoria' && malaEscolhida && (
+        <Button variant="outline" onClick={() => setMalaEscolhida(null)}>
+          Mala: {nomeCurto(malaEscolhida.nome)}
+          <X className="ml-1 h-4 w-4" aria-hidden="true" />
+          <span className="sr-only">Tirar o filtro de mala</span>
+        </Button>
+      )}
+    </div>
+  );
 
   // O que o chat do gestor enxerga: o mesmo resumo e a mesma tabela "Onde está" da tela.
   useContextoDaTela({
@@ -185,22 +232,33 @@ export function EstoqueGrupo({
 
       <Resumo resumo={resumo} linhas={linhasAtivas} ativos={ativos} carregando={carregando} />
 
-      <OndeEsta
-        locais={locaisTab}
-        total={resumo}
-        pecasEmpresa={pecasEmpresa}
-        carregando={carregando}
-        onLocal={onSoLocal}
-        onMala={setMalaAberta}
-      />
-
-      {carregando ? (
+      {/* Uma tabela só (Erick, 22/12/2026): "Onde está" e "Por categoria" separadas mostravam
+          os mesmos totais em dois quadros e confundiam. O seletor muda só o agrupamento. */}
+      {agrupar === 'local' ? (
+        <OndeEsta
+          locais={locaisTab}
+          total={resumo}
+          pecasEmpresa={pecasEmpresa}
+          carregando={carregando}
+          onLocal={onSoLocal}
+          onMala={(m) => {
+            setMalaEscolhida(m);
+            setAgrupar('categoria');
+          }}
+          seletor={seletor}
+          linhas={linhasAtivas}
+          marcas={marcasFocco}
+        />
+      ) : carregando ? (
         <Skeleton className="h-96 rounded-2xl" />
       ) : (
-        <EstoquePorCategoria linhas={linhasAtivas} ativos={ativos} />
+        <EstoquePorCategoria
+          key={malaEscolhida?.codigo ?? 'todas'}
+          linhas={linhasCategoria}
+          ativos={ativos}
+          seletor={seletor}
+        />
       )}
-
-      <ContaDaMala mala={malaAberta} onFechar={() => setMalaAberta(null)} />
     </div>
   );
 }
@@ -289,24 +347,6 @@ function Resumo({
 const TH = 'px-3 py-3 text-right font-semibold';
 const TD = 'px-3 py-2.5 text-right tabular-nums';
 
-function Fatia({ parte, total, empresa }: { parte: number; total: number; empresa: EmpresaGrupo }) {
-  const p = total > 0 ? Math.max(0, Math.min(100, (parte / total) * 100)) : 0;
-  return (
-    <span className="flex items-center justify-end gap-2">
-      <span
-        className="hidden h-1.5 w-16 overflow-hidden rounded-full bg-muted sm:block"
-        aria-hidden="true"
-      >
-        <span
-          className={`block h-full rounded-full ${PONTO[empresa]}`}
-          style={{ width: `${p}%` }}
-        />
-      </span>
-      <span className="w-9 text-right text-muted-foreground">{pct(parte, total)}</span>
-    </span>
-  );
-}
-
 /** Peças com "…" enquanto as malas não chegam por produto: um número menor enganaria. */
 function Pecas({ n, incompleto }: { n: number; incompleto: boolean }) {
   return incompleto ? (
@@ -335,6 +375,71 @@ function Unidades({ n }: { n: number }) {
   );
 }
 
+/** As coleções da Focco com mais unidades viram colunas; o resto soma em "Outras". */
+const COLUNAS_MARCA = 4;
+
+function colunasDeMarca(linhas: LinhaEstoque[]): string[] {
+  const por = new Map<string, number>();
+  for (const l of linhas) {
+    if (l.local !== ID_DEPOSITO && l.local !== ID_MALAS) continue;
+    por.set(l.marca, (por.get(l.marca) ?? 0) + Math.max(0, l.unidades));
+  }
+  return [...por]
+    .filter(([m]) => m && m !== 'SEM MARCA')
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, COLUNAS_MARCA)
+    .map(([m]) => m);
+}
+
+/** Unidades por marca de cada empresa, local, mala e do total, nas chaves que a tabela usa. */
+function marcasPorLugar(linhas: LinhaEstoque[], marcas: string[]) {
+  const por = new Map<string, Record<string, number>>();
+  const somar = (chave: string, marca: string, n: number) => {
+    const v = por.get(chave) ?? {};
+    v[marca] = (v[marca] ?? 0) + n;
+    por.set(chave, v);
+  };
+  const empresaDe = (local: string) =>
+    local === ID_DEPOSITO || local === ID_MALAS ? 'focco' : local === ID_POWER ? 'power' : 'oticas';
+  for (const l of linhas) {
+    const m = marcas.includes(l.marca) ? l.marca : OUTRAS;
+    somar('total', m, l.unidades);
+    somar(`empresa:${empresaDe(l.local)}`, m, l.unidades);
+    somar(`local:${l.local}`, m, l.unidades);
+    if (l.sub) somar(`mala:${l.sub}`, m, l.unidades);
+  }
+  return por;
+}
+const OUTRAS = '__outras__';
+
+function CelulasMarca({
+  valores,
+  marcas,
+  py = 'py-2.5',
+}: {
+  valores: Record<string, number> | undefined;
+  marcas: string[];
+  py?: string;
+}) {
+  return (
+    <>
+      {[...marcas, OUTRAS].map((m, i) => {
+        const n = valores?.[m] ?? 0;
+        return (
+          <td
+            key={m}
+            className={`${TD} ${py} ${i === 0 ? 'border-l border-border/60' : ''} ${
+              m === OUTRAS ? 'border-r border-border/60' : ''
+            } ${n === 0 ? 'text-muted-foreground/60' : ''}`}
+          >
+            {n === 0 ? '—' : <Unidades n={n} />}
+          </td>
+        );
+      })}
+    </>
+  );
+}
+
 function OndeEsta({
   locais,
   total,
@@ -342,17 +447,34 @@ function OndeEsta({
   carregando,
   onLocal,
   onMala,
+  seletor,
+  linhas,
+  marcas,
 }: {
+  seletor: ReactNode;
+  /** As linhas do filtro Loja: dão as unidades de cada marca em cada local. */
+  linhas: LinhaEstoque[];
+  /** As colunas de marca (as da Focco, das que têm mais unidades), sem "Outras". */
+  marcas: string[];
   locais: ReturnType<typeof porLocal>;
   total: Soma & { referencias: number };
   pecasEmpresa: Record<EmpresaGrupo, { pecas: number; incompleto: boolean }>;
   carregando: boolean;
   /** Clicar num local deixa só ele no filtro Loja da página. */
   onLocal: (id: string) => void;
-  /** Clicar numa mala abre a conta dela (Sistema × Teórico × Inventário). */
+  /** Clicar numa mala abre a visão Categoria só dela. */
   onMala: (mala: { codigo: string; nome: string }) => void;
 }) {
   const [malasAbertas, setMalasAbertas] = useState(false);
+  const porMarcaDe = useMemo(() => marcasPorLugar(linhas, marcas), [linhas, marcas]);
+  const [fechadas, setFechadas] = useState<Set<EmpresaGrupo>>(new Set());
+  const alternarEmpresa = (e: EmpresaGrupo) =>
+    setFechadas((s) => {
+      const n = new Set(s);
+      if (n.has(e)) n.delete(e);
+      else n.add(e);
+      return n;
+    });
   // Parcial seria pior que esperar: sem a Power, o depósito aparecia com 100% de fatia.
   if (carregando) {
     return <Skeleton className="h-64 rounded-2xl" />;
@@ -363,20 +485,26 @@ function OndeEsta({
   return (
     <CartaoResumo
       icone={MapPin}
-      titulo="Onde está o estoque"
+      titulo="Estoque"
       tom="neutro"
-      info="Cada local com o que tem agora. Peças são os produtos diferentes; unidades, a quantidade. Clique num local para ver só ele na página inteira; nas malas, clique num representante para ver a conta da mala dele. A coluna Atualizado diz de quando é o número: o Ciclone é consultado na hora; Power e Óticas vêm de planilhas que um robô baixa uma vez por dia."
+      info="Por Local: cada empresa (com o sistema de onde vem o número), e dentro dela cada local com o que tem agora. Clique na empresa para abrir ou fechar. Peças são os produtos diferentes; unidades, a quantidade. As colunas de marca são as coleções da Focco, em unidades; o resto (marcas das Óticas, lentes da Power) fica em Outras. Clique num local para ver só ele na página inteira; clique num representante para ver a mala dele por marca, tipo e grupo. Sistema × Teórico × Inventário fica na aba Malas e contagens. A coluna Atualizado diz de quando é o número: o Ciclone é consultado na hora; Power e Óticas vêm de planilhas que um robô baixa uma vez por dia."
     >
+      <div className="mb-3">{seletor}</div>
       <div className="overflow-x-auto rounded-xl border border-border/80">
-        <table className="w-full text-sm">
+        <table className={TABELA_GRADE}>
           <thead className="bg-muted/40 text-xs uppercase tracking-wider text-muted-foreground">
             <tr>
-              <th className="px-4 py-3 text-left font-semibold">Local</th>
+              <th className="px-4 py-3 text-left font-semibold">Empresa › Local</th>
               <th className={TH}>Peças</th>
               <th className={`${TH} text-foreground`}>Unidades</th>
               <th className={TH}>Custo</th>
               <th className={TH}>Preço de venda</th>
-              <th className={TH}>Fatia</th>
+              {marcas.map((m, i) => (
+                <th key={m} className={`${TH} ${i === 0 ? 'border-l border-border/60' : ''}`}>
+                  {m}
+                </th>
+              ))}
+              <th className={`${TH} border-r border-border/60`}>Outras</th>
               <th className={`${TH} pr-4`}>Atualizado</th>
             </tr>
           </thead>
@@ -393,129 +521,145 @@ function OndeEsta({
               );
               return (
                 <Fragment key={e}>
-                  {/* Subtotal da empresa só quando ela tem mais de um local. */}
-                  {daEmpresa.length > 1 && (
-                    <tr className="border-t bg-muted/30 font-semibold">
-                      <td className="px-4 py-2.5">
-                        <span className="flex items-center gap-2">
-                          <span
-                            className={`h-2.5 w-2.5 rounded-full ${PONTO[e]}`}
-                            aria-hidden="true"
-                          />
-                          {NOME_EMPRESA[e]}
+                  {/* A empresa sempre com linha própria: o sistema de onde vem o número e a
+                      data da posição ficam nela, e ela abre e fecha os locais. */}
+                  <tr
+                    onClick={() => alternarEmpresa(e)}
+                    className="cursor-pointer border-t bg-muted/30 font-semibold hover:bg-muted/50"
+                  >
+                    <td className="px-4 py-2.5">
+                      <button
+                        type="button"
+                        aria-expanded={!fechadas.has(e)}
+                        className="flex items-center gap-2 text-left"
+                      >
+                        <ChevronRight
+                          className={`h-4 w-4 shrink-0 text-muted-foreground transition-transform ${fechadas.has(e) ? '' : 'rotate-90'}`}
+                          aria-hidden="true"
+                        />
+                        <span
+                          className={`h-2.5 w-2.5 rounded-full ${PONTO[e]}`}
+                          aria-hidden="true"
+                        />
+                        {ROTULO_EMPRESA_FONTE[e]}
+                        <span className="font-normal text-muted-foreground">
+                          · {daEmpresa.length} {daEmpresa.length === 1 ? 'local' : 'locais'}
                         </span>
-                      </td>
-                      <td className={TD}>
-                        <Pecas n={pecasEmpresa[e].pecas} incompleto={pecasEmpresa[e].incompleto} />
-                      </td>
-                      <td className={TD}>
-                        <Unidades n={sub.unidades} />
-                      </td>
-                      <td className={TD}>{reais(sub.custo)}</td>
-                      <td className={TD}>{sub.venda === null ? '—' : reais(sub.venda)}</td>
-                      <td className={TD}>
-                        <Fatia parte={sub.unidades} total={total.unidades} empresa={e} />
-                      </td>
-                      <td className={`${TD} pr-4`} />
-                    </tr>
-                  )}
-                  {daEmpresa.map((l) => {
-                    const ehMalas = l.local.id === ID_MALAS && l.subs.length > 0;
-                    const recuo = daEmpresa.length > 1;
-                    return (
-                      <Fragment key={l.local.id}>
-                        <tr
-                          onClick={() => onLocal(l.local.id)}
-                          title="Ver só este local na página"
-                          className="cursor-pointer border-t border-border/60 hover:bg-muted/40"
-                        >
-                          <td className={`py-2.5 pr-3 ${recuo ? 'pl-9' : 'pl-4'}`}>
-                            {ehMalas ? (
-                              <button
-                                type="button"
-                                aria-expanded={malasAbertas}
-                                aria-label={`${malasAbertas ? 'Fechar' : 'Abrir'} as malas por representante`}
-                                onClick={(ev) => {
-                                  // A seta abre a lista; o resto da linha filtra a página.
-                                  ev.stopPropagation();
-                                  setMalasAbertas((v) => !v);
-                                }}
-                                className="flex items-center gap-1 font-medium hover:underline"
-                              >
-                                <ChevronRight
-                                  className={`h-4 w-4 transition-transform ${malasAbertas ? 'rotate-90' : ''}`}
-                                  aria-hidden="true"
-                                />
-                                {l.local.nome}
-                                <span className="font-normal text-muted-foreground">
-                                  · {l.subs.length} {l.subs.length === 1 ? 'mala' : 'malas'}
-                                </span>
-                              </button>
-                            ) : (
-                              <span className="flex items-center gap-2 font-medium">
-                                {!recuo && (
-                                  <span
-                                    className={`h-2.5 w-2.5 rounded-full ${PONTO[e]}`}
+                      </button>
+                    </td>
+                    <td className={TD}>
+                      <Pecas n={pecasEmpresa[e].pecas} incompleto={pecasEmpresa[e].incompleto} />
+                    </td>
+                    <td className={TD}>
+                      <Unidades n={sub.unidades} />
+                    </td>
+                    <td className={TD}>{reais(sub.custo)}</td>
+                    <td className={TD}>{sub.venda === null ? '—' : reais(sub.venda)}</td>
+                    <CelulasMarca valores={porMarcaDe.get(`empresa:${e}`)} marcas={marcas} />
+                    <td
+                      className={`${TD} pr-4 text-xs font-normal ${
+                        velha(daEmpresa[0].local.fonte)
+                          ? 'font-semibold text-warning-strong'
+                          : 'text-muted-foreground'
+                      }`}
+                    >
+                      {quando(daEmpresa[0].local.fonte)}
+                    </td>
+                  </tr>
+                  {!fechadas.has(e) &&
+                    daEmpresa.map((l) => {
+                      const ehMalas = l.local.id === ID_MALAS && l.subs.length > 0;
+                      return (
+                        <Fragment key={l.local.id}>
+                          <tr
+                            onClick={() => onLocal(l.local.id)}
+                            title="Ver só este local na página"
+                            className="cursor-pointer border-t border-border/60 hover:bg-muted/40"
+                          >
+                            <td className="py-2.5 pl-10 pr-3">
+                              {ehMalas ? (
+                                <button
+                                  type="button"
+                                  aria-expanded={malasAbertas}
+                                  aria-label={`${malasAbertas ? 'Fechar' : 'Abrir'} as malas por representante`}
+                                  onClick={(ev) => {
+                                    // A seta abre a lista; o resto da linha filtra a página.
+                                    ev.stopPropagation();
+                                    setMalasAbertas((v) => !v);
+                                  }}
+                                  className="flex items-center gap-1 font-medium hover:underline"
+                                >
+                                  <ChevronRight
+                                    className={`h-4 w-4 transition-transform ${malasAbertas ? 'rotate-90' : ''}`}
                                     aria-hidden="true"
                                   />
-                                )}
-                                {recuo ? l.local.nome : `${NOME_EMPRESA[e]} · ${l.local.nome}`}
-                              </span>
-                            )}
-                          </td>
-                          <td className={TD}>
-                            <Pecas n={l.pecas} incompleto={l.pecasIncompleto} />
-                          </td>
-                          <td className={`${TD} font-bold`}>
-                            <Unidades n={l.unidades} />
-                          </td>
-                          <td className={TD}>{reais(l.custo)}</td>
-                          <td className={TD}>{l.venda === null ? '—' : reais(l.venda)}</td>
-                          <td className={TD}>
-                            <Fatia parte={l.unidades} total={total.unidades} empresa={e} />
-                          </td>
-                          <td
-                            className={`${TD} pr-4 text-xs ${
-                              velha(l.local.fonte)
-                                ? 'font-semibold text-warning-strong'
-                                : 'text-muted-foreground'
-                            }`}
-                          >
-                            {quando(l.local.fonte)}
-                          </td>
-                        </tr>
-                        {ehMalas &&
-                          malasAbertas &&
-                          l.subs.map((m) => (
-                            <tr
-                              key={m.nome}
-                              onClick={() =>
-                                m.codigo != null &&
-                                onMala({ codigo: String(m.codigo), nome: m.nome })
-                              }
-                              title="Ver a conta desta mala: sistema, notas e contagem"
-                              className="cursor-pointer border-t border-border/40 bg-muted/20 text-[13px] hover:bg-muted/50"
+                                  {l.local.nome}
+                                  <span className="font-normal text-muted-foreground">
+                                    · {l.subs.length} {l.subs.length === 1 ? 'mala' : 'malas'}
+                                  </span>
+                                </button>
+                              ) : (
+                                <span className="flex items-center gap-2 font-medium">
+                                  {l.local.nome}
+                                </span>
+                              )}
+                            </td>
+                            <td className={TD}>
+                              <Pecas n={l.pecas} incompleto={l.pecasIncompleto} />
+                            </td>
+                            <td className={`${TD} font-bold`}>
+                              <Unidades n={l.unidades} />
+                            </td>
+                            <td className={TD}>{reais(l.custo)}</td>
+                            <td className={TD}>{l.venda === null ? '—' : reais(l.venda)}</td>
+                            <CelulasMarca
+                              valores={porMarcaDe.get(`local:${l.local.id}`)}
+                              marcas={marcas}
+                            />
+                            <td
+                              className={`${TD} pr-4 text-xs ${
+                                velha(l.local.fonte)
+                                  ? 'font-semibold text-warning-strong'
+                                  : 'text-muted-foreground'
+                              }`}
                             >
-                              <td className="py-2 pl-16 pr-3 text-muted-foreground">{m.nome}</td>
-                              <td className={`${TD} py-2`}>
-                                <Pecas n={m.pecas} incompleto={m.pecasIncompleto} />
-                              </td>
-                              <td className={`${TD} py-2`}>
-                                <Unidades n={m.unidades} />
-                              </td>
-                              <td className={`${TD} py-2`}>{reais(m.custo)}</td>
-                              <td className={`${TD} py-2`}>
-                                {m.venda === null ? '—' : reais(m.venda)}
-                              </td>
-                              <td className={`${TD} py-2`}>
-                                <Fatia parte={m.unidades} total={total.unidades} empresa={e} />
-                              </td>
-                              <td className={`${TD} py-2 pr-4`} />
-                            </tr>
-                          ))}
-                      </Fragment>
-                    );
-                  })}
+                              {quando(l.local.fonte)}
+                            </td>
+                          </tr>
+                          {ehMalas &&
+                            malasAbertas &&
+                            l.subs.map((m) => (
+                              <tr
+                                key={m.nome}
+                                onClick={() =>
+                                  m.codigo != null &&
+                                  onMala({ codigo: String(m.codigo), nome: m.nome })
+                                }
+                                title="Ver esta mala por marca, tipo e grupo"
+                                className="cursor-pointer border-t border-border/40 bg-muted/20 text-[13px] hover:bg-muted/50"
+                              >
+                                <td className="py-2 pl-16 pr-3 text-muted-foreground">{m.nome}</td>
+                                <td className={`${TD} py-2`}>
+                                  <Pecas n={m.pecas} incompleto={m.pecasIncompleto} />
+                                </td>
+                                <td className={`${TD} py-2`}>
+                                  <Unidades n={m.unidades} />
+                                </td>
+                                <td className={`${TD} py-2`}>{reais(m.custo)}</td>
+                                <td className={`${TD} py-2`}>
+                                  {m.venda === null ? '—' : reais(m.venda)}
+                                </td>
+                                <CelulasMarca
+                                  valores={porMarcaDe.get(`mala:${m.nome}`)}
+                                  marcas={marcas}
+                                  py="py-2"
+                                />
+                                <td className={`${TD} py-2 pr-4`} />
+                              </tr>
+                            ))}
+                        </Fragment>
+                      );
+                    })}
                 </Fragment>
               );
             })}
@@ -529,7 +673,7 @@ function OndeEsta({
               <td className={TD}>{fmt(total.unidades)}</td>
               <td className={TD}>{reais(total.custo)}</td>
               <td className={TD}>{total.venda === null ? '—' : reais(total.venda)}</td>
-              <td className={TD} />
+              <CelulasMarca valores={porMarcaDe.get('total')} marcas={marcas} />
               <td className={`${TD} pr-4`} />
             </tr>
           </tfoot>
@@ -545,6 +689,11 @@ function OndeEsta({
 /*    só a busca. "Onde está" em COLUNAS numéricas (Depósito, Malas, Óticas, Power): o Fábio    */
 /*    compara número em coluna de bate-pronto, texto corrido ele tem de ler.                    */
 /* ------------------------------------------------------------------------------------------ */
+
+/** Tabela com linha entre as colunas (Erick, 22/12/2026): com as marcas lado a lado, o número
+ *  se perdia entre colunas vizinhas. */
+const TABELA_GRADE =
+  'w-full text-sm [&_td+td]:border-l [&_td+td]:border-border/50 [&_th+th]:border-l [&_th+th]:border-border/50';
 
 const POR_PAGINA = 30;
 const RECUO = ['pl-4', 'pl-9', 'pl-14', 'pl-[4.75rem]', 'pl-24'];
@@ -571,16 +720,22 @@ function Pontos({ empresas }: { empresas: EmpresaGrupo[] }) {
 function EstoquePorCategoria({
   linhas,
   ativos,
+  seletor,
 }: {
   linhas: LinhaEstoque[];
   ativos: LocalEstoque[];
+  seletor: ReactNode;
 }) {
-  const [abertos, setAbertos] = useState<Set<string>>(new Set());
+  const [abertos, setAbertos] = useState<Set<string>>(() => new Set());
   const [busca, setBusca] = useState('');
   const [mostrar, setMostrar] = useState(POR_PAGINA);
   const termo = semAcento(busca.trim());
 
-  const arvore = useMemo(() => arvoreEstoque(linhas, ativos), [linhas, ativos]);
+  const completa = useMemo(() => arvoreEstoque(linhas, ativos), [linhas, ativos]);
+  // Uma empresa só (o filtro Loja, ou uma mala): a linha dela repetia o Total do rodapé.
+  // A árvore começa direto na Marca (Erick, 22/12/2026).
+  const semEmpresa = completa.length === 1 && completa[0].filhos.length > 0;
+  const arvore = semEmpresa ? completa[0].filhos : completa;
   const total = useMemo(() => somar(linhas), [linhas]);
   const totalPecas = useMemo(() => contarPecas(linhas, empresaDoLocal(ativos)), [linhas, ativos]);
   const porGrupoTotal = useMemo(() => {
@@ -588,8 +743,12 @@ function EstoquePorCategoria({
     for (const l of linhas) g[grupoDoLocal(l.local)] += l.unidades;
     return g;
   }, [linhas]);
-  // Só as colunas dos locais que estão no filtro Loja.
-  const colunas = GRUPOS_LOCAL.filter((g) => ativos.some((l) => grupoDoLocal(l.id) === g.chave));
+  // As colunas de "onde está" só quando há DOIS lugares com saldo: com um só, a coluna dele
+  // repetia a de Unidades e as outras ficavam em traço.
+  const comSaldo = GRUPOS_LOCAL.filter(
+    (g) => ativos.some((l) => grupoDoLocal(l.id) === g.chave) && porGrupoTotal[g.chave] !== 0
+  );
+  const colunas = comSaldo.length > 1 ? comSaldo : [];
   const achadas = useMemo(
     () =>
       termo
@@ -612,15 +771,18 @@ function EstoquePorCategoria({
   return (
     <CartaoResumo
       icone={Tags}
-      titulo="Estoque por categoria"
+      titulo="Estoque"
       tom="neutro"
       etiqueta={
         termo
           ? `${fmt(achadas.length)} ${achadas.length === 1 ? 'referência' : 'referências'}`
-          : `${fmt(arvore.length)} ${arvore.length === 1 ? 'marca' : 'marcas'}`
+          : semEmpresa
+            ? `${fmt(arvore.length)} ${arvore.length === 1 ? 'marca' : 'marcas'}`
+            : `${fmt(arvore.length)} ${arvore.length === 1 ? 'empresa' : 'empresas'}`
       }
-      info="As categorias do sistema: Marca › Tipo › Subtipo › Grupo, e as referências dentro do grupo. Clique numa linha para abrir a seguinte. As Óticas só têm marca e tipo (Armações = Óculos receituário; Óculos de sol = Óculos solar). Na Power a peça é o grupo de lente: o Microbit dá o custo por grupo, não por grau. Para ver um local só, use o filtro Loja no topo."
+      info="Primeiro a empresa e o sistema de onde vem o número; dentro dela, as categorias do sistema: Marca › Tipo › Subtipo › Grupo, e as referências dentro do grupo. Clique numa linha para abrir a seguinte. As Óticas só têm marca e tipo (Armações = Óculos receituário; Óculos de sol = Óculos solar). Na Power a peça é o grupo de lente: o Microbit dá o custo por grupo, não por grau. Com uma empresa só, a árvore começa na Marca; as colunas de onde está só aparecem quando há mais de um lugar com saldo. Para ver um local só, use o filtro Loja."
     >
+      <div className="mb-3">{seletor}</div>
       <div className="relative mb-3">
         <Search
           className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground"
@@ -639,11 +801,16 @@ function EstoquePorCategoria({
       </div>
 
       <div className="max-h-[40rem] overflow-auto rounded-xl border border-border/80">
-        <table className="w-full text-sm">
+        <table className={TABELA_GRADE}>
           <thead className="sticky top-0 z-10 bg-muted text-xs uppercase tracking-wider text-muted-foreground">
             <tr>
               <th className="px-4 py-3 text-left font-semibold">
-                {termo ? 'Referência' : NIVEIS_ESTOQUE.map((n) => n.rotulo).join(' › ')}
+                {termo
+                  ? 'Referência'
+                  : [
+                      ...(semEmpresa ? [] : ['Empresa']),
+                      ...NIVEIS_ESTOQUE.map((n) => n.rotulo),
+                    ].join(' › ')}
               </th>
               <th className={TH}>Peças</th>
               <th className={`${TH} text-foreground`}>Unidades</th>
@@ -797,7 +964,7 @@ function RamoEstoque({
             <span className="text-2xs font-semibold uppercase tracking-wider text-muted-foreground">
               {no.rotulo}
             </span>
-            {nivel === 0 ? no.valor : nomeCategoria(no.valor)}
+            {nivel <= 1 ? no.valor : nomeCategoria(no.valor)}
           </button>
         </td>
         <td className={TD}>
