@@ -358,8 +358,20 @@ def extrato(produto: str, de: date, loja: int = LOJA_QUE_VENDE) -> dict | None:
 # Retorno de verdade: a MESMA nota tira da mala (E sai) e poe no deposito (I entra). Nota que
 # so mexe num dos lados e ajuste de saldo, nao mercadoria voltando: em agosto/2026 houve 23
 # delas, e conta-las aqui inventaria peca devolvida. Cancelada (X) tambem fica fora.
+#
+# Observacao = "COR  TAMANHO". A cor passa pelo cadastro da grade porque em alguns produtos
+# ela e por extenso e o codigo auxiliar e outro (OB1105 "PRETO F" = "OB1105 C1"): montar o
+# codigo com o texto separava o retorno da remessa e criava falta e sobra falsas.
 _SQL_RETORNOS = """
-SELECT k.eqpdg_codigo, k.eqpdm_observacao, MAX(gen.eqpdg_nome),
+SELECT COALESCE(
+           (SELECT est.eqpee_referenciaauxiliargrade
+            FROM eq_produtoespecificoestoque est
+            WHERE est.eqpdg_codigo = k.eqpdg_codigo AND est.pgemp_codigo = k.pgemp_codigo
+              AND est.eqpee_cor = REGEXP_REPLACE(TRIM(k.eqpdm_observacao), '\\s+\\S+$', '')
+            LIMIT 1),
+           CONCAT(k.eqpdg_codigo, ' ',
+                  REGEXP_REPLACE(TRIM(k.eqpdm_observacao), '\\s+\\S+$', ''))),
+       MAX(gen.eqpdg_nome),
        SUM(k.eqpdm_quantidademovimentada),
        k.pgemp_codigo, SPLIT_PART(k.eqpdm_documento, ' / ', 2), k.eqpdm_data
 FROM eq_produtoespecificomovimento k
@@ -381,7 +393,7 @@ WHERE k.pgemp_codigo = ANY(%(empresas)s)
         WHERE x.pgemp_codigo = k.pgemp_codigo AND x.pgfll_codigo = k.pgfll_codigo
           AND x.eqpdg_codigo = k.eqpdg_codigo AND x.eqpdm_documento = k.eqpdm_documento
           AND x.eqpdm_funcao = 'X')
-GROUP BY 1, 2, 5, 6, 7
+GROUP BY k.eqpdg_codigo, k.eqpdm_observacao, k.pgemp_codigo, 5, k.eqpdm_data
 """
 
 
@@ -392,12 +404,9 @@ def retornos(vendedor: int, de: date, ate: date, empresas: list[int] | None = No
     periodo seguinte: em 2026-12 o Danilson contou dia 2 ja sem as pecas da nota do dia 7.
     """
     linhas = []
-    for cod, obs, nome, qtd, loja, nota, data in _consultar(_SQL_RETORNOS, {
+    for cod, nome, qtd, loja, nota, data in _consultar(_SQL_RETORNOS, {
             "empresas": empresas or list(db.EMPRESAS_PADRAO), "de": de, "ate": ate,
             "vendedor": str(vendedor)}):
-        # Observacao = "COR  TAMANHO"; o codigo auxiliar da mala e "REFERENCIA COR".
-        partes = _texto(obs).split()
-        cor = " ".join(partes[:-1]) if len(partes) > 1 else "".join(partes)
-        linhas.append({"codigo_auxiliar": f"{_texto(cod)} {cor}".strip(), "nome": _texto(nome),
+        linhas.append({"codigo_auxiliar": _texto(cod), "nome": _texto(nome),
                        "retorno": float(qtd), "loja": int(loja), "nota": _texto(nota), "data": data})
     return linhas
