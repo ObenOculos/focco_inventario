@@ -5,27 +5,29 @@ import { AuthProvider, useAuth } from '@/contexts/AuthContext';
 import { ChatGestorProvider } from '@/contexts/ChatGestorContext';
 import { ProtectedRoute } from '@/components/ProtectedRoute';
 import { PageLoader } from '@/components/PageLoader';
-import { lazy, Suspense } from 'react';
+import { ErroDeRota } from '@/components/ErroDeRota';
+import { lazyComRecarga } from '@/lib/lazyComRecarga';
+import { Suspense } from 'react';
 
 // Lazy load all page components
-const Auth = lazy(() => import('./pages/Auth'));
-const Dashboard = lazy(() => import('./pages/Dashboard'));
-const Inventario = lazy(() => import('./pages/Inventario'));
-const Historico = lazy(() => import('./pages/Historico'));
-const Configuracoes = lazy(() => import('./pages/Configuracoes'));
-const Contagens = lazy(() => import('./pages/Contagens'));
-const Conferencia = lazy(() => import('./pages/Conferencia'));
-const FichaMala = lazy(() => import('./pages/FichaMala'));
-const PecaFocco = lazy(() => import('./pages/PecaFocco'));
-const CompararInventarios = lazy(() => import('./pages/CompararInventarios'));
-const ConsultaErp = lazy(() => import('./pages/ConsultaErp'));
-const Panorama = lazy(() => import('./pages/Panorama'));
-const CentralEstoque = lazy(() => import('./pages/CentralEstoque'));
-const ExportarXml = lazy(() => import('./pages/ExportarXml'));
-const AtividadesTi = lazy(() => import('./pages/AtividadesTi'));
-const PedidosAbertos = lazy(() => import('./pages/PedidosAbertos'));
-const OAuthAutorizar = lazy(() => import('./pages/OAuthAutorizar'));
-const NotFound = lazy(() => import('./pages/NotFound'));
+const Auth = lazyComRecarga(() => import('./pages/Auth'));
+const Dashboard = lazyComRecarga(() => import('./pages/Dashboard'));
+const Inventario = lazyComRecarga(() => import('./pages/Inventario'));
+const Historico = lazyComRecarga(() => import('./pages/Historico'));
+const Configuracoes = lazyComRecarga(() => import('./pages/Configuracoes'));
+const Contagens = lazyComRecarga(() => import('./pages/Contagens'));
+const Conferencia = lazyComRecarga(() => import('./pages/Conferencia'));
+const FichaMala = lazyComRecarga(() => import('./pages/FichaMala'));
+const PecaFocco = lazyComRecarga(() => import('./pages/PecaFocco'));
+const CompararInventarios = lazyComRecarga(() => import('./pages/CompararInventarios'));
+const ConsultaErp = lazyComRecarga(() => import('./pages/ConsultaErp'));
+const Panorama = lazyComRecarga(() => import('./pages/Panorama'));
+const CentralEstoque = lazyComRecarga(() => import('./pages/CentralEstoque'));
+const ExportarXml = lazyComRecarga(() => import('./pages/ExportarXml'));
+const AtividadesTi = lazyComRecarga(() => import('./pages/AtividadesTi'));
+const PedidosAbertos = lazyComRecarga(() => import('./pages/PedidosAbertos'));
+const OAuthAutorizar = lazyComRecarga(() => import('./pages/OAuthAutorizar'));
+const NotFound = lazyComRecarga(() => import('./pages/NotFound'));
 
 const HomeRedirect = () => {
   const { profile, user, loading } = useAuth();
@@ -58,6 +60,7 @@ const router = createBrowserRouter(
   [
     {
       element: <RootLayout />,
+      errorElement: <ErroDeRota />,
       children: [
         { path: '/', element: <HomeRedirect /> },
         { path: '/auth', element: <Auth /> },
