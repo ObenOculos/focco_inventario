@@ -10,6 +10,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Badge } from '@/components/ui/badge';
+import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Pagination } from '@/components/Pagination';
 import {
@@ -42,8 +43,10 @@ import {
   ClipboardCheck,
   Undo2,
   Filter,
+  TriangleAlert,
 } from 'lucide-react';
 import { useIsHandheld } from '@/hooks/use-mobile';
+import { useInventarioAtivoQuery } from '@/hooks/useInventarioAtivoQuery';
 import { useCodigosCorrecaoQuery } from '@/hooks/useCodigosCorrecaoQuery';
 import { resolverCodigosImportados } from '@/lib/codigoAuxiliar';
 import { StatusInventarioBadge } from '@/components/StatusInventarioBadge';
@@ -226,6 +229,14 @@ export default function Inventario() {
   }, [sessao]);
 
   const { data: codigosCorrecao = [] } = useCodigosCorrecaoQuery();
+
+  const { data: inventarioAtivo } = useInventarioAtivoQuery(profile?.codigo_vendedor, !emRevisao);
+  // Id igual ao desta contagem: ela já chegou ao banco e a resposta se perdeu no caminho.
+  // Reenviar é permitido, então não há trava a avisar.
+  const envioTravado =
+    !emRevisao && inventarioAtivo && inventarioAtivo.id !== localStorage.getItem(NEW_ID_DRAFT_KEY)
+      ? inventarioAtivo
+      : null;
 
   // ─── Rascunho ─────────────────────────────────────────────
 
@@ -965,6 +976,31 @@ export default function Inventario() {
             )
           }
         />
+
+        {envioTravado && (
+          <Alert variant="warning">
+            <TriangleAlert />
+            <AlertTitle>
+              {envioTravado.status === 'revisao'
+                ? 'O gerente pediu correção na sua última contagem'
+                : 'Sua última contagem ainda espera o gerente'}
+            </AlertTitle>
+            <AlertDescription>
+              <p>
+                Você só consegue enviar uma nova depois que a de{' '}
+                {format(new Date(envioTravado.data_inventario), 'dd/MM/yyyy', { locale: ptBR })} for
+                aprovada. O que você bipar aqui fica guardado neste aparelho.
+              </p>
+              <Button
+                variant="outline"
+                className="mt-3"
+                onClick={() => navigate(`/inventario/${envioTravado.id}`)}
+              >
+                Abrir essa contagem
+              </Button>
+            </AlertDescription>
+          </Alert>
+        )}
 
         {/* Contexto: em qual inventário ele está mexendo e o que o gerente pediu. */}
         {inventarioInfo && (
