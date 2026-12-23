@@ -7,6 +7,7 @@ import { useIsMobile } from '@/hooks/use-mobile';
 import { supabase } from '@/integrations/supabase/client';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
+import { Checkbox } from '@/components/ui/checkbox';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Badge } from '@/components/ui/badge';
@@ -97,6 +98,13 @@ function CascaEmbutida({ children }: { children: ReactNode }) {
   return <>{children}</>;
 }
 
+/**
+ * Login de quem não tem email. `.local` não existe na internet, então ninguém pode registrar
+ * o domínio e receber um link de senha. A Edge Function `criar-vendedor` repete o domínio.
+ */
+const loginSemEmail = (codigo: string) =>
+  `vendedor${codigo.trim().toLowerCase()}@optistock.local`;
+
 export default function Vendedores({ embutido = false }: { embutido?: boolean }) {
   const Casca = embutido ? CascaEmbutida : AppLayout;
   const Cabecalho = embutido ? CabecalhoEmbutido : PageHeader;
@@ -117,6 +125,9 @@ export default function Vendedores({ embutido = false }: { embutido?: boolean })
     codigo_vendedor: '',
     telefone: '',
   });
+
+  const [semEmail, setSemEmail] = useState(false);
+  const [senhaInicial, setSenhaInicial] = useState('');
 
   const [senhaVendedor, setSenhaVendedor] = useState<Vendedor | null>(null);
   const [novaSenha, setNovaSenha] = useState('');
@@ -269,7 +280,8 @@ export default function Vendedores({ embutido = false }: { embutido?: boolean })
             // Campo opcional em branco vai como `undefined` (omitido do JSON): a função
             // valida `''` contra o mínimo do campo e recusava todo cadastro sem telefone.
             body: JSON.stringify({
-              email: formData.email.trim(),
+              email: semEmail ? loginSemEmail(formData.codigo_vendedor) : formData.email.trim(),
+              senha: semEmail ? senhaInicial : undefined,
               nome: formData.nome.trim(),
               codigo_vendedor: formData.codigo_vendedor.trim() || undefined,
               telefone: formData.telefone.trim() || undefined,
@@ -289,7 +301,15 @@ export default function Vendedores({ embutido = false }: { embutido?: boolean })
             [result.error || 'Erro ao criar vendedor', detalhes].filter(Boolean).join(': ')
           );
         }
-        toast.success('Vendedor criado! Um email foi enviado para definir a senha.');
+        if (semEmail) {
+          // Tempo maior: o gerente precisa anotar o login para repassar.
+          toast.success('Vendedor criado! Repasse o login e a senha.', {
+            description: `Login: ${loginSemEmail(formData.codigo_vendedor)}`,
+            duration: 20_000,
+          });
+        } else {
+          toast.success('Vendedor criado! Um email foi enviado para definir a senha.');
+        }
       }
 
       invalidateVendedores();
@@ -390,6 +410,8 @@ export default function Vendedores({ embutido = false }: { embutido?: boolean })
   const resetForm = () => {
     setEditingVendedor(null);
     setFormData({ email: '', nome: '', codigo_vendedor: '', telefone: '' });
+    setSemEmail(false);
+    setSenhaInicial('');
   };
 
   /** Código do vendedor, ou o aviso de que ele falta — a ausência precisa ser visível. */
@@ -536,29 +558,46 @@ export default function Vendedores({ embutido = false }: { embutido?: boolean })
                 <DialogDescription>
                   {editingVendedor
                     ? 'Altere os dados do representante.'
-                    : 'O vendedor recebe um email para definir a própria senha.'}
+                    : semEmail
+                      ? 'O login é criado pelo código, e você define a senha.'
+                      : 'O vendedor recebe um email para definir a própria senha.'}
                 </DialogDescription>
               </DialogHeader>
               <form onSubmit={handleSubmit} className="space-y-4 pt-2">
-                <div>
+                {!editingVendedor && (
                   <Label
-                    htmlFor="vendedor-email"
-                    className="text-xs font-semibold uppercase tracking-wider text-muted-foreground mb-1.5 block"
+                    htmlFor="vendedor-sem-email"
+                    className="flex min-h-11 cursor-pointer items-center gap-3 text-sm font-medium"
                   >
-                    Email
+                    <Checkbox
+                      id="vendedor-sem-email"
+                      checked={semEmail}
+                      onCheckedChange={(v) => setSemEmail(v === true)}
+                    />
+                    Vendedor sem email
                   </Label>
-                  <Input
-                    id="vendedor-email"
-                    name="email"
-                    type="email"
-                    value={formData.email}
-                    onChange={(e) => setFormData({ ...formData, email: e.target.value })}
-                    className="h-11 rounded-xl border-input focus-visible:ring-primary shadow-2xs"
-                    disabled={!!editingVendedor}
-                    autoComplete="email"
-                    required
-                  />
-                </div>
+                )}
+                {!semEmail && (
+                  <div>
+                    <Label
+                      htmlFor="vendedor-email"
+                      className="text-xs font-semibold uppercase tracking-wider text-muted-foreground mb-1.5 block"
+                    >
+                      Email
+                    </Label>
+                    <Input
+                      id="vendedor-email"
+                      name="email"
+                      type="email"
+                      value={formData.email}
+                      onChange={(e) => setFormData({ ...formData, email: e.target.value })}
+                      className="h-11 rounded-xl border-input focus-visible:ring-primary shadow-2xs"
+                      disabled={!!editingVendedor}
+                      autoComplete="email"
+                      required
+                    />
+                  </div>
+                )}
                 <div>
                   <Label
                     htmlFor="vendedor-nome"
@@ -593,6 +632,10 @@ export default function Vendedores({ embutido = false }: { embutido?: boolean })
                     onChange={(e) => setFormData({ ...formData, codigo_vendedor: e.target.value })}
                     className="h-11 rounded-xl border-input font-mono shadow-2xs"
                     placeholder="Ex: 11"
+                    required={semEmail}
+                    // No cadastro sem email o código vira parte do login.
+                    pattern={semEmail ? '\\s*[A-Za-z0-9]+\\s*' : undefined}
+                    title={semEmail ? 'Só letras e números, sem espaços' : undefined}
                   />
                   <p className="text-xs text-muted-foreground mt-1.5">
                     É por ele que os inventários são vinculados. Sem código, o vendedor não
@@ -616,6 +659,42 @@ export default function Vendedores({ embutido = false }: { embutido?: boolean })
                     autoComplete="tel"
                   />
                 </div>
+                {semEmail && (
+                  <div>
+                    <Label
+                      htmlFor="vendedor-senha-inicial"
+                      className="text-xs font-semibold uppercase tracking-wider text-muted-foreground mb-1.5 block"
+                    >
+                      Senha
+                    </Label>
+                    {/* Visível pelo mesmo motivo de "Definir senha": será repassada. */}
+                    <Input
+                      id="vendedor-senha-inicial"
+                      name="senha-inicial"
+                      type="text"
+                      value={senhaInicial}
+                      onChange={(e) => setSenhaInicial(e.target.value)}
+                      minLength={6}
+                      maxLength={72}
+                      autoComplete="off"
+                      spellCheck={false}
+                      aria-describedby="vendedor-senha-inicial-ajuda"
+                      required
+                    />
+                    <p
+                      id="vendedor-senha-inicial-ajuda"
+                      className="text-xs text-muted-foreground mt-1.5"
+                    >
+                      Mínimo de 6 caracteres.
+                      {formData.codigo_vendedor.trim() && (
+                        <>
+                          {' '}
+                          Login: <strong>{loginSemEmail(formData.codigo_vendedor)}</strong>
+                        </>
+                      )}
+                    </p>
+                  </div>
+                )}
                 <Button
                   type="submit"
                   disabled={salvando}

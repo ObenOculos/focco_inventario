@@ -7,6 +7,10 @@ import { corsHeaders } from '../_shared/cors.ts';
 const opcional = <T extends z.ZodTypeAny>(schema: T) =>
   z.preprocess((v) => (typeof v === 'string' && v.trim() === '' ? undefined : v), schema.optional());
 
+// Final dos logins de quem não tem email. `.local` não existe na internet: ninguém pode
+// registrar o domínio e receber um link de senha. Repetido em src/pages/Vendedores.tsx.
+const DOMINIO_SEM_EMAIL = '@optistock.local';
+
 // Schema rigoroso de validação
 const CriarVendedorSchema = z.object({
   email: z
@@ -20,6 +24,11 @@ const CriarVendedorSchema = z.object({
   nome: z.string().trim().min(2).max(150),
   codigo_vendedor: opcional(z.string().trim().min(1).max(50)),
   telefone: opcional(z.string().trim().min(6).max(30)),
+  // Vem preenchida só no cadastro sem email. 72 é o limite do bcrypt.
+  senha: z.string().min(6, 'A senha precisa de pelo menos 6 caracteres').max(72).optional(),
+}).refine((d) => !!d.senha || !d.email.endsWith(DOMINIO_SEM_EMAIL), {
+  path: ['senha'],
+  message: 'Vendedor sem email precisa de uma senha',
 });
 
 type CriarVendedorRequest = z.infer<typeof CriarVendedorSchema>;
@@ -38,13 +47,14 @@ interface CriarVendedorResponse {
  * 2. Valida dados de entrada obrigatórios
  * 3. Cria usuário no Supabase Auth
  * 4. Cria perfil na tabela profiles
- * 5. Envia email de redefinição de senha
+ * 5. Envia email de redefinição de senha (menos quando a senha já veio no cadastro)
  * 6. Rollback automático em caso de falha
  *
  * @param email - Email do vendedor (obrigatório)
  * @param nome - Nome do vendedor (obrigatório)
  * @param codigo_vendedor - Código identificador (opcional)
  * @param telefone - Telefone de contato (opcional)
+ * @param senha - Senha inicial (obrigatória para login @optistock.local)
  * @returns Status da criação e ID do usuário criado
  */
 
@@ -75,7 +85,7 @@ Deno.serve(async (req) => {
         headers: { ...corsHeaders, 'Content-Type': 'application/json' },
       });
     }
-    const { email, nome, codigo_vendedor, telefone } = parsedBody;
+    const { email, nome, codigo_vendedor, telefone, senha } = parsedBody;
 
     // Cliente admin do Supabase
     const supabaseAdmin = createClient(
@@ -163,6 +173,7 @@ Deno.serve(async (req) => {
     // Criar usuário no Auth
     const { data: newUser, error: createError } = await supabaseAdmin.auth.admin.createUser({
       email: email.toLowerCase(),
+      ...(senha ? { password: senha } : {}),
       email_confirm: true, // Email já confirmado
       user_metadata: {
         nome: nome.trim(),
@@ -215,6 +226,18 @@ Deno.serve(async (req) => {
           headers: { ...corsHeaders, 'Content-Type': 'application/json' },
         }
       );
+    }
+
+    // Com a senha já definida não há o que enviar — e no login sem email a mensagem voltaria.
+    if (senha) {
+      const response: CriarVendedorResponse = {
+        success: true,
+        message: 'Vendedor criado com sucesso.',
+        user_id: newUser.user.id,
+      };
+      return new Response(JSON.stringify(response), {
+        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+      });
     }
 
     // Enviar email de redefinição de senha

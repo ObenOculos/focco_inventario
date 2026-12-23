@@ -2,7 +2,17 @@ import { createContext, useContext, useEffect, useRef, useState, ReactNode } fro
 import { User, Session } from '@supabase/supabase-js';
 import { supabase } from '@/integrations/supabase/client';
 import { queryClient } from '@/lib/queryClient';
+import { esquecerAtividade, registrarAtividade, sessaoVencida } from '@/lib/inatividade';
 import { Profile } from '@/types/app';
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from '@/components/ui/alert-dialog';
 
 interface AuthContextType {
   user: User | null;
@@ -54,6 +64,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   // foco —, e cada aviso buscava o perfil outra vez (visto em 21/12/2026: dois GET de
   // `profiles` a cada troca de página). Mesmo usuário = só atualiza a sessão.
   const perfilDeRef = useRef<string | null>(null);
+  const encerrandoRef = useRef(false);
+  const [saiuPorInatividade, setSaiuPorInatividade] = useState(false);
 
   const fetchProfile = async (userId: string) => {
     const { data, error } = await supabase
@@ -79,7 +91,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     let active = true;
 
-    const applySession = (session: Session | null) => {
+    const applySession = (recebida: Session | null) => {
+      // App reaberto depois do limite: a sessão guardada não chega a entrar na tela.
+      const vencida = !!recebida && sessaoVencida();
+      const session = vencida ? null : recebida;
+      // Adiado: chamar o signOut de dentro do onAuthStateChange trava o supabase-js.
+      if (vencida) setTimeout(() => void encerrarPorInatividade(), 0);
+      if (!recebida) esquecerAtividade();
+
       if (session?.user && perfilDeRef.current === session.user.id) {
         setSession(session);
         setUser(session.user);
@@ -130,6 +149,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const signIn = async (email: string, password: string) => {
+    // Antes da chamada: a sessão nova chega pelo onAuthStateChange e seria recusada se o
+    // relógio ainda guardasse o último uso da sessão anterior.
+    registrarAtividade();
     const { error } = await supabase.auth.signInWithPassword({ email, password });
     return { error };
   };
@@ -177,7 +199,60 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
     // Evita que dados do usuário anterior apareçam para quem logar depois.
     queryClient.clear();
+    // Só no fim: enquanto o SDK não limpou a sessão, um aviso atrasado dela precisa
+    // continuar sendo reconhecido como vencido.
+    esquecerAtividade();
   };
+
+  const encerrarPorInatividade = async () => {
+    if (encerrandoRef.current) return;
+    encerrandoRef.current = true;
+    try {
+      await signOut();
+      setSaiuPorInatividade(true);
+    } finally {
+      encerrandoRef.current = false;
+    }
+  };
+
+  const userId = user?.id;
+  useEffect(() => {
+    if (!userId) return;
+
+    const verificar = () => {
+      if (sessaoVencida()) void encerrarPorInatividade();
+    };
+
+    let ultimoRegistro = 0;
+    const aoUsar = () => {
+      const agora = Date.now();
+      if (agora - ultimoRegistro < 10_000) return;
+      // Confere ANTES de registrar: ao acordar o computador, o primeiro toque pode chegar
+      // antes do intervalo e renovaria uma sessão que já venceu.
+      if (sessaoVencida()) {
+        void encerrarPorInatividade();
+        return;
+      }
+      ultimoRegistro = agora;
+      registrarAtividade();
+    };
+
+    // O leitor físico emula teclado, então bipar também conta como uso (keydown).
+    const eventos = ['pointerdown', 'pointermove', 'keydown', 'wheel', 'touchstart'] as const;
+    const opcoes = { capture: true, passive: true };
+    eventos.forEach((e) => window.addEventListener(e, aoUsar, opcoes));
+    // Timer de aba em segundo plano é suspenso no celular; a volta ao foco cobre isso.
+    document.addEventListener('visibilitychange', verificar);
+    const intervalo = window.setInterval(verificar, 30_000);
+    aoUsar();
+
+    return () => {
+      eventos.forEach((e) => window.removeEventListener(e, aoUsar, opcoes));
+      document.removeEventListener('visibilitychange', verificar);
+      window.clearInterval(intervalo);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [userId]);
 
   return (
     <AuthContext.Provider
@@ -194,6 +269,20 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       }}
     >
       {children}
+      {/* Modal, e não toast: quem saiu de perto precisa encontrar o motivo ao voltar. */}
+      <AlertDialog open={saiuPorInatividade} onOpenChange={setSaiuPorInatividade}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Você foi desconectado por inatividade</AlertDialogTitle>
+            <AlertDialogDescription>
+              O app ficou mais de 1 hora sem uso. Entre novamente para continuar.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogAction>Entrar novamente</AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </AuthContext.Provider>
   );
 }
