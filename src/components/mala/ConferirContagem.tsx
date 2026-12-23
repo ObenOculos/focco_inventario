@@ -61,7 +61,9 @@ import { Alert, AlertDescription } from '@/components/ui/alert';
 import {
   Select,
   SelectContent,
+  SelectGroup,
   SelectItem,
+  SelectLabel,
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
@@ -111,6 +113,7 @@ import {
   useErpPedidosAbertosQuery,
   useErpPrimeiraRemessaQuery,
   useErpRegrasQuery,
+  useErpVendedoresQuery,
   type ItemPedidoAberto,
   type MovimentoErp,
   type NotaDoMovimento,
@@ -127,10 +130,15 @@ import { normalizarCodigoErp } from '@/lib/codigoErp';
 import { normalizarGrafia } from '@/lib/codigoAuxiliar';
 import { chavePedido, usePedidosConsideradosQuery } from '@/hooks/usePedidosConsiderados';
 import { agruparPedidos, pedidosComoNotas, somarPedidosAosMovimentos } from '@/lib/pedidosAbertos';
+import {
+  notasDeVendaDoOutro,
+  semRemessaDoOutro,
+  somarVendasDeOutro,
+} from '@/lib/vendasDeOutro';
 import { montarExtratoMala } from '@/lib/extratoMala';
 import { useEnviarExtrato } from '@/hooks/useExtratosMala';
 import { imprimirRelatorio } from '@/lib/imprimir';
-import { diaDaNota, juntarPorNota, textoDasNotas } from '@/lib/notasMala';
+import { contaDasNotas, diaDaNota, juntarPorNota, textoDasNotas } from '@/lib/notasMala';
 import { pecas, pecasEUnidades } from '@/lib/reposicaoMala';
 import {
   casaComSelecao,
@@ -203,6 +211,7 @@ const SEM_FICHAS = new Map<string, FichaProduto>();
 const SEM_LINHAS: LinhaComparacao[] = [];
 const SEM_EXIBIDAS: LinhaTela[] = [];
 const SEM_NOTAS: NotaDoMovimento[] = [];
+const SEM_MOVIMENTOS: MovimentoErp[] = [];
 const SEM_ABERTOS: ItemPedidoAberto[] = [];
 const SEM_CONSIDERADOS: ReadonlySet<string> = new Set();
 const CAMPOS_BUSCA: (keyof LinhaTela)[] = ['codigo_auxiliar', 'nome_produto', 'notas'];
@@ -254,6 +263,28 @@ async function mensagemDaFuncao(error: unknown): Promise<string> {
     /* fica a mensagem genérica */
   }
   return error instanceof Error && error.message ? error.message : 'Ocorreu um erro.';
+}
+
+/** "FABRIZIO VIEIRA DE OLIVEIRA" → "Fabrizio": o Ciclone guarda o nome em maiúsculas. */
+const nomeCurto = (completo: string) => {
+  const p = completo.trim().split(/\s+/)[0] ?? '';
+  return p.charAt(0).toLocaleUpperCase('pt-BR') + p.slice(1).toLocaleLowerCase('pt-BR');
+};
+
+/** As linhas na ordem escolhida no cabeçalho; `padrao` já vem ordenado por `ordenar`. */
+function ordenarPor(linhas: LinhaTela[], ordem: Ordenacao<CampoPeca | 'padrao'>): LinhaTela[] {
+  if (ordem.campo === 'padrao') return linhas;
+  const f = VALOR_PECA[ordem.campo];
+  const sinal = ordem.direcao === 'asc' ? 1 : -1;
+  return [...linhas].sort((a, b) => {
+    const x = f(a);
+    const y = f(b);
+    return (
+      (typeof x === 'number' && typeof y === 'number'
+        ? x - y
+        : String(x).localeCompare(String(y), 'pt-BR')) * sinal
+    );
+  });
 }
 
 const ehAguardando = (status: string | undefined) => status === 'pendente' || status === 'revisao';
@@ -404,6 +435,24 @@ export function ConferirContagem({
    * outro antes de ter o seu (Danilson: notas de abril/26 saíram com o código do Rodrigo).
    */
   const [vendaCarteira, setVendaCarteira] = useState(false);
+  /**
+   * Vendedor cujas vendas também saíram DESTA mala (ver `lib/vendasDeOutro`). Exclui a
+   * carteira de propósito: a venda dele a um cliente da carteira contaria duas vezes.
+   */
+  const [outro, setOutro] = useState<{ codigo: number; nome: string } | null>(null);
+  const consultaVendedores = useErpVendedoresQuery(ajustando);
+  const outrosVendedores = useMemo(
+    () =>
+      (consultaVendedores.data ?? [])
+        .filter((v) => v.codigo !== Number(codigo))
+        .sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR')),
+    [consultaVendedores.data, codigo]
+  );
+  const escolherVendas = (v: string) => {
+    setVendaCarteira(v === 'carteira');
+    const achado = outrosVendedores.find((x) => String(x.codigo) === v);
+    setOutro(achado ? { codigo: achado.codigo, nome: nomeCurto(achado.nome) } : null);
+  };
   const primeiraVenda =
     (vendaCarteira ? consultaPrimeira.data?.vendaCarteira : consultaPrimeira.data?.venda) ?? null;
   /**
@@ -481,7 +530,11 @@ export function ConferirContagem({
               ? `Começa com a mala vazia em ${dataLonga(janela.de)}`
               : `Começa no que ${primeiroNome} contou em ${anterior ? diaLongo(anterior.data_inventario) : ''}`
           }, soma o que recebeu, tira o que vendeu${
-            vendaCarteira ? ' (e o que outros venderam a clientes dele)' : ''
+            vendaCarteira
+              ? ' (e o que outros venderam a clientes dele)'
+              : outro
+                ? ` (e o que ${outro.nome} vendeu)`
+                : ''
           }${
             descontarRetorno ? ' e o que devolveu' : ' (as notas de retorno ficam fora)'
           } até ${dataLonga(janela.ate)}${
@@ -499,6 +552,18 @@ export function ConferirContagem({
   }, [comMovimento, janela, consultaRegras.data, codigo, vendaCarteira]);
 
   const consultaMov = useErpMovimentosQuery(params);
+  /** As mesmas regras e datas, para o outro vendedor. Dele só a venda entra na conta. */
+  const paramsOutro = useMemo(
+    () => (params && outro ? { ...params, vendedor: outro.codigo } : null),
+    [params, outro]
+  );
+  const consultaMovOutro = useErpMovimentosQuery(paramsOutro);
+  const vendasDoOutro = (paramsOutro && consultaMovOutro.data) || SEM_MOVIMENTOS;
+  /** Venda do outro por produto: a planilha a mostra em coluna separada. */
+  const vendaOutroPorChave = useMemo(
+    () => new Map(vendasDoOutro.map((m) => [m.key, m.venda] as const)),
+    [vendasDoOutro]
+  );
 
   /**
    * Pedidos de mala SEM nota no mesmo período (pela emissão, como as notas aqui). Só os
@@ -510,46 +575,65 @@ export function ConferirContagem({
         ? {
             de: params.de,
             ate: params.ate,
-            vendedores: [params.vendedor],
+            vendedores: outro ? [params.vendedor, outro.codigo] : [params.vendedor],
             tipos_venda: params.tipos_venda,
             tipos_remessa: params.tipos_remessa,
           }
         : null,
-    [params]
+    [params, outro]
   );
   const consultaAbertos = useErpPedidosAbertosQuery(paramsAbertos);
   const consultaConsiderados = usePedidosConsideradosQuery();
   const considerados = consultaConsiderados.data ?? SEM_CONSIDERADOS;
   const itensAbertos = useMemo(() => {
-    const itens = (paramsAbertos && consultaAbertos.data) || SEM_ABERTOS;
+    const itens = semRemessaDoOutro(
+      (paramsAbertos && consultaAbertos.data) || SEM_ABERTOS,
+      outro?.codigo ?? null
+    );
     const ops = params?.operacoes;
     return ops
       ? itens.filter((i) => i.operacao_cod === null || ops.includes(i.operacao_cod))
       : itens;
-  }, [paramsAbertos, consultaAbertos.data, params?.operacoes]);
+  }, [paramsAbertos, consultaAbertos.data, params?.operacoes, outro]);
   const pedidosAbertos = useMemo(() => agruparPedidos(itensAbertos), [itensAbertos]);
 
   const movPorChave = useMemo(
     () =>
       comMovimento && consultaMov.data
         ? new Map(
-            somarPedidosAosMovimentos(consultaMov.data, itensAbertos, considerados).map(
-              (m) => [m.key, descontarRetorno ? m : { ...m, retorno: 0 }] as const
-            )
+            somarPedidosAosMovimentos(
+              somarVendasDeOutro(consultaMov.data, vendasDoOutro),
+              itensAbertos,
+              considerados
+            ).map((m) => [m.key, descontarRetorno ? m : { ...m, retorno: 0 }] as const)
           )
         : SEM_MAPA,
-    [comMovimento, consultaMov.data, itensAbertos, considerados, descontarRetorno]
+    [comMovimento, consultaMov.data, vendasDoOutro, itensAbertos, considerados, descontarRetorno]
   );
 
   /** Não trava a conferência: sem os números das notas, a conta é a mesma. */
   const consultaNotas = useErpNotasQuery(params);
+  const consultaNotasOutro = useErpNotasQuery(paramsOutro);
   const notasDoPeriodo = useMemo(() => {
     const todasNotas = (params && consultaNotas.data) || SEM_NOTAS;
     // Retorno fora da conta: as notas dele também saem, senão a lista diria outra coisa.
     const notas = descontarRetorno ? todasNotas : todasNotas.filter((n) => n.tipo !== 'retorno');
     const pedidos = pedidosComoNotas(itensAbertos, considerados);
-    return pedidos.length ? [...notas, ...pedidos] : notas;
-  }, [params, consultaNotas.data, itensAbertos, considerados, descontarRetorno]);
+    const doOutro =
+      outro && paramsOutro && consultaNotasOutro.data
+        ? notasDeVendaDoOutro(consultaNotasOutro.data, outro.nome)
+        : SEM_NOTAS;
+    return pedidos.length || doOutro.length ? [...notas, ...doOutro, ...pedidos] : notas;
+  }, [
+    params,
+    consultaNotas.data,
+    outro,
+    paramsOutro,
+    consultaNotasOutro.data,
+    itensAbertos,
+    considerados,
+    descontarRetorno,
+  ]);
   const notasPorChave = useMemo(() => {
     const por = new Map<string, NotaDoMovimento[]>();
     for (const n of notasDoPeriodo) por.set(n.key, [...(por.get(n.key) ?? []), n]);
@@ -581,11 +665,12 @@ export function ConferirContagem({
     comMovimento &&
     (consultaRegras.isLoading ||
       consultaMov.isLoading ||
+      consultaMovOutro.isLoading ||
       consultaFichas.isLoading ||
       // O pedido marcado muda a conta: aprovar antes de ele chegar aprovaria outro número.
       consultaAbertos.isLoading ||
       consultaConsiderados.isLoading);
-  const erroMovimento = comMovimento ? (consultaRegras.error ?? consultaMov.error) : null;
+  const erroMovimento = comMovimento ? (consultaRegras.error ?? consultaMov.error ?? consultaMovOutro.error) : null;
   // Data inválida no meio da digitação: sem isto a tela mostraria "deveria = tinha",
   // como se não houvesse remessa nem venda.
   const pronto =
@@ -794,20 +879,7 @@ export function ConferirContagem({
     [todas, situacoesAtivas.join(), chavesDaNota]
   );
   // Ordena pelo número GRAVADO, como `ordenar`: corrigir uma linha não a faz pular de lugar.
-  const ordenadas = useMemo(() => {
-    if (ordem.campo === 'padrao') return visiveis;
-    const f = VALOR_PECA[ordem.campo];
-    const sinal = ordem.direcao === 'asc' ? 1 : -1;
-    return [...visiveis].sort((a, b) => {
-      const x = f(a);
-      const y = f(b);
-      return (
-        (typeof x === 'number' && typeof y === 'number'
-          ? x - y
-          : String(x).localeCompare(String(y), 'pt-BR')) * sinal
-      );
-    });
-  }, [visiveis, ordem]);
+  const ordenadas = useMemo(() => ordenarPor(visiveis, ordem), [visiveis, ordem]);
   const onOrdenar = (c: CampoPeca | 'padrao') =>
     setOrdem((o) => (c === 'padrao' ? ORDEM_PADRAO : alternarOrdem(o, c, INICIO_PECA[c])));
   const paginacao = usePagination({
@@ -1188,10 +1260,20 @@ export function ConferirContagem({
     }
   };
 
-  // ── Excel: exatamente o que está na tela, sem paginação ─────────────────────
+  // ── Excel: a conta inteira, com os filtros de categoria, nota e busca da tela ──
+  // A SITUAÇÃO não recorta (23/12/2026): a tela abre em "Falta", e a planilha saía só com
+  // as faltas, sem as sobras que as explicam. Lá a coluna Situação tem o próprio filtro.
   const [exportando, setExportando] = useState(false);
   const exportar = async () => {
-    if (!atual || paginacao.filteredData.length === 0) {
+    const termo = busca.toLowerCase();
+    const linhasDoExcel = ordenarPor(daMarca, ordem)
+      .filter(
+        (l) =>
+          casaNota(l) &&
+          (!termo || CAMPOS_BUSCA.some((c) => String(l[c] ?? '').toLowerCase().includes(termo)))
+      )
+      .map(comEdicao);
+    if (!atual || linhasDoExcel.length === 0) {
       toast.error('Não há linhas para exportar.');
       return;
     }
@@ -1207,14 +1289,16 @@ export function ConferirContagem({
         temSelecao(selecao) ? valoresDaSelecao(selecao).join(' · ') : null,
         notaFiltro ? tituloDocumento(notaFiltro) : null,
         busca ? `busca "${busca}"` : null,
-        situacaoPadrao
-          ? null
-          : `situação: ${situacoesAtivas.map((x) => ROTULO_SITUACAO[x]).join(', ')}`,
       ].filter(Boolean);
       const sufixo = movimentoNaTela ? 'deveria' : 'contagens';
       const datas = `${diaIso(anterior?.data_inventario ?? atual.data_inventario)}_${diaIso(atual.data_inventario)}`;
+      const notasDaChave = new Map<string, NotaDoMovimento[]>();
+      for (const n of notasDoPeriodo)
+        notasDaChave.set(n.key, [...(notasDaChave.get(n.key) ?? []), n]);
+      const soma = (f: (l: LinhaTela) => number) => linhasDoExcel.reduce((t, l) => t + f(l), 0);
+      const difTotal = soma((l) => l.diferenca);
       await exportarComparativoExcel({
-        linhas: paginacao.filteredData.map(comEdicao).map((l) => ({
+        linhas: linhasDoExcel.map((l) => ({
           codigo_auxiliar: l.codigo_auxiliar,
           nome_produto: l.nome_produto,
           marca: l.marca ?? SEM_CATEGORIA,
@@ -1224,12 +1308,13 @@ export function ConferirContagem({
           valor_unitario: l.valor_unitario,
           quantidade_a: l.quantidade_a,
           remessa: l.remessa,
-          venda: l.venda,
+          venda: l.venda - (vendaOutroPorChave.get(normalizarCodigoErp(l.codigo_auxiliar)) ?? 0),
+          venda_outro: vendaOutroPorChave.get(normalizarCodigoErp(l.codigo_auxiliar)) ?? 0,
           retorno: l.retorno,
           esperado: l.esperado,
           quantidade_b: l.quantidade_b,
           diferenca: l.diferenca,
-          notas: l.notas ?? '',
+          notas: contaDasNotas(notasDaChave.get(normalizarCodigoErp(l.codigo_auxiliar)) ?? []),
         })),
         rotuloA: dataA,
         rotuloB: dataB,
@@ -1240,6 +1325,8 @@ export function ConferirContagem({
         comRemessas: true,
         comVendas: true,
         comRetorno: descontarRetorno,
+        comVendaDeOutro: !!outro,
+        semInicio: partidaVazia,
         comNotas: true,
         janelaRemessa: janela,
         janelaVenda: janela,
@@ -1248,7 +1335,8 @@ export function ConferirContagem({
           nome_produto: 'Produto',
           quantidade_a: anterior ? 'Tinha' : 'Início',
           remessa: `+ ${ROTULO_FLUXO.remessa}`,
-          venda: `− ${ROTULO_FLUXO.venda}`,
+          venda: `− ${ROTULO_FLUXO.venda}${outro ? ` ${primeiroNome}` : ''}`,
+          venda_outro: `− ${ROTULO_FLUXO.venda} ${outro?.nome ?? ''}`,
           retorno: `− ${ROTULO_FLUXO.retorno}`,
           esperado: '= Deveria ter',
           quantidade_b: 'Contou',
@@ -1257,6 +1345,11 @@ export function ConferirContagem({
           difValor: 'Diferença R$',
         },
         titulo: `Mala de ${nome} — conferência da contagem de ${dataB}`,
+        resumo:
+          `Deveria ter ${fmt(soma((l) => l.esperado))}, contou ${fmt(soma((l) => l.quantidade_b))}. ` +
+          `Faltam ${fmt(soma((l) => Math.max(0, -l.diferenca)))} e sobram ${fmt(
+            soma((l) => Math.max(0, l.diferenca))
+          )}: diferença de ${comSinal(difTotal)}.`,
         subtitulo: [
           explicacao,
           recorte.length ? `Recorte: ${recorte.join(' · ')}` : 'Todas as peças',
@@ -1327,6 +1420,7 @@ export function ConferirContagem({
       ? [{ texto: `Notas de ${dataLonga(janela.de)} a ${dataLonga(janela.ate)}`, mudada: true }]
       : []),
     ...(vendaCarteira ? [{ texto: 'Com venda da carteira', mudada: true }] : []),
+    ...(outro ? [{ texto: `Com as vendas de ${outro.nome}`, mudada: true }] : []),
     ...(!descontarRetorno ? [{ texto: 'Retorno fora da conta', mudada: true }] : []),
   ];
 
@@ -1444,8 +1538,8 @@ export function ConferirContagem({
                 </Campo>
                 <Campo rotulo="Vendas">
                   <Select
-                    value={vendaCarteira ? 'carteira' : 'dele'}
-                    onValueChange={(v) => setVendaCarteira(v === 'carteira')}
+                    value={outro ? String(outro.codigo) : vendaCarteira ? 'carteira' : 'dele'}
+                    onValueChange={escolherVendas}
                   >
                     <SelectTrigger aria-label="Quais vendas">
                       <SelectValue />
@@ -1453,6 +1547,17 @@ export function ConferirContagem({
                     <SelectContent>
                       <SelectItem value="dele">Só as dele</SelectItem>
                       <SelectItem value="carteira">Também da carteira</SelectItem>
+                      {/* Para quem seguiu vendendo com esta mala sem nota de remessa. */}
+                      {outrosVendedores.length > 0 && (
+                        <SelectGroup>
+                          <SelectLabel>Somar também as vendas de</SelectLabel>
+                          {outrosVendedores.map((v) => (
+                            <SelectItem key={v.codigo} value={String(v.codigo)}>
+                              {v.nome} ({v.codigo}){v.situacao === 'I' ? ', inativo' : ''}
+                            </SelectItem>
+                          ))}
+                        </SelectGroup>
+                      )}
                     </SelectContent>
                   </Select>
                 </Campo>
@@ -1573,7 +1678,15 @@ export function ConferirContagem({
         <Alert variant="destructive">
           <AlertDescription className="flex flex-wrap items-center justify-between gap-3">
             <span>Não foi possível buscar remessas e vendas no ERP: {erroMovimento.message}</span>
-            <Button variant="outline" size="sm" onClick={() => consultaMov.refetch()}>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => {
+                if (consultaRegras.isError) void consultaRegras.refetch();
+                if (consultaMov.isError) void consultaMov.refetch();
+                if (consultaMovOutro.isError) void consultaMovOutro.refetch();
+              }}
+            >
               Tentar de novo
             </Button>
           </AlertDescription>

@@ -59,6 +59,9 @@ export function useInventariosParaXmlQuery() {
             .from('itens_inventario')
             .select('inventario_id, codigo_auxiliar, quantidade_fisica')
             .in('inventario_id', lote)
+            // Sem ordem fixa o Postgres pode mudar de plano entre uma página e outra: linhas se
+            // repetem e outras somem (23/12/2026: 736 itens apareceram como "0 peças").
+            .order('id', { ascending: true })
             .range(from, from + BATCH - 1);
           if (e) throw e;
           if (!data || data.length === 0) break;

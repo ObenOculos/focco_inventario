@@ -277,6 +277,8 @@ export interface NotaDoMovimento {
   tipo_pedido?: string | null;
   /** Valor líquido do item NA NOTA (`vdnfp_valorliquidoreal`), não o preço de hoje. */
   valor?: number | null;
+  /** Nome do outro vendedor cuja venda foi somada a esta mala (`lib/vendasDeOutro`). */
+  deOutro?: string;
 }
 
 /** Consulta à parte porque só a página da mala mostra o número da nota. */

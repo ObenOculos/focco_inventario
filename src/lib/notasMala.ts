@@ -21,6 +21,23 @@ export function textoDasNotas(notas: readonly NotaDoMovimento[]): string {
     .join(' · ');
 }
 
+/**
+ * `NF 638 +5 (remessa) · NF 16198 −1 (venda Fabrizio)`: a conta da peça, nota a nota, na
+ * ordem em que aconteceu. É a versão da planilha, lida longe da tela, sem a janela da peça
+ * para abrir; a tela segue com o `textoDasNotas`, mais curto.
+ */
+export function contaDasNotas(notas: readonly NotaDoMovimento[]): string {
+  return juntarPorNota(notas)
+    .reverse()
+    .map((n) => {
+      const documento = n.nota.startsWith('Ped.') ? n.nota : `NF ${n.nota}`;
+      const quem = n.deOutro ? ` ${n.deOutro}` : '';
+      const sinal = n.tipo === 'remessa' ? '+' : '−';
+      return `${documento} ${sinal}${n.quantidade} (${ROTULO_TIPO[n.tipo].toLowerCase()}${quem})`;
+    })
+    .join(' · ');
+}
+
 /** Uma linha por nota, somando as peças; a mais recente primeiro. */
 export function juntarPorNota(itens: readonly NotaDoMovimento[]): NotaDoMovimento[] {
   const por = new Map<string, NotaDoMovimento>();

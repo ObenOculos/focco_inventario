@@ -127,6 +127,8 @@ export function XmlPorInventarioTab() {
           .from('itens_inventario')
           .select('codigo_auxiliar, quantidade_fisica, nome_produto')
           .eq('inventario_id', xmlInv.id)
+          // Ordem fixa: sem ela, páginas podem repetir ou pular itens no XML.
+          .order('id', { ascending: true })
           .range(from, from + BATCH - 1);
         if (error) throw error;
         if (!data || data.length === 0) break;

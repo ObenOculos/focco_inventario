@@ -69,7 +69,9 @@ export interface LinhaExportacao {
   diferenca: number;
   /** Retorno de remessa — só quando `comRetorno`. */
   retorno?: number;
-  /** As notas da peça em texto ("NF 15424 +2 · …") — só quando `comNotas`. */
+  /** Parte da venda feita por outro vendedor — só quando `vendaDeOutro`. Não está em `venda`. */
+  venda_outro?: number;
+  /** As notas da peça em texto ("NF 15424 +2 (remessa) · …") — só quando `comNotas`. */
   notas?: string;
 }
 
@@ -107,6 +109,10 @@ export interface OpcoesExportacao {
   janelaVenda?: Janela | null;
   /** Coluna de retorno na banda de movimento (a conta da mala desconta o retorno). */
   comRetorno?: boolean;
+  /** Coluna à parte para a venda de outro vendedor somada à mala. */
+  comVendaDeOutro?: boolean;
+  /** Partida na mala vazia: a coluna inicial seria toda zero, então a banda A não sai. */
+  semInicio?: boolean;
   /** Coluna com as notas de cada peça, no fim da banda de movimento. */
   comNotas?: boolean;
   /** Substitui o título da banda B ("Contagem 11/12/2026 (com correções não salvas)"). */
@@ -120,6 +126,8 @@ export interface OpcoesExportacao {
    */
   titulo?: string;
   subtitulo?: string;
+  /** A resposta em uma frase ("Deveria ter 929, contou 913…"), entre o título e o subtítulo. */
+  resumo?: string;
   nomeAba?: string;
   nomeArquivo: string;
 }
@@ -162,7 +170,7 @@ export async function exportarComparativoExcel(op: OpcoesExportacao): Promise<vo
     pageSetup: { orientation: 'landscape', fitToPage: true, fitToWidth: 1, fitToHeight: 0 },
   });
   /** Linhas de título acima das bandas (0 sem título). Tudo abaixo desloca junto. */
-  const T = op.titulo ? (op.subtitulo ? 3 : 2) : 0;
+  const T = op.titulo ? 2 + (op.resumo ? 1 : 0) + (op.subtitulo ? 1 : 0) : 0;
   const rBanda = T + 1;
   const rCab = T + 2;
 
@@ -186,14 +194,16 @@ export async function exportarComparativoExcel(op: OpcoesExportacao): Promise<vo
     { chave: 'tipo', titulo: 'Tipo', banda: 'id', largura: 22 },
     { chave: 'subtipo', titulo: 'Subtipo', banda: 'id', largura: 16 },
     { chave: 'grupo', titulo: 'Grupo', banda: 'id', largura: 16 },
-    { chave: 'quantidade_a', titulo: 'Qtd Inicial', banda: 'a' },
   ];
+  if (!op.semInicio) colunas.push({ chave: 'quantidade_a', titulo: 'Qtd Inicial', banda: 'a' });
   if (op.comMovimentos) {
     if (op.comRemessas) colunas.push({ chave: 'remessa', titulo: 'Remessa', banda: 'mov' });
     if (op.comVendas) colunas.push({ chave: 'venda', titulo: 'Venda', banda: 'mov' });
+    if (op.comVendaDeOutro)
+      colunas.push({ chave: 'venda_outro', titulo: 'Venda de outro', banda: 'mov' });
     if (op.comRetorno) colunas.push({ chave: 'retorno', titulo: 'Retorno', banda: 'mov' });
     colunas.push({ chave: 'esperado', titulo: 'Qtd Esperada', banda: 'mov' });
-    if (op.comNotas) colunas.push({ chave: 'notas', titulo: 'Notas', banda: 'mov', largura: 40 });
+    if (op.comNotas) colunas.push({ chave: 'notas', titulo: 'Notas', banda: 'mov', largura: 80 });
   }
   colunas.push({ chave: 'quantidade_b', titulo: 'Qtd Final', banda: 'b' });
   // Situação em texto: o filtro do Excel separa Falta/Sobra/Bateu num clique, coisa que
@@ -268,8 +278,13 @@ export async function exportarComparativoExcel(op: OpcoesExportacao): Promise<vo
     t.value = op.titulo;
     t.font = { name: 'Arial', size: 14, bold: true, color: { argb: COR.titulo } };
     ws.getRow(1).height = 22;
+    if (op.resumo) {
+      const r = ws.getCell(2, 1);
+      r.value = op.resumo;
+      r.font = { name: 'Arial', size: 11, bold: true, color: { argb: COR.titulo } };
+    }
     if (op.subtitulo) {
-      const s = ws.getCell(2, 1);
+      const s = ws.getCell(op.resumo ? 3 : 2, 1);
       s.value = op.subtitulo;
       s.font = { name: 'Arial', size: 10, color: { argb: COR.subtitulo } };
     }
@@ -278,8 +293,13 @@ export async function exportarComparativoExcel(op: OpcoesExportacao): Promise<vo
   // ── Bandas por origem do dado ────────────────────────────────────────────
   const bandas: { banda: string; titulo: string; cor: string }[] = [
     { banda: 'id', titulo: '', cor: COR.cinza },
-    { banda: 'a', titulo: op.tituloBandaA ?? `Inventário ${op.rotuloA}`, cor: COR.invA },
   ];
+  if (!op.semInicio)
+    bandas.push({
+      banda: 'a',
+      titulo: op.tituloBandaA ?? `Inventário ${op.rotuloA}`,
+      cor: COR.invA,
+    });
   if (op.comMovimentos) {
     bandas.push({
       banda: 'mov',
@@ -336,7 +356,8 @@ export async function exportarComparativoExcel(op: OpcoesExportacao): Promise<vo
     });
     cell.alignment = { horizontal: 'center', vertical: 'middle', wrapText: true };
   });
-  ws.getRow(rCab).height = 30;
+  // Três linhas: "− Venda mala Fabrizio" não cabe em duas na largura das numéricas.
+  ws.getRow(rCab).height = op.comVendaDeOutro ? 42 : 30;
 
   const R0 = rCab + 1;
   ws.autoFilter = { from: { row: rCab, column: 1 }, to: { row: rCab, column: colunas.length } };

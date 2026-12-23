@@ -171,6 +171,8 @@ export default function FichaMala() {
           </Card>
         ) : aba === 'conferir' ? (
           <ConferirContagem
+            // Outra mala, outra conta: sem a chave, "somar vendas de" vazaria de uma para a outra.
+            key={codigo}
             codigo={codigo}
             nome={nome}
             telefone={vendedor?.telefone ?? null}
