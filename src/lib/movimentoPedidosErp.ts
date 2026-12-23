@@ -33,5 +33,12 @@ export function movimentoDe(l: ComOperacao): string {
 export const ehBloco50 = (l: Pick<PedidoErp, 'operacao_desc'>) =>
   (l.operacao_desc ?? '').toUpperCase().includes('BLOCO 50');
 
+/**
+ * Nota de outro vendedor que a consulta traz porque o cliente é da carteira do consultado, ou
+ * porque ele mesmo a recebeu. Caso real: NF 16506, bonificação do Amarildo entregue ao
+ * Orlando, aparecia e somava para o Orlando (23/12/2026).
+ */
+export const ehDeOutro = (l: Pick<PedidoErp, 'do_vendedor'>) => l.do_vendedor === false;
+
 /** Unidades que entram em TOTAL. A linha e a nota continuam mostrando o que está escrito nelas. */
 export const unidadesQueContam = (l: PedidoErp) => (ehBloco50(l) ? 0 : Number(l.quantidade) || 0);

@@ -493,6 +493,20 @@ def regras_conciliacao():
     }
 
 
+def _do_vendedor(df: pd.DataFrame, vendedores: list[int]) -> pd.Series:
+    """A linha é de algum dos vendedores consultados? A mesma regra de `mala.py`.
+
+    Remessa é de quem RECEBE; todo o resto é do vendedor da nota. A consulta casa também
+    pelo destinatário e pelo responsável do cliente, de propósito, e sem isto a bonificação
+    do Amarildo entregue ao Orlando (NF 16506) somava para o Orlando.
+    """
+    def eh(coluna: str) -> pd.Series:
+        return pd.to_numeric(df[coluna], errors="coerce").isin(vendedores)
+
+    remessa = pd.to_numeric(df["tipo_pedido_cod"], errors="coerce").isin(movimentos.TIPOS_REMESSA)
+    return eh("destinatario_cod").where(remessa, eh("vendedor_nota_cod"))
+
+
 @app.get("/pedidos", dependencies=PROTEGIDO)
 def pedidos(
     de: date = Query(..., description="Data inicial (AAAA-MM-DD)"),
@@ -507,6 +521,9 @@ def pedidos(
     classificações e sinais de divergência, `marcar_papel` para o vínculo. O
     sinal S2 ('venda endereçada a representante') precisa da lista completa de
     vendedores, por isso ela é buscada aqui.
+
+    `do_vendedor` diz se a linha é de quem foi consultado (ver `_do_vendedor`); sem
+    vendedor na consulta vem null, porque não há de quem separar.
     """
     if de > ate:
         raise HTTPException(422, "A data inicial não pode ser posterior à final.")
@@ -521,6 +538,9 @@ def pedidos(
         df = regras.enriquecer(bruto, vendedores_codigos=codigos)
         if vendedores:
             df = regras.marcar_papel(df, vendedores)
+            df["do_vendedor"] = _do_vendedor(df, vendedores)
+        else:
+            df["do_vendedor"] = None
     except HTTPException:
         raise
     except Exception as exc:
@@ -528,7 +548,10 @@ def pedidos(
     # Juntas depois de serializadas: concatenar os DataFrames trocaria o tipo das colunas
     # que o retorno nao tem (numero do pedido viraria 1234.0).
     vazias = dict.fromkeys(df.columns)
-    dados = _para_json(df) + [{**vazias, **r} for r in _para_json(retornos)]
+    # O retorno já vem só de quem devolveu.
+    do_vendedor = True if vendedores else None
+    dados = _para_json(df) + [
+        {**vazias, **r, "do_vendedor": do_vendedor} for r in _para_json(retornos)]
     return {"total": len(dados), "dados": dados}
 
 

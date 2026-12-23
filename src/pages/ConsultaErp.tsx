@@ -32,6 +32,8 @@ import { SinteticoPedidos } from '@/components/erp/SinteticoPedidos';
 import { Segmentado } from '@/components/comparativo/Segmentado';
 import { alternarOrdem, type Ordenacao } from '@/lib/ordenacao';
 import {
+  DE_OUTRO,
+  DO_VENDEDOR,
   FILTROS_PEDIDOS_INICIAIS,
   filtrarPedidos,
   indexarPedidos,
@@ -47,6 +49,7 @@ import {
   type ColunaPedido,
   type Visao,
 } from '@/lib/colunasPedidosErp';
+import { ehDeOutro } from '@/lib/movimentoPedidosErp';
 import { exportarPedidosErp } from '@/lib/exportarPedidosErp';
 import {
   agruparPedidos,
@@ -211,6 +214,13 @@ function celulaItem(coluna: ColunaPedido, l: PedidoIndexado, visao: Visao): Reac
         </Badge>
       );
     }
+    if (ehDeOutro(l)) {
+      marcadores.push(
+        <Badge key="outro" variant="neutral">
+          De outro
+        </Badge>
+      );
+    }
     if (cancelada && visao === 'sintetica') {
       marcadores.push(
         <Badge key="canc" variant="warning">
@@ -258,6 +268,13 @@ function celulaGrupo(coluna: ColunaPedido, g: GrupoPedido, visao: Visao): ReactN
       marcadores.push(
         <Badge key="div" variant="destructive">
           A conferir
+        </Badge>
+      );
+    }
+    if (g.itens.some(ehDeOutro)) {
+      marcadores.push(
+        <Badge key="outro" variant="neutral">
+          De outro
         </Badge>
       );
     }
@@ -423,6 +440,15 @@ export default function ConsultaErp() {
 
   /** Totais do RECORTE visível, como a barra de status da ferramenta local. */
   const resumo = useMemo(() => resumirPedidos(filtradas), [filtradas]);
+
+  /** Linhas de outro vendedor que o padrão esconde: ditas na tela, para ninguém procurá-las. */
+  const ocultasDeOutro = useMemo(
+    () =>
+      filtros.vinculo === DO_VENDEDOR
+        ? filtrarPedidos(indexadas, { ...filtros, vinculo: DE_OUTRO }).length
+        : 0,
+    [indexadas, filtros]
+  );
 
   const exportar = () => {
     if (filtradas.length === 0) return;
@@ -651,6 +677,21 @@ export default function ConsultaErp() {
                       &nbsp;canceladas
                     </Badge>
                   )}
+                  {ocultasDeOutro > 0 && (
+                    <Badge variant="outline">
+                      <span className="tabular-nums">{ocultasDeOutro}</span>
+                      &nbsp;linhas de outro vendedor ocultas
+                    </Badge>
+                  )}
+                  {resumo.deOutro.linhas > 0 && (
+                    <Badge variant="outline">
+                      De outro vendedor, fora da soma: Qtd&nbsp;
+                      <span className="tabular-nums">
+                        {INTEIRO.format(resumo.deOutro.quantidade)} ·{' '}
+                        {MOEDA.format(resumo.deOutro.valor)}
+                      </span>
+                    </Badge>
+                  )}
                 </div>
               )}
             </CardHeader>
@@ -712,8 +753,11 @@ export default function ConsultaErp() {
                               {g.itens.length} {g.itens.length === 1 ? 'item' : 'itens'} · Qtd{' '}
                               {INTEIRO.format(g.quantidade)} · {MOEDA.format(g.valor)}
                             </p>
-                            {(g.divergencia || g.canceladas > 0) && (
+                            {(g.divergencia || g.canceladas > 0 || g.itens.some(ehDeOutro)) && (
                               <div className="flex flex-wrap gap-2 pt-1">
+                                {g.itens.some(ehDeOutro) && (
+                                  <Badge variant="neutral">De outro</Badge>
+                                )}
                                 {g.divergencia && (
                                   <Badge variant="destructive">A conferir</Badge>
                                 )}
@@ -780,9 +824,10 @@ export default function ConsultaErp() {
                         </span>
                       </div>
                       <p className="text-sm">{l.cliente_nome}</p>
-                      {(l.divergencia || l.marca || l.nota_situacao_cod === 'C') && (
+                      {(l.divergencia || l.marca || l.nota_situacao_cod === 'C' || ehDeOutro(l)) && (
                         <div className="flex flex-wrap gap-2 pt-1">
                           {l.marca && <Badge variant="outline">{l.marca}</Badge>}
+                          {ehDeOutro(l) && <Badge variant="neutral">De outro</Badge>}
                           {l.divergencia && <Badge variant="destructive">{l.divergencia}</Badge>}
                           {l.nota_situacao_cod === 'C' && (
                             <Badge variant="warning">Cancelada</Badge>

@@ -25,6 +25,7 @@ import {
   type FiltrosPedidos,
   type PedidoIndexado,
 } from '@/lib/filtrosPedidosErp';
+import { ehDeOutro } from '@/lib/movimentoPedidosErp';
 import { VISOES, type Visao } from '@/lib/colunasPedidosErp';
 
 /**
@@ -245,12 +246,15 @@ export function RefinoPedidos({
             onValor={(v) => alterar({ criou: v })}
             largura="sm:w-48"
           />
-          <SeletorDimensao
-            rotulo="Vínculo"
-            valor={filtros.vinculo}
-            opcoes={opcoes.vinculo}
-            onValor={(v) => alterar({ vinculo: v })}
-          />
+          {/* Só quando há o que separar: sem vendedor na consulta, nada é "de outro". */}
+          {linhas.some(ehDeOutro) && (
+            <SeletorDimensao
+              rotulo="Vínculo"
+              valor={filtros.vinculo}
+              opcoes={opcoes.vinculo}
+              onValor={(v) => alterar({ vinculo: v })}
+            />
+          )}
           <SeletorDimensao
             rotulo="Sit. produto"
             valor={filtros.situacaoProduto}

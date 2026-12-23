@@ -66,6 +66,12 @@ export interface PedidoErp {
   /** Texto do sinal de auditoria (S1/S2) quando há; vazio quando não há. */
   divergencia: string | null;
   papel_vendedor: string | null;
+  /**
+   * A linha é do vendedor consultado? Remessa é de quem recebe; o resto é de quem é o
+   * vendedor da nota (a regra da mala). `null` sem vendedor na consulta; ausente no gateway
+   * anterior a 23/12/2026. Só `false` separa: nunca testar por "falso ou vazio".
+   */
+  do_vendedor?: boolean | null;
   /** Texto livre digitado por gente — por isso tem escopo de busca separado. */
   obs_pedido: string | null;
 }

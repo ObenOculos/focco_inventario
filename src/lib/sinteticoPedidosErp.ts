@@ -1,6 +1,6 @@
 import type { PedidoIndexado } from './filtrosPedidosErp';
 import { normalizarCodigoErp } from './codigoErp';
-import { ehBloco50, unidadesQueContam } from './movimentoPedidosErp';
+import { ehBloco50, ehDeOutro, unidadesQueContam } from './movimentoPedidosErp';
 
 /**
  * O Sintético da Consulta ao ERP: movimento → tipo de pedido → documento, com uma coluna por
@@ -54,9 +54,6 @@ const marcaDe = (l: PedidoIndexado) => l.marca || SEM_MARCA;
 /** Na ordem da conta da mala; o resto vem depois, do maior para o menor. */
 const ORDEM = ['REMESSA', 'VENDA', 'RETORNO DE REMESSA'];
 
-/** Venda de outro vendedor a cliente da carteira do consultado: não é venda dele. */
-const DE_OUTRO = 'resp. do cliente';
-
 function medir(itens: PedidoIndexado[]): Medidas {
   const unidades: Medida = { total: 0, marca: new Map() };
   const vistos = new Map<string, Set<string>>();
@@ -98,7 +95,7 @@ function agrupar(
 export function montarSintetico(linhas: PedidoIndexado[]): Sintetico {
   const movimentos = agrupar(
     linhas,
-    (l) => `${l._movimento}|${l.papel_vendedor === DE_OUTRO ? 'outro' : ''}`
+    (l) => `${l._movimento}|${ehDeOutro(l) ? 'outro' : ''}`
   ).map(([chave, doMovimento]): MovimentoSintetico => {
     const [nome, outro] = chave.split('|');
     const tipos = agrupar(doMovimento, (l) => l._tipo).map(([tipo, doTipo]): TipoSintetico => ({
@@ -124,7 +121,7 @@ export function montarSintetico(linhas: PedidoIndexado[]): Sintetico {
     tipos.sort((a, b) => b.valor - a.valor);
     return {
       chave,
-      rotulo: `${nome || 'SEM CLASSIFICAÇÃO'}${outro ? ' · de outro vendedor, cliente da carteira' : ''}`,
+      rotulo: `${nome || 'SEM CLASSIFICAÇÃO'}${outro ? ' · de outro vendedor' : ''}`,
       nDocumentos: tipos.reduce((s, t) => s + t.documentos.length, 0),
       tipos,
       ...medir(doMovimento),
@@ -135,10 +132,13 @@ export function montarSintetico(linhas: PedidoIndexado[]): Sintetico {
     const i = ORDEM.indexOf(m.chave.split('|')[0]);
     return i === -1 ? ORDEM.length : i;
   };
+  const deOutro = (m: MovimentoSintetico) => (m.chave.endsWith('|outro') ? 1 : 0);
   movimentos.sort(
     (a, b) =>
+      // O que não é do vendedor fica junto, no fim, sem se intercalar com o que é.
+      deOutro(a) - deOutro(b) ||
       posicao(a) - posicao(b) ||
-      (posicao(a) < ORDEM.length ? a.chave.localeCompare(b.chave) : b.valor - a.valor)
+      b.valor - a.valor
   );
 
   const geral = medir(linhas);

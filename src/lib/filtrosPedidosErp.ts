@@ -1,5 +1,5 @@
 import type { PedidoErp } from '@/hooks/useConsultaErpQuery';
-import { movimentoDe, unidadesQueContam } from './movimentoPedidosErp';
+import { ehDeOutro, movimentoDe, unidadesQueContam } from './movimentoPedidosErp';
 
 /**
  * Refino LOCAL da Consulta ao ERP — os filtros que trabalham sobre o resultado já
@@ -29,6 +29,10 @@ export const TODOS = 'todos';
  * não havia como pedi-lo de volta.
  */
 export const SEM_VALOR = 'sem-valor';
+
+/** Valores do filtro Vínculo. */
+export const DO_VENDEDOR = 'do-vendedor';
+export const DE_OUTRO = 'de-outro';
 
 /**
  * Onde a busca textual procura.
@@ -60,7 +64,10 @@ export interface FiltrosPedidos {
   tipo: string;
   cfop: string;
   criou: string;
-  /** Por que a linha casou com o vendedor consultado: venda dele ou cliente da carteira. */
+  /**
+   * De quem é a linha. Nasce em `DO_VENDEDOR`: a consulta é ampla e traz nota de outro
+   * vendedor, que não é para aparecer nem somar para o consultado (Erick, 23/12/2026).
+   */
   vinculo: string;
   /** `'A'` | `'I'` — situação do cadastro do produto. */
   situacaoProduto: string;
@@ -88,7 +95,7 @@ export const FILTROS_PEDIDOS_INICIAIS: FiltrosPedidos = {
   tipo: TODOS,
   cfop: TODOS,
   criou: TODOS,
-  vinculo: TODOS,
+  vinculo: DO_VENDEDOR,
   situacaoProduto: TODOS,
   marcas: [],
   soDivergencias: false,
@@ -208,7 +215,8 @@ function passa(l: PedidoIndexado, f: FiltrosPedidos, excluir?: NomeFiltro): bool
     if ((l.criou_pedido || SEM_VALOR) !== f.criou) return false;
   }
   if (excluir !== 'vinculo' && f.vinculo !== TODOS) {
-    if ((l.papel_vendedor ?? '') !== f.vinculo) return false;
+    // Sem vendedor na consulta nada é "de outro", e o padrão deixa tudo passar.
+    if (ehDeOutro(l) !== (f.vinculo === DE_OUTRO)) return false;
   }
   if (excluir !== 'situacaoProduto' && f.situacaoProduto !== TODOS) {
     if ((l.produto_situacao_cod || SEM_VALOR) !== f.situacaoProduto) return false;
@@ -283,7 +291,11 @@ function opcoesDe(
   // Mantê-la com "(0)" diz exatamente o que aconteceu — a combinação escolhida não tem
   // linha nenhuma — e deixa desfazer.
   if (selecionado && selecionado !== TODOS && !contagem.has(selecionado)) {
-    contagem.set(selecionado, { valor: selecionado, rotulo: selecionado, total: 0 });
+    contagem.set(selecionado, {
+      valor: selecionado,
+      rotulo: ROTULO_VINCULO[selecionado] ?? selecionado,
+      total: 0,
+    });
   }
 
   const lista = [...contagem.values()];
@@ -371,8 +383,8 @@ export function opcoesDosFiltros(linhas: PedidoIndexado[], f: FiltrosPedidos): O
       linhas,
       f,
       'vinculo',
-      (l) => l.papel_vendedor ?? '',
-      (_l, v) => (v === 'resp. do cliente' ? 'só resp. do cliente (venda de outro)' : v),
+      (l) => (ehDeOutro(l) ? DE_OUTRO : DO_VENDEDOR),
+      (_l, v) => ROTULO_VINCULO[v],
       'texto',
       f.vinculo
     ),
@@ -388,6 +400,11 @@ export function opcoesDosFiltros(linhas: PedidoIndexado[], f: FiltrosPedidos): O
     marcas: opcoesDe(linhas, f, 'marcas', (l) => l.marca ?? '', (_l, v) => v, 'texto'),
   };
 }
+
+const ROTULO_VINCULO: Record<string, string> = {
+  [DO_VENDEDOR]: 'Do vendedor',
+  [DE_OUTRO]: 'De outro vendedor',
+};
 
 /** Situação do cadastro do produto — os dois códigos de `regras.py`. */
 const SITUACOES_PRODUTO: Record<string, string> = { A: 'Ativos', I: 'Inativos' };
@@ -422,6 +439,8 @@ export interface ResumoPedidos {
   valor: number;
   comDivergencia: number;
   canceladas: number;
+  /** O que é de outro vendedor, já fora de pedidos, quantidade e valor. */
+  deOutro: { linhas: number; quantidade: number; valor: number };
 }
 
 /**
@@ -436,8 +455,15 @@ export function resumirPedidos(linhas: PedidoIndexado[]): ResumoPedidos {
   let valor = 0;
   let comDivergencia = 0;
   let canceladas = 0;
+  const deOutro = { linhas: 0, quantidade: 0, valor: 0 };
 
   for (const l of linhas) {
+    if (ehDeOutro(l)) {
+      deOutro.linhas += 1;
+      deOutro.quantidade += unidadesQueContam(l);
+      deOutro.valor += Number(l.valor_liquido) || 0;
+      continue;
+    }
     if (l.numero_pedido !== null) pedidos.add(`${l.empresa}-${l.numero_pedido}`);
     quantidade += unidadesQueContam(l);
     valor += Number(l.valor_liquido) || 0;
@@ -445,5 +471,5 @@ export function resumirPedidos(linhas: PedidoIndexado[]): ResumoPedidos {
     if (l.nota_situacao_cod === 'C') canceladas += 1;
   }
 
-  return { linhas: linhas.length, pedidos: pedidos.size, quantidade, valor, comDivergencia, canceladas };
+  return { linhas: linhas.length, pedidos: pedidos.size, quantidade, valor, comDivergencia, canceladas, deOutro };
 }

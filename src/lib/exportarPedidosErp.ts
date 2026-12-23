@@ -2,9 +2,12 @@ import * as XLSX from 'xlsx';
 import { format, parseISO } from 'date-fns';
 import type { PedidoErp } from '@/hooks/useConsultaErpQuery';
 import { COLUNAS_PEDIDO, type ColunaPedido } from './colunasPedidosErp';
-import { unidadesQueContam } from './movimentoPedidosErp';
+import { ehDeOutro, unidadesQueContam } from './movimentoPedidosErp';
 
-/** Zero no bloco 50%: somar "Qtd" contaria as peças dele duas vezes. É o total da tela. */
+/**
+ * É o total da tela: zero no bloco 50% (as peças já contam na nota que ele completa) e na nota
+ * de outro vendedor, que só vem quando o filtro Vínculo pede.
+ */
 const QTD_QUE_SOMA = 'Qtd que soma';
 
 /**
@@ -46,7 +49,7 @@ export function exportarPedidosErp(linhas: PedidoErp[], nomeArquivo = nomeArquiv
   const dados = linhas.map((l) => {
     const registro: Record<string, string | number> = {};
     for (const coluna of COLUNAS_PEDIDO) registro[coluna.titulo] = celula(l, coluna);
-    registro[QTD_QUE_SOMA] = unidadesQueContam(l);
+    registro[QTD_QUE_SOMA] = ehDeOutro(l) ? 0 : unidadesQueContam(l);
     return registro;
   });
 
