@@ -49,6 +49,15 @@ import { useIsHandheld } from '@/hooks/use-mobile';
 import { useInventarioAtivoQuery } from '@/hooks/useInventarioAtivoQuery';
 import { useCodigosCorrecaoQuery } from '@/hooks/useCodigosCorrecaoQuery';
 import { resolverCodigosImportados } from '@/lib/codigoAuxiliar';
+import { TravaBipeRepetido } from '@/lib/bipeRepetido';
+import { prepararSom, somAcerto, somErro } from '@/lib/somBipe';
+import {
+  LOTE_VAZIO,
+  ajustarNoLote,
+  biparNoLote,
+  tirarDoLote,
+  type Lote,
+} from '@/lib/loteBipagem';
 import { StatusInventarioBadge } from '@/components/StatusInventarioBadge';
 import { FiltroCategorias } from '@/components/FiltroCategorias';
 import { SELECAO_VAZIA, temSelecao, type SelecaoCategorias } from '@/lib/categoriasProduto';
@@ -68,6 +77,7 @@ import {
 import { BarraCaptura } from '@/components/inventario/BarraCaptura';
 import { UltimoBipe } from '@/components/inventario/UltimoBipe';
 import { LinhaContagem } from '@/components/inventario/LinhaContagem';
+import { DialogConferirLote } from '@/components/inventario/DialogConferirLote';
 import { DialogRevisarEnviar } from '@/components/inventario/DialogRevisarEnviar';
 import { ImportInventarioModal, ImportedInventarioItem } from '@/components/ImportInventarioModal';
 import { ExportInventarioModal } from '@/components/ExportInventarioModal';
@@ -91,6 +101,8 @@ interface Rascunho {
   items: ItemContagem[];
   observacoes: string;
   sessao: SessaoRecontagem;
+  /** Ausente nos rascunhos gravados antes da bipagem por lote. */
+  lote?: Lote;
   /**
    * `updated_at` do inventário no momento em que este rascunho começou.
    *
@@ -214,6 +226,11 @@ export default function Inventario() {
   // velho em bipes rápidos.
   const itemsRef = useRef<ItemContagem[]>([]);
   const sessaoRef = useRef<SessaoRecontagem>(SESSAO_VAZIA);
+  /** Segundo bipe da mesma peça em menos de 10 segundos não conta (ver `lib/bipeRepetido`). */
+  const [travaBipe] = useState(() => new TravaBipeRepetido());
+  /** O que foi bipado desde a última conferência (ver `lib/loteBipagem`). */
+  const [lote, setLote] = useState<Lote>(LOTE_VAZIO);
+  const lotePausadoRef = useRef(false);
   /** A contagem como está no banco. Vazia em inventário novo, que não tem o que descartar. */
   const gravadoRef = useRef<{ items: ItemContagem[]; observacoes: string }>({
     items: [],
@@ -227,6 +244,9 @@ export default function Inventario() {
   useEffect(() => {
     sessaoRef.current = sessao;
   }, [sessao]);
+  useEffect(() => {
+    lotePausadoRef.current = lote.pausado;
+  }, [lote.pausado]);
 
   const { data: codigosCorrecao = [] } = useCodigosCorrecaoQuery();
 
@@ -262,10 +282,11 @@ export default function Inventario() {
       items,
       observacoes,
       sessao,
+      lote,
       gravadoEm: gravadoEmRef.current,
     };
     localStorage.setItem(chave, JSON.stringify(rascunho));
-  }, [items, observacoes, sessao, isLoaded, chave]);
+  }, [items, observacoes, sessao, lote, isLoaded, chave]);
 
   const lerRascunho = (): Rascunho | null => {
     const bruto = localStorage.getItem(chave);
@@ -353,6 +374,7 @@ export default function Inventario() {
       if (rascunho && !rascunhoVencido) {
         setItems(rascunho.items);
         setSessao(rascunho.sessao);
+        setLote(rascunho.lote ?? LOTE_VAZIO);
         if (rascunho.observacoes) setObservacoes(rascunho.observacoes);
         toast.info('Retomamos de onde você parou.');
       } else {
@@ -387,6 +409,7 @@ export default function Inventario() {
       if (rascunho) {
         setItems(rascunho.items);
         setSessao(rascunho.sessao);
+        setLote(rascunho.lote ?? LOTE_VAZIO);
         setObservacoes(rascunho.observacoes);
         toast.info('Rascunho carregado automaticamente.');
       }
@@ -414,6 +437,9 @@ export default function Inventario() {
    * erro de SKU duplicado que o RPC precisava consolidar.
    */
   const somarUm = (codigo: string, ficha: FichaProduto) => {
+    travaBipe.registrar(codigo);
+    setLote((l) => biparNoLote(l, codigo));
+    somAcerto();
     setItems((prev) => {
       const idx = prev.findIndex((i) => i.codigo_auxiliar === codigo);
       if (idx === -1) {
@@ -445,6 +471,9 @@ export default function Inventario() {
 
   /** Zera o item e o marca como recontado, já contando o bipe que provocou a decisão. */
   const recontarItemAgora = (codigo: string) => {
+    travaBipe.registrar(codigo);
+    setLote((l) => biparNoLote(l, codigo));
+    somAcerto();
     const base = sessaoRef.current.baseline[codigo] ?? 0;
     setItems((prev) =>
       prev.map((i) =>
@@ -459,19 +488,36 @@ export default function Inventario() {
     setPagina(1);
   };
 
+  const vibrar = (padrao: number | number[]) => {
+    try {
+      navigator.vibrate?.(padrao);
+    } catch {
+      /* navegador sem permissão de vibração */
+    }
+  };
+
   const processarCodigo = async (bruto: string) => {
     const codigo = bruto.trim().toUpperCase();
     if (!codigo) return;
-
-    if (typeof navigator !== 'undefined' && navigator.vibrate) {
-      try {
-        navigator.vibrate(50);
-      } catch {
-        /* navegador sem permissão de vibração */
-      }
-    }
+    // A câmera continua lendo por trás da pausa; o que ela ler ali não pode contar.
+    if (lotePausadoRef.current) return;
+    prepararSom();
 
     const { codigoFinal, foiCorrigido } = await getCodigoCorrigido(codigo);
+
+    // Depois da correção, e não antes: o código errado e o certo são a mesma peça.
+    if (!travaBipe.tentar(codigoFinal)) {
+      if (travaBipe.deveAvisar(codigoFinal)) {
+        vibrar([80, 60, 80]);
+        somErro();
+        toast.warning(`${codigoFinal} acabou de ser bipada`, {
+          id: 'bipe-repetido',
+          description: 'Este bipe não contou. Se tem mais de uma, aumente a quantidade no +.',
+        });
+      }
+      return;
+    }
+    vibrar(50);
     if (foiCorrigido) toast.info(`Código corrigido: ${codigo} → ${codigoFinal}`);
 
     const existente = itemsRef.current.find((i) => i.codigo_auxiliar === codigoFinal);
@@ -479,6 +525,10 @@ export default function Inventario() {
     if (existente) {
       const s = sessaoRef.current;
       if (emRevisao && existiaNaSessao(s, codigoFinal) && !jaRecontado(s, codigoFinal)) {
+        // Ainda não contou: quem fecha o diálogo sem escolher precisa poder bipar de novo.
+        travaBipe.liberar(codigoFinal);
+        // Som de erro porque ainda não contou: sem ele, quem não olha a tela segue bipando.
+        somErro();
         setDecisaoBipe({
           codigo: codigoFinal,
           nome: existente.nome_produto,
@@ -503,6 +553,8 @@ export default function Inventario() {
       .maybeSingle();
 
     if (!produto) {
+      travaBipe.liberar(codigoFinal);
+      somErro();
       setProdutoNaoCadastrado(codigoFinal);
       return;
     }
@@ -518,6 +570,8 @@ export default function Inventario() {
 
   const desfazerUltimoBipe = () => {
     if (!ultimoCodigo) return;
+    travaBipe.liberar(ultimoCodigo);
+    setLote((l) => ajustarNoLote(l, ultimoCodigo, -1));
     setItems((prev) =>
       prev
         .map((i) =>
@@ -536,6 +590,8 @@ export default function Inventario() {
   // ─── Edição da lista ──────────────────────────────────────
 
   const definirQuantidade = (codigo: string, quantidade: number) => {
+    const antes = itemsRef.current.find((i) => i.codigo_auxiliar === codigo)?.quantidade_fisica ?? 0;
+    setLote((l) => ajustarNoLote(l, codigo, Math.max(0, quantidade) - antes));
     // Cria objeto novo em vez de mutar: a versão anterior copiava o array e alterava o
     // item dentro dele, então a referência guardada em outro lugar mudava junto.
     setItems((prev) =>
@@ -547,11 +603,30 @@ export default function Inventario() {
   };
 
   const removerItem = (codigo: string) => {
+    travaBipe.liberar(codigo);
+    setLote((l) => tirarDoLote(l, codigo));
     setItems((prev) => prev.filter((i) => i.codigo_auxiliar !== codigo));
     if (ultimoCodigo === codigo) setUltimoCodigo(null);
   };
 
+  const confirmarLote = () => {
+    const noLote = new Set(lote.itens.map((i) => i.codigo));
+    // Peça que só existiu neste lote e foi corrigida para zero sai da contagem, como no
+    // "desfazer": ficar zerada significaria "contei e não tem".
+    setItems((prev) =>
+      prev.filter(
+        (i) =>
+          i.quantidade_fisica > 0 ||
+          !noLote.has(i.codigo_auxiliar) ||
+          existiaNaSessao(sessaoRef.current, i.codigo_auxiliar)
+      )
+    );
+    setLote(LOTE_VAZIO);
+    setPodeDesfazerBipe(false);
+  };
+
   const desfazerRecontagem = (codigo: string) => {
+    setLote((l) => tirarDoLote(l, codigo));
     const r = desfazerRecontagemDoItem(itemsRef.current, codigo, sessaoRef.current);
     setItems(r.items);
     setSessao(r.sessao);
@@ -563,6 +638,8 @@ export default function Inventario() {
     setSessao(r.sessao);
     setShowConfirmarRecorte(false);
     setUltimoCodigo(null);
+    travaBipe.limpar();
+    setLote(LOTE_VAZIO);
     toast.success(`${itensDoRecorte(itemsRef.current, escopo).length} produto(s) prontos para recontagem.`);
   };
 
@@ -581,6 +658,8 @@ export default function Inventario() {
     setObservacoes(gravado.observacoes);
     setSessao(iniciarSessao(gravado.items));
     setUltimoCodigo(null);
+    travaBipe.limpar();
+    setLote(LOTE_VAZIO);
     setPodeDesfazerBipe(false);
     setEscopo(SELECAO_VAZIA);
     limparRascunho();
@@ -614,6 +693,8 @@ export default function Inventario() {
     setObservacoes('');
     setSessao(SESSAO_VAZIA);
     setUltimoCodigo(null);
+    travaBipe.limpar();
+    setLote(LOTE_VAZIO);
     limparRascunho();
     setShowLimparTudo(false);
     toast.success('Todos os itens foram removidos.');
@@ -680,6 +761,8 @@ export default function Inventario() {
     setObservacoes('');
     setSessao(SESSAO_VAZIA);
     setUltimoCodigo(null);
+    travaBipe.limpar();
+    setLote(LOTE_VAZIO);
     setEditingInventarioId(null);
     setObservacoesGerente('');
     setInventarioInfo(null);
@@ -912,6 +995,7 @@ export default function Inventario() {
     showConfirmarRecorte ||
     !!produtoNaoCadastrado ||
     !!decisaoBipe ||
+    lote.pausado ||
     blocker.state === 'blocked';
 
   // ─── Render ───────────────────────────────────────────────
@@ -1278,6 +1362,16 @@ export default function Inventario() {
         onObservacoes={setObservacoes}
         onConfirmar={enviar}
         enviando={enviando}
+      />
+
+      <DialogConferirLote
+        lote={lote}
+        items={items}
+        onAjustar={(codigo, delta) => {
+          const item = itemsRef.current.find((i) => i.codigo_auxiliar === codigo);
+          if (item) definirQuantidade(codigo, item.quantidade_fisica + delta);
+        }}
+        onConfirmar={confirmarLote}
       />
 
       <AlertDialog

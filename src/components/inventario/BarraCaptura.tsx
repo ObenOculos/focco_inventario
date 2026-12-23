@@ -5,6 +5,7 @@ import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { useIsHandheld } from '@/hooks/use-mobile';
+import { prepararSom } from '@/lib/somBipe';
 
 /**
  * Captura de códigos.
@@ -178,7 +179,11 @@ export function BarraCaptura({
       aria-label="Bipar com a câmera"
       title="Bipar com a câmera"
       disabled={desabilitado}
-      onClick={() => setCameraAberta(true)}
+      onClick={() => {
+        // Ler pela câmera não é gesto: o som precisa ser liberado neste toque.
+        prepararSom();
+        setCameraAberta(true);
+      }}
     >
       <Camera size={20} />
     </Button>
