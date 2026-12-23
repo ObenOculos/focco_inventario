@@ -1,5 +1,8 @@
 import type { PedidoErp } from '@/hooks/useConsultaErpQuery';
 
+/** O mínimo para classificar: serve à linha da Consulta e ao agregado do Panorama. */
+type ComOperacao = Pick<PedidoErp, 'classif_operacao' | 'operacao_desc'>;
+
 /**
  * O que a linha É para quem confere, e não só para o fisco.
  *
@@ -8,7 +11,7 @@ import type { PedidoErp } from '@/hooks/useConsultaErpQuery';
  * financeiro. Só pelo CFOP, a assistência entrava na soma de "VENDA" (23/12/2026). A coluna
  * "Classif. (CFOP)" continua mostrando o fiscal; este é o eixo do filtro e do Sintético.
  */
-export function movimentoDe(l: PedidoErp): string {
+export function movimentoDe(l: ComOperacao): string {
   const fiscal = l.classif_operacao ?? '';
   const operacao = (l.operacao_desc ?? '').toUpperCase();
   if (fiscal === 'VENDA') {
@@ -27,7 +30,7 @@ export function movimentoDe(l: PedidoErp): string {
  * em 23/12/2026: as 131 notas dessas do semestre têm par, e somá-las inflava a venda em
  * 3.711 unidades.
  */
-export const ehBloco50 = (l: PedidoErp) =>
+export const ehBloco50 = (l: Pick<PedidoErp, 'operacao_desc'>) =>
   (l.operacao_desc ?? '').toUpperCase().includes('BLOCO 50');
 
 /** Unidades que entram em TOTAL. A linha e a nota continuam mostrando o que está escrito nelas. */

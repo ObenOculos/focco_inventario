@@ -428,7 +428,7 @@ export default function ConsultaErp() {
     if (filtradas.length === 0) return;
     const arquivo = exportarPedidosErp(filtradas);
     toast.success(`Arquivo ${arquivo} baixado.`, {
-      description: `${filtradas.length} linha(s) · 32 colunas do resultado filtrado.`,
+      description: `${filtradas.length} linha(s). Para somar unidades, use a coluna "Qtd que soma".`,
     });
   };
 

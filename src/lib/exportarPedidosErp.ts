@@ -2,6 +2,10 @@ import * as XLSX from 'xlsx';
 import { format, parseISO } from 'date-fns';
 import type { PedidoErp } from '@/hooks/useConsultaErpQuery';
 import { COLUNAS_PEDIDO, type ColunaPedido } from './colunasPedidosErp';
+import { unidadesQueContam } from './movimentoPedidosErp';
+
+/** Zero no bloco 50%: somar "Qtd" contaria as peças dele duas vezes. É o total da tela. */
+const QTD_QUE_SOMA = 'Qtd que soma';
 
 /**
  * Exportação do resultado da Consulta ao ERP para Excel.
@@ -10,7 +14,7 @@ import { COLUNAS_PEDIDO, type ColunaPedido } from './colunasPedidosErp';
  * arquivo é a resposta da pergunta que estava na tela. É a mesma decisão da ferramenta
  * local, que exporta `df_view`.
  *
- * Leva sempre as 32 colunas do registro, mesmo na visão Sintética: a tela é onde se
+ * Leva sempre as 32 colunas do registro, mais a "Qtd que soma" no fim, mesmo na visão Sintética: a tela é onde se
  * procura e o arquivo é onde se guarda — quem exporta quer o registro inteiro, não a
  * amostra que caber na largura do monitor. Os títulos são os da ferramenta local, então as
  * duas planilhas dão para comparar lado a lado.
@@ -42,13 +46,14 @@ export function exportarPedidosErp(linhas: PedidoErp[], nomeArquivo = nomeArquiv
   const dados = linhas.map((l) => {
     const registro: Record<string, string | number> = {};
     for (const coluna of COLUNAS_PEDIDO) registro[coluna.titulo] = celula(l, coluna);
+    registro[QTD_QUE_SOMA] = unidadesQueContam(l);
     return registro;
   });
 
   const ws = XLSX.utils.json_to_sheet(dados, {
     // Sem isto a ordem das colunas viria das chaves do primeiro objeto, e uma linha
     // inicial com campo faltando reordenaria a planilha inteira.
-    header: COLUNAS_PEDIDO.map((c) => c.titulo),
+    header: [...COLUNAS_PEDIDO.map((c) => c.titulo), QTD_QUE_SOMA],
   });
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, ws, 'Pedidos');

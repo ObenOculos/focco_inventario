@@ -1,3 +1,4 @@
+import { ehBloco50, movimentoDe } from '@/lib/movimentoPedidosErp';
 import { useQuery } from '@tanstack/react-query';
 import { supabase } from '@/integrations/supabase/client';
 import {
@@ -99,7 +100,7 @@ interface DimensoesSaida {
   /** Código do tipo de pedido no Ciclone (2 = venda mala, 7 = remessa, 14 = CORE…). */
   tipo_pedido_cod: number | null;
   tipo_pedido_desc: string | null;
-  /** `'VENDA'`, `'REMESSA'`, `'BONIFICAÇÃO/BRINDE'`… — derivado do CFOP. */
+  /** `'VENDA'`, `'ASSISTÊNCIA'`, `'REMESSA'`… — do CFOP e da operação (`movimentoDe`). */
   classif_operacao: string | null;
   classif_pedido: string | null;
 }
@@ -362,10 +363,13 @@ const TEMPO_FRESCO = 10 * 60 * 1000;
 function usePanoramaLente<T>(
   lente: Lente,
   nivel: 'categoria' | 'produto',
-  parametros: ParametrosPanorama | null
+  parametros: ParametrosPanorama | null,
+  /** Precisa ser estável (fora do componente): é o que mantém o resultado memorizado. */
+  ajustar?: (linhas: T[]) => T[]
 ) {
   return useQuery<T[], ErroErp>({
     queryKey: ['erp', 'panorama', lente, nivel, parametros],
+    select: ajustar,
     queryFn: async () => {
       const r = await chamarErp<RespostaErp<T>>(lente, {
         ...parametros,
@@ -383,11 +387,25 @@ function usePanoramaLente<T>(
   });
 }
 
+/**
+ * As saídas com as regras do Faturamento e da Consulta ao ERP (`lib/movimentoPedidosErp`):
+ * assistência e nota sem financeiro saem de VENDA, e o bloco 50% entra só com o valor. Ele
+ * repete as peças da nota que completa; somá-las inflava a venda e o custo, e com isso
+ * derrubava a margem e o saldo do período.
+ */
+function ajustarSaidas<T extends SaidaCategoria | SaidaProduto>(linhas: T[]): T[] {
+  return linhas.map((l) => ({
+    ...l,
+    classif_operacao: movimentoDe(l) || null,
+    ...(ehBloco50(l) ? { quantidade: 0, custo: 0, quantidade_sem_custo: 0 } : {}),
+  }));
+}
+
 export const useSaidasQuery = (p: ParametrosPanorama | null) =>
-  usePanoramaLente<SaidaCategoria>('saidas', 'categoria', p);
+  usePanoramaLente<SaidaCategoria>('saidas', 'categoria', p, ajustarSaidas);
 
 export const useSaidasProdutoQuery = (p: ParametrosPanorama | null) =>
-  usePanoramaLente<SaidaProduto>('saidas', 'produto', p);
+  usePanoramaLente<SaidaProduto>('saidas', 'produto', p, ajustarSaidas);
 
 export const useEntradasQuery = (p: ParametrosPanorama | null) =>
   usePanoramaLente<EntradaCategoria>('entradas', 'categoria', p);
