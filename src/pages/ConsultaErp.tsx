@@ -28,6 +28,8 @@ import { usePagination } from '@/hooks/usePagination';
 import { useIsMobile } from '@/hooks/use-mobile';
 import { CabecalhoOrdenavel } from '@/components/CabecalhoOrdenavel';
 import { RefinoPedidos } from '@/components/erp/RefinoPedidos';
+import { SinteticoPedidos } from '@/components/erp/SinteticoPedidos';
+import { Segmentado } from '@/components/comparativo/Segmentado';
 import { alternarOrdem, type Ordenacao } from '@/lib/ordenacao';
 import {
   FILTROS_PEDIDOS_INICIAIS,
@@ -295,8 +297,10 @@ export default function ConsultaErp() {
 
   const [filtros, setFiltros] = useState<FiltrosPedidos>(FILTROS_PEDIDOS_INICIAIS);
   const [ordem, setOrdem] = useState<Ordenacao<CampoOrdem>>(ORDEM_INICIAL);
+  /** Sintético = resumo por movimento e marca; Analítico = a lista, linha a linha. */
+  const [modo, setModo] = useState<'sintetico' | 'analitico'>('sintetico');
   const [agrupar, setAgrupar] = useState(false);
-  /** Abre na Sintética, como a ferramenta local: é a visão de leitura rápida. */
+  /** Colunas da lista. Abre nas essenciais, como a ferramenta local. */
   const [visao, setVisao] = useState<Visao>('sintetica');
   /** Pedidos expandidos, por chave do grupo. */
   const [abertos, setAbertos] = useState<Set<string>>(new Set());
@@ -580,6 +584,7 @@ export default function ConsultaErp() {
             onAgrupar={setAgrupar}
             visao={visao}
             onVisao={setVisao}
+            mostrarLeitura={modo === 'analitico'}
             mostrarVisao={!isMobile}
           />
         )}
@@ -589,10 +594,25 @@ export default function ConsultaErp() {
             <CardHeader className="space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <CardTitle>Resultado</CardTitle>
-                <Button variant="outline" onClick={exportar} disabled={filtradas.length === 0}>
-                  <Download className="mr-2 h-4 w-4" />
-                  Exportar Excel
-                </Button>
+                <div className="flex flex-wrap items-center gap-3">
+                  <Segmentado<'sintetico' | 'analitico'>
+                    nome="Modo de leitura"
+                    valor={modo}
+                    onValor={setModo}
+                    opcoes={[
+                      { valor: 'sintetico', rotulo: 'Sintético' },
+                      { valor: 'analitico', rotulo: 'Analítico' },
+                    ]}
+                  />
+                  <Button
+                    variant="outline"
+                    onClick={exportar}
+                    disabled={filtradas.length === 0}
+                  >
+                    <Download className="mr-2 h-4 w-4" />
+                    Exportar Excel
+                  </Button>
+                </div>
               </div>
 
               {/* Totais do recorte visível — mesma leitura da barra de status da
@@ -650,6 +670,19 @@ export default function ConsultaErp() {
                     Limpar refino
                   </Button>
                 </div>
+              ) : modo === 'sintetico' ? (
+                <SinteticoPedidos
+                  linhas={filtradas}
+                  marcasAtivas={filtros.marcas}
+                  onMarca={(m) =>
+                    setFiltros((f) => ({
+                      ...f,
+                      marcas: f.marcas.includes(m)
+                        ? f.marcas.filter((x) => x !== m)
+                        : [...f.marcas, m],
+                    }))
+                  }
+                />
               ) : isMobile && agrupar ? (
                 // Agrupado no mobile: um cartão por pedido, com os itens abrindo dentro.
                 <div className="space-y-3">
@@ -893,11 +926,13 @@ export default function ConsultaErp() {
 
               {/* A unidade paginada muda com o modo: linhas no plano, pedidos no
                   agrupado — um pedido pode ter 30 itens e continua sendo UMA unidade. */}
-              {agrupar
-                ? paginacaoGrupos.totalPages > 1 && (
-                    <Pagination {...paginacaoGrupos} unidade="pedidos" />
-                  )
-                : paginacao.totalPages > 1 && <Pagination {...paginacao} unidade="linhas" />}
+              {modo === 'sintetico'
+                ? null
+                : agrupar
+                  ? paginacaoGrupos.totalPages > 1 && (
+                      <Pagination {...paginacaoGrupos} unidade="pedidos" />
+                    )
+                  : paginacao.totalPages > 1 && <Pagination {...paginacao} unidade="linhas" />}
             </CardContent>
           </Card>
         )}

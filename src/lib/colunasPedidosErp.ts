@@ -33,9 +33,13 @@ import type { PedidoErp } from '@/hooks/useConsultaErpQuery';
 
 export type Visao = 'sintetica' | 'analitica';
 
+/**
+ * Na tela chamam-se "Colunas": desde 23/12/2026, Sintético e Analítico são a tabela-resumo e a
+ * lista, e o mesmo par de nomes para as colunas confundiria os dois.
+ */
 export const VISOES: { valor: Visao; rotulo: string }[] = [
-  { valor: 'sintetica', rotulo: 'Sintética' },
-  { valor: 'analitica', rotulo: 'Analítica' },
+  { valor: 'sintetica', rotulo: 'Essenciais' },
+  { valor: 'analitica', rotulo: 'Todas' },
 ];
 
 /** Governa formatação, alinhamento e direção do primeiro clique de ordenação. */

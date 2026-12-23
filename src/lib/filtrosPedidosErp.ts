@@ -1,4 +1,5 @@
 import type { PedidoErp } from '@/hooks/useConsultaErpQuery';
+import { movimentoDe, unidadesQueContam } from './movimentoPedidosErp';
 
 /**
  * Refino LOCAL da Consulta ao ERP — os filtros que trabalham sobre o resultado já
@@ -23,6 +24,13 @@ import type { PedidoErp } from '@/hooks/useConsultaErpQuery';
 export const TODOS = 'todos';
 
 /**
+ * Linhas SEM o dado do filtro. A nota de retorno é de entrada e não tem pedido, criador nem
+ * situação do produto: sem esta opção, qualquer escolha nesses filtros escondia o retorno e
+ * não havia como pedi-lo de volta.
+ */
+export const SEM_VALOR = 'sem-valor';
+
+/**
  * Onde a busca textual procura.
  *
  * Duas camadas, e a separação é de NATUREZA do dado: as colunas de cadastro dizem o
@@ -45,12 +53,15 @@ export interface FiltrosPedidos {
   /** Um número ou vários ("123,456"); casa por pedaço, como no ERP. */
   pedido: string;
   nf: string;
+  /** Movimento (`movimentoDe`), e não a classificação fiscal crua. */
   classificacao: string;
   /** Código da operação fiscal, como texto (é valor de `Select`). */
   operacao: string;
   tipo: string;
   cfop: string;
   criou: string;
+  /** Por que a linha casou com o vendedor consultado: venda dele ou cliente da carteira. */
+  vinculo: string;
   /** `'A'` | `'I'` — situação do cadastro do produto. */
   situacaoProduto: string;
   /** Vazio = todas as marcas. */
@@ -77,6 +88,7 @@ export const FILTROS_PEDIDOS_INICIAIS: FiltrosPedidos = {
   tipo: TODOS,
   cfop: TODOS,
   criou: TODOS,
+  vinculo: TODOS,
   situacaoProduto: TODOS,
   marcas: [],
   soDivergencias: false,
@@ -135,6 +147,9 @@ export interface PedidoIndexado extends PedidoErp {
   _obs: string;
   _pedido: string;
   _nota: string;
+  _movimento: string;
+  /** Código do tipo de pedido, ou `SEM_VALOR`. */
+  _tipo: string;
 }
 
 export function indexarPedidos(linhas: PedidoErp[]): PedidoIndexado[] {
@@ -144,6 +159,8 @@ export function indexarPedidos(linhas: PedidoErp[]): PedidoIndexado[] {
     _obs: minusculo(l.obs_pedido),
     _pedido: codigo(l.numero_pedido),
     _nota: codigo(l.numero_nota),
+    _movimento: movimentoDe(l),
+    _tipo: codigo(l.tipo_pedido_cod) || SEM_VALOR,
   }));
 }
 
@@ -176,22 +193,25 @@ function passa(l: PedidoIndexado, f: FiltrosPedidos, excluir?: NomeFiltro): bool
   if (excluir !== 'soDivergencias' && f.soDivergencias && !l.divergencia) return false;
 
   if (excluir !== 'classificacao' && f.classificacao !== TODOS) {
-    if ((l.classif_operacao ?? '') !== f.classificacao) return false;
+    if (l._movimento !== f.classificacao) return false;
   }
   if (excluir !== 'operacao' && f.operacao !== TODOS) {
     if (codigo(l.operacao_cod) !== f.operacao) return false;
   }
   if (excluir !== 'tipo' && f.tipo !== TODOS) {
-    if (codigo(l.tipo_pedido_cod) !== f.tipo) return false;
+    if (l._tipo !== f.tipo) return false;
   }
   if (excluir !== 'cfop' && f.cfop !== TODOS) {
     if (codigo(l.cfop) !== f.cfop) return false;
   }
   if (excluir !== 'criou' && f.criou !== TODOS) {
-    if ((l.criou_pedido ?? '') !== f.criou) return false;
+    if ((l.criou_pedido || SEM_VALOR) !== f.criou) return false;
+  }
+  if (excluir !== 'vinculo' && f.vinculo !== TODOS) {
+    if ((l.papel_vendedor ?? '') !== f.vinculo) return false;
   }
   if (excluir !== 'situacaoProduto' && f.situacaoProduto !== TODOS) {
-    if ((l.produto_situacao_cod ?? '') !== f.situacaoProduto) return false;
+    if ((l.produto_situacao_cod || SEM_VALOR) !== f.situacaoProduto) return false;
   }
   if (excluir !== 'marcas' && f.marcas.length > 0) {
     if (!f.marcas.includes(l.marca ?? '')) return false;
@@ -269,7 +289,8 @@ function opcoesDe(
   const lista = [...contagem.values()];
   lista.sort((a, b) =>
     ordem === 'numero'
-      ? Number(a.valor) - Number(b.valor)
+      ? // `SEM_VALOR` não é número e vai para o fim; NaN embaralharia a lista.
+        (Number(a.valor) || Infinity) - (Number(b.valor) || Infinity) || 0
       : a.rotulo.localeCompare(b.rotulo, 'pt-BR')
   );
   return lista;
@@ -281,6 +302,8 @@ export interface OpcoesPedidos {
   tipo: OpcaoFiltro[];
   cfop: OpcaoFiltro[];
   criou: OpcaoFiltro[];
+  vinculo: OpcaoFiltro[];
+  situacaoProduto: OpcaoFiltro[];
   marcas: OpcaoFiltro[];
 }
 
@@ -303,7 +326,7 @@ export function opcoesDosFiltros(linhas: PedidoIndexado[], f: FiltrosPedidos): O
       linhas,
       f,
       'classificacao',
-      (l) => l.classif_operacao ?? '',
+      (l) => l._movimento,
       (_l, v) => v,
       'texto',
       f.classificacao
@@ -321,8 +344,8 @@ export function opcoesDosFiltros(linhas: PedidoIndexado[], f: FiltrosPedidos): O
       linhas,
       f,
       'tipo',
-      (l) => codigo(l.tipo_pedido_cod),
-      (l, v) => comDescricao(v, l.tipo_pedido_desc),
+      (l) => l._tipo,
+      (l, v) => (v === SEM_VALOR ? 'Sem pedido' : comDescricao(v, l.tipo_pedido_desc)),
       'numero',
       f.tipo
     ),
@@ -339,20 +362,35 @@ export function opcoesDosFiltros(linhas: PedidoIndexado[], f: FiltrosPedidos): O
       linhas,
       f,
       'criou',
-      (l) => l.criou_pedido ?? '',
-      (_l, v) => v,
+      (l) => l.criou_pedido || SEM_VALOR,
+      (_l, v) => (v === SEM_VALOR ? 'Sem pedido' : v),
       'texto',
       f.criou
+    ),
+    vinculo: opcoesDe(
+      linhas,
+      f,
+      'vinculo',
+      (l) => l.papel_vendedor ?? '',
+      (_l, v) => (v === 'resp. do cliente' ? 'só resp. do cliente (venda de outro)' : v),
+      'texto',
+      f.vinculo
+    ),
+    situacaoProduto: opcoesDe(
+      linhas,
+      f,
+      'situacaoProduto',
+      (l) => l.produto_situacao_cod || SEM_VALOR,
+      (_l, v) => SITUACOES_PRODUTO[v] ?? 'Sem situação',
+      'texto',
+      f.situacaoProduto
     ),
     marcas: opcoesDe(linhas, f, 'marcas', (l) => l.marca ?? '', (_l, v) => v, 'texto'),
   };
 }
 
-/** Situação do cadastro do produto — lista fixa, são os dois códigos de `regras.py`. */
-export const SITUACOES_PRODUTO: { valor: string; rotulo: string }[] = [
-  { valor: 'A', rotulo: 'Ativos' },
-  { valor: 'I', rotulo: 'Inativos' },
-];
+/** Situação do cadastro do produto — os dois códigos de `regras.py`. */
+const SITUACOES_PRODUTO: Record<string, string> = { A: 'Ativos', I: 'Inativos' };
 
 /** Se algo no refino difere do padrão — é o que acende o "Limpar refino". */
 export function temRefino(f: FiltrosPedidos): boolean {
@@ -367,6 +405,7 @@ export function temRefino(f: FiltrosPedidos): boolean {
     f.tipo !== p.tipo ||
     f.cfop !== p.cfop ||
     f.criou !== p.criou ||
+    f.vinculo !== p.vinculo ||
     f.situacaoProduto !== p.situacaoProduto ||
     f.marcas.length > 0 ||
     f.soDivergencias !== p.soDivergencias ||
@@ -378,6 +417,7 @@ export interface ResumoPedidos {
   linhas: number;
   /** Pedidos DISTINTOS, contados por (empresa, número). */
   pedidos: number;
+  /** Sem o bloco 50%, cujas peças já contam na nota que ele completa. */
   quantidade: number;
   valor: number;
   comDivergencia: number;
@@ -399,7 +439,7 @@ export function resumirPedidos(linhas: PedidoIndexado[]): ResumoPedidos {
 
   for (const l of linhas) {
     if (l.numero_pedido !== null) pedidos.add(`${l.empresa}-${l.numero_pedido}`);
-    quantidade += Number(l.quantidade) || 0;
+    quantidade += unidadesQueContam(l);
     valor += Number(l.valor_liquido) || 0;
     if (l.divergencia) comDivergencia += 1;
     if (l.nota_situacao_cod === 'C') canceladas += 1;

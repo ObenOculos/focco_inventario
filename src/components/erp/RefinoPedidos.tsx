@@ -18,7 +18,6 @@ import { X } from 'lucide-react';
 import {
   ESCOPOS_BUSCA,
   FILTROS_PEDIDOS_INICIAIS,
-  SITUACOES_PRODUTO,
   TODOS,
   opcoesDosFiltros,
   temRefino,
@@ -56,12 +55,14 @@ interface Props {
   agrupar: boolean;
   onAgrupar: (v: boolean) => void;
   /**
-   * Visão da tabela — Sintética (14 colunas, cabe na tela) ou Analítica (as 32, com
+   * Colunas da lista — essenciais (14, cabe na tela) ou todas (as 32, com
    * rolagem). Também é apresentação, não recorte: não muda quais linhas existem nem o que
    * o Excel leva. Ver `colunasPedidosErp.ts` para o motivo de cada coluna fora da enxuta.
    */
   visao: Visao;
   onVisao: (v: Visao) => void;
+  /** Agrupar e Colunas são da lista; o Sintético não tem o que fazer com eles. */
+  mostrarLeitura: boolean;
   /** Só no desktop: 14 ou 32 colunas não existem em tela de celular, que usa cartões. */
   mostrarVisao: boolean;
 }
@@ -127,6 +128,7 @@ export function RefinoPedidos({
   onAgrupar,
   visao,
   onVisao,
+  mostrarLeitura,
   mostrarVisao,
 }: Props) {
   const opcoes = useMemo(() => opcoesDosFiltros(linhas, filtros), [linhas, filtros]);
@@ -212,7 +214,7 @@ export function RefinoPedidos({
 
         <div className="flex flex-wrap gap-2">
           <SeletorDimensao
-            rotulo="Classificação"
+            rotulo="Movimento"
             valor={filtros.classificacao}
             opcoes={opcoes.classificacao}
             onValor={(v) => alterar({ classificacao: v })}
@@ -244,10 +246,15 @@ export function RefinoPedidos({
             largura="sm:w-48"
           />
           <SeletorDimensao
+            rotulo="Vínculo"
+            valor={filtros.vinculo}
+            opcoes={opcoes.vinculo}
+            onValor={(v) => alterar({ vinculo: v })}
+          />
+          <SeletorDimensao
             rotulo="Sit. produto"
             valor={filtros.situacaoProduto}
-            // Lista fixa: são os dois códigos de `regras.py`, não valores do resultado.
-            opcoes={SITUACOES_PRODUTO}
+            opcoes={opcoes.situacaoProduto}
             onValor={(v) => alterar({ situacaoProduto: v })}
             largura="sm:w-44"
           />
@@ -276,19 +283,23 @@ export function RefinoPedidos({
           {/* Separado por um traço: os dois de cima mudam QUAIS linhas aparecem, este
               muda COMO elas são lidas. Sem a divisória o terceiro parecia mais um
               filtro, e o usuário procurava as linhas que ele teria escondido. */}
-          <div className="hidden h-5 w-px bg-border sm:block" />
-          <label className="flex cursor-pointer items-center gap-2.5 text-sm">
-            <Checkbox checked={agrupar} onCheckedChange={(v) => onAgrupar(v === true)} />
-            Agrupar por pedido
-          </label>
-          {mostrarVisao && (
+          {mostrarLeitura && (
+            <>
+              <div className="hidden h-5 w-px bg-border sm:block" />
+              <label className="flex cursor-pointer items-center gap-2.5 text-sm">
+                <Checkbox checked={agrupar} onCheckedChange={(v) => onAgrupar(v === true)} />
+                Agrupar por pedido
+              </label>
+            </>
+          )}
+          {mostrarLeitura && mostrarVisao && (
             <Select value={visao} onValueChange={(v) => onVisao(v as Visao)}>
               <SelectTrigger
-                aria-label="Visão da tabela"
+                aria-label="Colunas da tabela"
                 className="w-full font-normal sm:ml-auto sm:w-48"
               >
                 <span className="truncate">
-                  <span className="text-muted-foreground">Visão: </span>
+                  <span className="text-muted-foreground">Colunas: </span>
                   <SelectValue />
                 </span>
               </SelectTrigger>
