@@ -151,6 +151,7 @@ import {
   casaComSelecao,
   SELECAO_VAZIA,
   SEM_CATEGORIA,
+  categoriaDa,
   temSelecao,
   valoresDaSelecao,
   type SelecaoCategorias,
@@ -738,8 +739,17 @@ export function ConferirContagem({
   const consultaFichas = useFichasProdutosQuery(codigosSemContagem);
   const fichas = consultaFichas.data ?? SEM_FICHAS;
 
+  /**
+   * Item sem categoria que ninguém contou: código genérico de nota antiga (2021, "OCULOS DE
+   * SOL"), que não dá mais para ligar a um óculos. Fora da conta por padrão (Erick,
+   * 28/12/2026). O que foi CONTADO sem categoria fica sempre: a peça existe, só falta cadastro.
+   */
+  const [contarSemCategoria, setContarSemCategoria] = useState(false);
+  // Só com o cadastro lido: se a busca falhar, tudo pareceria sem categoria e sumiria.
+  const cadastroLido = !!consultaFichas.data;
+
   /** Ordem e recorte saem do número GRAVADO: corrigir uma linha não a faz pular de lugar. */
-  const todas = useMemo(
+  const reconciliadas = useMemo(
     () =>
       reconciliarLinhas(
         saldoDoAcerto.length ? comSaldoDoAcerto(linhas, saldoDoAcerto, fichas) : linhas,
@@ -756,6 +766,30 @@ export function ConferirContagem({
         )
         .sort(ordenar),
     [linhas, saldoDoAcerto, movPorChave, fichas, notasPorChave]
+  );
+  const semCategoria = useMemo(
+    () =>
+      new Set(
+        cadastroLido
+          ? reconciliadas
+              .filter(
+                (l) =>
+                  !l.presente_em_a &&
+                  !l.presente_em_b &&
+                  !codigosAdicionados.has(l.codigo_auxiliar) &&
+                  categoriaDa(l, 'marca') === SEM_CATEGORIA
+              )
+              .map((l) => normalizarCodigoErp(l.codigo_auxiliar))
+          : []
+      ),
+    [reconciliadas, codigosAdicionados, cadastroLido]
+  );
+  const todas = useMemo(
+    () =>
+      contarSemCategoria || semCategoria.size === 0
+        ? reconciliadas
+        : reconciliadas.filter((l) => !semCategoria.has(normalizarCodigoErp(l.codigo_auxiliar))),
+    [reconciliadas, semCategoria, contarSemCategoria]
   );
 
   const carregandoMovimento =
@@ -1097,7 +1131,10 @@ export function ConferirContagem({
           : `mala vazia em ${diaCurto(`${janela.de}T12:00:00`)}`,
       chegada: atual ? `contagem de ${rotuloAtual}` : 'hoje',
       linhas: todas.map(comEdicao),
-      notas: notasDoPeriodo,
+      // As mesmas peças da conta: a nota do item sem categoria deixaria a lista maior que ela.
+      notas: contarSemCategoria
+        ? notasDoPeriodo
+        : notasDoPeriodo.filter((n) => !semCategoria.has(n.key)),
       pedidos: pedidosAbertos,
       considerados,
     });
@@ -1564,6 +1601,9 @@ export function ConferirContagem({
     ...(vendaCarteira ? [{ texto: 'Com venda da carteira', mudada: true }] : []),
     ...(outro ? [{ texto: `Com as vendas de ${outro.nome}`, mudada: true }] : []),
     ...(!descontarRetorno ? [{ texto: 'Retorno fora da conta', mudada: true }] : []),
+    ...(contarSemCategoria && semCategoria.size > 0
+      ? [{ texto: 'Com itens sem categoria', mudada: true }]
+      : []),
     ...(descontarBonificacao ? [{ texto: 'Descontando bonificações', mudada: true }] : []),
   ];
 
@@ -1725,13 +1765,24 @@ export function ConferirContagem({
                 </Campo>
               </div>
 
-              <CaixaDeMarcacao
-                marcado={descontarBonificacao}
-                onMarcado={setDescontarBonificacao}
-                descricao="Tira o que saiu de graça para o cliente, só de peças que passaram pela mala. Marque se saíram da mala, e não do depósito."
-              >
-                Descontar bonificações
-              </CaixaDeMarcacao>
+              <div className="flex flex-wrap gap-x-8 gap-y-3">
+                <CaixaDeMarcacao
+                  marcado={descontarBonificacao}
+                  onMarcado={setDescontarBonificacao}
+                  descricao="Tira o que saiu de graça para o cliente, só de peças que passaram pela mala. Marque se saíram da mala, e não do depósito."
+                >
+                  Descontar bonificações
+                </CaixaDeMarcacao>
+                {pronto && semCategoria.size > 0 && (
+                  <CaixaDeMarcacao
+                    marcado={contarSemCategoria}
+                    onMarcado={setContarSemCategoria}
+                    descricao={`${pecas(semCategoria.size)} de notas antigas, com código que não identifica o óculos.`}
+                  >
+                    Contar itens sem categoria
+                  </CaixaDeMarcacao>
+                )}
+              </div>
 
               {partida === 'personalizado' && (
                 <div className="flex flex-wrap items-end gap-x-4 gap-y-3">
