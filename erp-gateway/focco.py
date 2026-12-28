@@ -362,8 +362,25 @@ def extrato(produto: str, de: date, loja: int = LOJA_QUE_VENDE) -> dict | None:
 # Observacao = "COR  TAMANHO". A cor passa pelo cadastro da grade porque em alguns produtos
 # ela e por extenso e o codigo auxiliar e outro (OB1105 "PRETO F" = "OB1105 C1"): montar o
 # codigo com o texto separava o retorno da remessa e criava falta e sobra falsas.
+#
+# ATE FEV/2023 a observacao vinha INVERTIDA, "TAMANHO  COR" ("54  S01"). Ler sempre a primeira
+# parte como cor criava a peca "OB1016 54", que nao existe: sem marca, e com o retorno fora da
+# peca certa (4.922 un so no Michel). Por isso o par inteiro e procurado na grade nas duas
+# ordens; cortar o texto ficou so para a grade que saiu do cadastro.
 _SQL_RETORNOS = """
 SELECT COALESCE(
+           (SELECT est.eqpee_referenciaauxiliargrade
+            FROM eq_produtoespecificoestoque est
+            WHERE est.eqpdg_codigo = k.eqpdg_codigo AND est.pgemp_codigo = k.pgemp_codigo
+              AND CONCAT(TRIM(est.eqpee_cor), ' ', TRIM(est.eqpee_tamanho))
+                  = REGEXP_REPLACE(TRIM(k.eqpdm_observacao), '\\s+', ' ', 'g')
+            LIMIT 1),
+           (SELECT est.eqpee_referenciaauxiliargrade
+            FROM eq_produtoespecificoestoque est
+            WHERE est.eqpdg_codigo = k.eqpdg_codigo AND est.pgemp_codigo = k.pgemp_codigo
+              AND CONCAT(TRIM(est.eqpee_tamanho), ' ', TRIM(est.eqpee_cor))
+                  = REGEXP_REPLACE(TRIM(k.eqpdm_observacao), '\\s+', ' ', 'g')
+            LIMIT 1),
            (SELECT est.eqpee_referenciaauxiliargrade
             FROM eq_produtoespecificoestoque est
             WHERE est.eqpdg_codigo = k.eqpdg_codigo AND est.pgemp_codigo = k.pgemp_codigo
