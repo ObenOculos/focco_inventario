@@ -31,6 +31,7 @@ type Leitura = 'und' | 'pcs';
  *   (+) Remessa          ▸ abre as notas de remessa
  *   (−) Venda mala       ▸ abre as notas de venda
  *   (−) Retorno          ▸ abre as notas de retorno
+ *   (−) Bonificação      ▸ só com "Descontar bonificações" marcado
  *   (=) Deveria ter
  *       Contou em 02/12
  *   (=) Diferença        ▸ abre faltam, sobram e o valor da falta
@@ -45,7 +46,8 @@ const comSinal = (n: number) => (n > 0 ? `+${fmt(n)}` : fmt(n));
 const reais = (n: number) =>
   n.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL', maximumFractionDigits: 0 });
 const documento = (nota: string) => (nota.startsWith('Ped.') ? nota : `Nota ${nota}`);
-const TIPOS: readonly TipoFluxo[] = ['remessa', 'venda', 'retorno'];
+const TIPOS_SEMPRE: readonly TipoFluxo[] = ['remessa', 'venda', 'retorno'];
+const TIPOS_COM_BONIFICACAO: readonly TipoFluxo[] = [...TIPOS_SEMPRE, 'bonificacao'];
 
 /** A linha da conferência, já com a correção digitada. */
 export interface LinhaDre extends ComCategorias {
@@ -55,6 +57,7 @@ export interface LinhaDre extends ComCategorias {
   remessa: number;
   venda: number;
   retorno: number;
+  bonificacao: number;
   esperado: number;
   valor_unitario: number;
 }
@@ -89,10 +92,10 @@ export function DreDaMala({
   linhas,
   itens,
   comMovimento,
-  rotuloAnterior,
   rotuloAtual,
-  partidaVazia,
+  rotuloPartida,
   retornoForaDaConta = false,
+  comBonificacao = false,
   tipo,
   marcasAtivas,
   onMarca,
@@ -102,11 +105,13 @@ export function DreDaMala({
   /** Notas e pedidos marcados; o pai já cortou os que não são das linhas filtradas. */
   itens: readonly NotaDoMovimento[];
   comMovimento: boolean;
-  rotuloAnterior: string;
+  /** A 1ª linha da conta: "Tinha em 11/09", "Mala vazia no início"… */
+  rotuloPartida: string;
   rotuloAtual: string;
-  partidaVazia: boolean;
   /** "Notas de retorno: não descontar": a linha fica, zerada e avisando. */
   retornoForaDaConta?: boolean;
+  /** "Descontar bonificações" marcado: a linha própria aparece. */
+  comBonificacao?: boolean;
   /** Filtro "Movimento" da página: deixa só aquela linha aberta. */
   tipo: FiltroTipo;
   marcasAtivas: readonly string[];
@@ -114,6 +119,7 @@ export function DreDaMala({
   /** Clique numa nota: a página abre a nota com as peças dela. */
   onDocumento: (doc: Documento) => void;
 }) {
+  const tipos = comBonificacao ? TIPOS_COM_BONIFICACAO : TIPOS_SEMPRE;
   const [abertas, setAbertas] = useState<ReadonlySet<Expansivel>>(new Set());
   const [leitura, setLeitura] = useState<Leitura>('und');
   const alternar = (e: Expansivel) =>
@@ -131,6 +137,7 @@ export function DreDaMala({
       remessa: novo(),
       venda: novo(),
       retorno: novo(),
+      bonificacao: novo(),
       deveria: novo(),
       contou: novo(),
       diferenca: novo(),
@@ -155,6 +162,7 @@ export function DreDaMala({
       somar(v.remessa, m, l.remessa);
       somar(v.venda, m, l.venda);
       somar(v.retorno, m, l.retorno);
+      somar(v.bonificacao, m, l.bonificacao);
       somar(v.deveria, m, l.esperado);
       somar(v.contou, m, l.quantidade_b);
       somar(v.diferenca, m, dif);
@@ -167,6 +175,7 @@ export function DreDaMala({
       somar(p.remessa, m, um(l.remessa));
       somar(p.venda, m, um(l.venda));
       somar(p.retorno, m, um(l.retorno));
+      somar(p.bonificacao, m, um(l.bonificacao));
       somar(p.deveria, m, um(l.esperado));
       somar(p.contou, m, um(l.quantidade_b));
       // Em peças não há sinal que some: a diferença é quantas peças divergem.
@@ -224,7 +233,7 @@ export function DreDaMala({
   const docsDe = (t: TipoFluxo) => documentos.filter((x) => x.tipo === t);
   /** Tipo cujos documentos não somam o que está na conta: a lista de notas não veio inteira. */
   const descasados = comMovimento
-    ? TIPOS.filter((t) => docsDe(t).reduce((s, x) => s + x.valores.total, 0) !== d.v[t].total)
+    ? tipos.filter((t) => docsDe(t).reduce((s, x) => s + x.valores.total, 0) !== d.v[t].total)
     : [];
 
   const colunas = marcas.length + 2;
@@ -330,14 +339,9 @@ export function DreDaMala({
             </TableRow>
           </TableHeader>
           <TableBody>
-            <Linha
-              ctx={ctx}
-              sinal="(=)"
-              rotulo={partidaVazia ? 'Mala vazia no início' : `Tinha em ${rotuloAnterior}`}
-              valores={v.tinha}
-            />
+            <Linha ctx={ctx} sinal="(=)" rotulo={rotuloPartida} valores={v.tinha} />
             {comMovimento &&
-              TIPOS.map((t) => (
+              tipos.map((t) => (
                 <Fragment key={t}>
                   {t === 'retorno' && retornoForaDaConta ? (
                     <Linha

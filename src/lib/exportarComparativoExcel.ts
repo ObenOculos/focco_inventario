@@ -69,6 +69,8 @@ export interface LinhaExportacao {
   diferenca: number;
   /** Retorno de remessa — só quando `comRetorno`. */
   retorno?: number;
+  /** Bonificação descontada da mala — só quando `comBonificacao`. */
+  bonificacao?: number;
   /** Parte da venda feita por outro vendedor — só quando `vendaDeOutro`. Não está em `venda`. */
   venda_outro?: number;
   /** As notas da peça em texto ("NF 15424 +2 (remessa) · …") — só quando `comNotas`. */
@@ -109,6 +111,8 @@ export interface OpcoesExportacao {
   janelaVenda?: Janela | null;
   /** Coluna de retorno na banda de movimento (a conta da mala desconta o retorno). */
   comRetorno?: boolean;
+  /** Coluna de bonificação, à parte da venda. */
+  comBonificacao?: boolean;
   /** Coluna à parte para a venda de outro vendedor somada à mala. */
   comVendaDeOutro?: boolean;
   /** Partida na mala vazia: a coluna inicial seria toda zero, então a banda A não sai. */
@@ -202,6 +206,8 @@ export async function exportarComparativoExcel(op: OpcoesExportacao): Promise<vo
     if (op.comVendaDeOutro)
       colunas.push({ chave: 'venda_outro', titulo: 'Venda de outro', banda: 'mov' });
     if (op.comRetorno) colunas.push({ chave: 'retorno', titulo: 'Retorno', banda: 'mov' });
+    if (op.comBonificacao)
+      colunas.push({ chave: 'bonificacao', titulo: 'Bonificação', banda: 'mov' });
     colunas.push({ chave: 'esperado', titulo: 'Qtd Esperada', banda: 'mov' });
     if (op.comNotas) colunas.push({ chave: 'notas', titulo: 'Notas', banda: 'mov', largura: 80 });
   }

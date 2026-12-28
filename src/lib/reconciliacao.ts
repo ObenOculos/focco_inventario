@@ -27,9 +27,11 @@ export function calcularEsperado(
   ancora: number,
   remessa: number,
   venda: number,
-  retorno = 0
+  retorno = 0,
+  /** Só quando o gerente marca "Descontar bonificações" na ficha da mala. */
+  bonificacao = 0
 ): number {
-  return ancora + remessa - venda - retorno;
+  return ancora + remessa - venda - retorno - bonificacao;
 }
 
 /**
@@ -167,6 +169,7 @@ export function reconciliarLinhas(
     remessa: 0,
     venda: 0,
     retorno: 0,
+    bonificacao: 0,
     esperado: l.quantidade_a,
     so_movimento: false,
   }));
@@ -181,8 +184,17 @@ export function reconciliarLinhas(
       usadas.add(chave);
       const { remessa, venda } = movimentoDoProduto(chave, remessaPorChave, vendaPorChave);
       const retorno = retornoPorChave.get(chave)?.retorno ?? 0;
-      const esperado = calcularEsperado(l.quantidade_a, remessa, venda, retorno);
-      return { ...l, remessa, venda, retorno, esperado, diferenca: l.quantidade_b - esperado };
+      const bonificacao = vendaPorChave.get(chave)?.bonificacao ?? 0;
+      const esperado = calcularEsperado(l.quantidade_a, remessa, venda, retorno, bonificacao);
+      return {
+        ...l,
+        remessa,
+        venda,
+        retorno,
+        bonificacao,
+        esperado,
+        diferenca: l.quantidade_b - esperado,
+      };
     });
 
   const chavesDeMovimento = new Set([
@@ -198,7 +210,8 @@ export function reconciliarLinhas(
       const retorno = retornoPorChave.get(k)?.retorno ?? 0;
       const { remessa, venda } = movimentoDoProduto(k, remessaPorChave, vendaPorChave);
       // Ninguém contou: a âncora é zero. É a mesma fórmula, não um caso à parte.
-      const esperado = calcularEsperado(0, remessa, venda, retorno);
+      const bonificacao = vendaPorChave.get(k)?.bonificacao ?? 0;
+      const esperado = calcularEsperado(0, remessa, venda, retorno, bonificacao);
       const ficha = fichas.get(k);
       return {
         codigo_auxiliar: r?.codigo_auxiliar ?? v?.codigo_auxiliar ?? k,
@@ -215,6 +228,7 @@ export function reconciliarLinhas(
         remessa,
         venda,
         retorno,
+        bonificacao,
         esperado,
         diferenca: -esperado,
         so_movimento: true,
@@ -222,7 +236,7 @@ export function reconciliarLinhas(
     })
     // Só sai a linha que não movimentou NADA nesta configuração — acontece quando um dos
     // lados está desligado e a chave veio da outra ponta.
-    .filter((l) => l.remessa !== 0 || l.venda !== 0 || l.retorno !== 0);
+    .filter((l) => l.remessa !== 0 || l.venda !== 0 || l.retorno !== 0 || l.bonificacao !== 0);
 
   return [...reconciliadas, ...soMovimento];
 }

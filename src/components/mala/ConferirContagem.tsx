@@ -7,13 +7,14 @@
  *
  * Versão simples pedida pelo gestor em 15/12/2026: a anterior tinha doze escolhas antes do
  * primeiro número, a mesma diferença em três lugares e duas leituras (sintético/analítico).
- * As premissas (desde, até, vendas, retorno) ficam recolhidas em "Mudar a conta".
+ * As premissas (desde, até, vendas, retorno, bonificação) ficam recolhidas em "Mudar a conta".
  *
  * A conta, em qualquer versão:
  *
  *   partida + Remessa − Venda − Retorno = o que DEVERIA ter, contra o que contou.
  *
- * A partida é a mala vazia (1ª venda ou 1ª remessa) ou uma contagem anterior. A
+ * A partida é a mala vazia (1ª venda ou 1ª remessa), o saldo do Ciclone no último acerto
+ * de estoque (ver `lib/partidaAcerto`) ou uma contagem anterior. A
  * comparação "só contagem × contagem", sem notas, saiu em 15/12/2026 (pedido do Erick):
  * sem o que entrou e saiu, a diferença entre duas contagens não diz se falta alguma coisa.
  *
@@ -86,6 +87,7 @@ import {
 } from '@/components/ui/dropdown-menu';
 import { CabecalhoOrdenavel } from '@/components/CabecalhoOrdenavel';
 import { alternarOrdem, type Ordenacao } from '@/lib/ordenacao';
+import { CaixaDeMarcacao } from '@/components/CaixaDeMarcacao';
 import { Pagination } from '@/components/Pagination';
 import { TableSkeleton } from '@/components/skeletons/TableSkeleton';
 import { StatusInventarioBadge, rotuloStatusInventario } from '@/components/StatusInventarioBadge';
@@ -97,6 +99,12 @@ import {
   paramsDaConferencia,
   SEM_NOTAS_DEPOIS,
 } from '@/hooks/usePerguntasDasMalas';
+import {
+  comSaldoDoAcerto,
+  notasDeBonificacao,
+  paramsDasBonificacoes,
+  somarBonificacoes,
+} from '@/lib/partidaAcerto';
 import { perguntasDaMala } from '@/lib/perguntasMala';
 import { usePagination } from '@/hooks/usePagination';
 import { useIsMobile } from '@/hooks/use-mobile';
@@ -118,6 +126,7 @@ import {
   type ItemPedidoAberto,
   type MovimentoErp,
   type NotaDoMovimento,
+  type SaldoNoAcerto,
 } from '@/hooks/useConsultaErpQuery';
 import {
   codigosSoMovimento,
@@ -131,11 +140,7 @@ import { normalizarCodigoErp } from '@/lib/codigoErp';
 import { normalizarGrafia } from '@/lib/codigoAuxiliar';
 import { chavePedido, usePedidosConsideradosQuery } from '@/hooks/usePedidosConsiderados';
 import { agruparPedidos, pedidosComoNotas, somarPedidosAosMovimentos } from '@/lib/pedidosAbertos';
-import {
-  notasDeVendaDoOutro,
-  semRemessaDoOutro,
-  somarVendasDeOutro,
-} from '@/lib/vendasDeOutro';
+import { notasDeVendaDoOutro, semRemessaDoOutro, somarVendasDeOutro } from '@/lib/vendasDeOutro';
 import { montarExtratoMala } from '@/lib/extratoMala';
 import { useEnviarExtrato } from '@/hooks/useExtratosMala';
 import { imprimirRelatorio } from '@/lib/imprimir';
@@ -154,7 +159,7 @@ import { DialogGerarXml } from '@/components/DialogGerarXml';
 import { buscarItensContados, itensDaDiferenca, type RecorteXml } from '@/lib/xmlConferencia';
 
 /** Os pontos de partida prontos do passo 2. */
-type Partida = 'anterior' | 'inicio' | 'venda' | 'personalizado';
+type Partida = 'anterior' | 'inicio' | 'venda' | 'acerto' | 'personalizado';
 /** A linha com as notas dela por extenso: é o que a busca por número de nota lê. */
 type LinhaTela = LinhaExibida & { notas?: string };
 /** Quais peças a lista mostra. Abre em "faltam": o que sumiu é o que custa. */
@@ -213,6 +218,7 @@ const SEM_MAPA = new Map<string, MovimentoErp>();
 const SEM_FICHAS = new Map<string, FichaProduto>();
 const SEM_LINHAS: LinhaComparacao[] = [];
 const SEM_EXIBIDAS: LinhaTela[] = [];
+const SEM_SALDO: SaldoNoAcerto[] = [];
 const SEM_NOTAS: NotaDoMovimento[] = [];
 const SEM_MOVIMENTOS: MovimentoErp[] = [];
 const SEM_ABERTOS: ItemPedidoAberto[] = [];
@@ -465,11 +471,21 @@ export function ConferirContagem({
    * De qual começo parte a mala vazia. Há quem venda antes de receber remessa (Danilson
    * vendeu em 05/06/26 e recebeu em 18/06/26): partir da remessa esconderia essa venda.
    */
-  const [inicioPor, setInicioPor] = useState<'remessa' | 'venda'>('venda');
+  const [inicioPor, setInicioPor] = useState<'remessa' | 'venda' | 'acerto'>('venda');
   // Sem a data escolhida (nunca vendeu, ou nunca recebeu), a outra: mala vazia no começo
   // que existe é melhor que cair no "1º de janeiro".
+  /**
+   * O último acerto de estoque, se for antes da contagem. Parte do SALDO daquele dia, e não
+   * da mala vazia: usa o mesmo `MALA_VAZIA` (não há contagem de partida) com o saldo por cima.
+   */
+  const acerto = consultaPrimeira.data?.acerto ?? null;
+  const acertoServe = !!acerto && !!atual && acerto.data < diaIso(atual.data_inventario);
+  const partidaAcerto = partidaVazia && inicioPor === 'acerto' && acertoServe;
+  const saldoDoAcerto = partidaAcerto && acerto ? acerto.saldo : SEM_SALDO;
   const inicioEscolhido =
-    inicioPor === 'venda' ? (primeiraVenda ?? primeiraRemessa) : (primeiraRemessa ?? primeiraVenda);
+    inicioPor !== 'remessa'
+      ? (primeiraVenda ?? primeiraRemessa)
+      : (primeiraRemessa ?? primeiraVenda);
   /**
    * "Até hoje": as notas depois da contagem também entram. Serve para ver o que a mala
    * deveria ter AGORA; a contagem continua sendo a do dia dela.
@@ -480,17 +496,21 @@ export function ConferirContagem({
    * serve para comparar com a conta antiga, de quando a nota de retorno não existia.
    */
   const [descontarRetorno, setDescontarRetorno] = useState(true);
+  /** Bonificação na conta, em linha própria. Desmarcado de propósito: ver `lib/partidaAcerto`. */
+  const [descontarBonificacao, setDescontarBonificacao] = useState(false);
   const hoje = format(new Date(), 'yyyy-MM-dd');
   /** Período automático: do dia seguinte à contagem de partida até a contagem final (ou hoje). */
   const janelaAuto = useMemo(() => {
     if (!atual) return null;
     const ate = ateHoje ? hoje : diaIso(atual.data_inventario);
     if (anterior) return janelaDeReconciliacao(diaIso(anterior.data_inventario), ate);
+    // O saldo já é o do fim do dia do acerto: as notas daquele dia estão dentro dele.
+    if (partidaAcerto && acerto) return janelaDeReconciliacao(acerto.data, ate);
     if (partidaVazia)
       // Mala vazia: desde o começo escolhido; sem ele (ERP fora), o ano da contagem.
       return { de: inicioEscolhido ?? `${diaIso(atual.data_inventario).slice(0, 4)}-01-01`, ate };
     return null;
-  }, [anterior, atual, partidaVazia, inicioEscolhido, ateHoje, hoje]);
+  }, [anterior, atual, partidaVazia, partidaAcerto, acerto, inicioEscolhido, ateHoje, hoje]);
   /** Período digitado pelo gerente; `null` = o automático. Volta a ele ao trocar de contagem. */
   const [periodo, setPeriodo] = useState<{ de: string; ate: string } | null>(null);
   useEffect(() => setPeriodo(null), [idAnterior, idAtual, ateHoje]);
@@ -505,9 +525,11 @@ export function ConferirContagem({
   const partida: Partida = personalizar
     ? 'personalizado'
     : partidaVazia && !periodo
-      ? inicioPor === 'venda'
-        ? 'venda'
-        : 'inicio'
+      ? partidaAcerto
+        ? 'acerto'
+        : inicioPor === 'remessa'
+          ? 'inicio'
+          : 'venda'
       : !!contagemAnterior && idAnterior === contagemAnterior.id && !periodo
         ? 'anterior'
         : 'personalizado';
@@ -517,10 +539,19 @@ export function ConferirContagem({
       return;
     }
     setPersonalizar(p === 'personalizado');
-    if (p === 'personalizado') return;
+    if (p === 'personalizado') {
+      // O saldo do acerto só vale com as notas a partir dele: com datas à mão, a conta volta
+      // para a mala vazia em vez de somar o saldo a um período que não é o seu.
+      if (inicioPor === 'acerto') setInicioPor('venda');
+      return;
+    }
     setPeriodo(null);
-    if (p === 'inicio' || p === 'venda') setInicioPor(p === 'venda' ? 'venda' : 'remessa');
-    setIdAnterior(p === 'inicio' || p === 'venda' ? MALA_VAZIA : (contagemAnterior?.id ?? ''));
+    if (p === 'anterior') {
+      setIdAnterior(contagemAnterior?.id ?? '');
+      return;
+    }
+    setInicioPor(p === 'inicio' ? 'remessa' : p);
+    setIdAnterior(MALA_VAZIA);
   };
   const primeiroNome = nome.split(' ')[0];
   const dataLonga = (iso: string) => diaLongo(`${iso}T12:00:00`);
@@ -532,9 +563,11 @@ export function ConferirContagem({
       : !janela
         ? 'Escolha de onde a conta parte.'
         : `${
-            partidaVazia
-              ? `Começa com a mala vazia em ${dataLonga(janela.de)}`
-              : `Começa no que ${primeiroNome} contou em ${anterior ? diaLongo(anterior.data_inventario) : ''}`
+            partidaAcerto && acerto
+              ? `Começa no que o Ciclone tinha na mala em ${dataLonga(acerto.data)}, dia do último acerto de estoque`
+              : partidaVazia
+                ? `Começa com a mala vazia em ${dataLonga(janela.de)}`
+                : `Começa no que ${primeiroNome} contou em ${anterior ? diaLongo(anterior.data_inventario) : ''}`
           }, soma o que recebeu, tira o que vendeu${
             vendaCarteira
               ? ' (e o que outros venderam a clientes dele)'
@@ -543,7 +576,7 @@ export function ConferirContagem({
                 : ''
           }${
             descontarRetorno ? ' e o que devolveu' : ' (as notas de retorno ficam fora)'
-          } até ${dataLonga(janela.ate)}${
+          }${descontarBonificacao ? ', tira também o que deu em bonificação' : ''} até ${dataLonga(janela.ate)}${
             periodo ? ` (notas de ${dataLonga(janela.de)} em diante)` : ''
           } e compara com o que contou em ${diaLongo(atual.data_inventario)}.${
             ateHoje
@@ -554,8 +587,15 @@ export function ConferirContagem({
   /** Uma consulta só serve remessa, venda e retorno: aqui as janelas são a mesma. */
   const params = useMemo(() => {
     const p = comMovimento ? paramsDaConferencia(codigo, janela, consultaRegras.data) : null;
-    return p && vendaCarteira ? { ...p, venda_carteira: true } : p;
-  }, [comMovimento, janela, consultaRegras.data, codigo, vendaCarteira]);
+    if (!p) return p;
+    return {
+      ...p,
+      // O saldo do acerto segue a data da NOTA. Pela data do pedido, a remessa pedida antes
+      // do acerto e faturada depois não estaria nem no saldo nem no período.
+      ...(partidaAcerto ? { base_data: 'movimento' as const } : {}),
+      ...(vendaCarteira ? { venda_carteira: true } : {}),
+    };
+  }, [comMovimento, janela, consultaRegras.data, codigo, vendaCarteira, partidaAcerto]);
 
   const consultaMov = useErpMovimentosQuery(params);
   /** As mesmas regras e datas, para o outro vendedor. Dele só a venda entra na conta. */
@@ -565,6 +605,12 @@ export function ConferirContagem({
   );
   const consultaMovOutro = useErpMovimentosQuery(paramsOutro);
   const vendasDoOutro = (paramsOutro && consultaMovOutro.data) || SEM_MOVIMENTOS;
+  const paramsBonificacao = useMemo(
+    () => (params && descontarBonificacao ? paramsDasBonificacoes(params) : null),
+    [params, descontarBonificacao]
+  );
+  const consultaBonificacao = useErpMovimentosQuery(paramsBonificacao);
+  const bonificacoes = (paramsBonificacao && consultaBonificacao.data) || SEM_MOVIMENTOS;
   /** Venda do outro por produto: a planilha a mostra em coluna separada. */
   const vendaOutroPorChave = useMemo(
     () => new Map(vendasDoOutro.map((m) => [m.key, m.venda] as const)),
@@ -607,19 +653,31 @@ export function ConferirContagem({
     () =>
       comMovimento && consultaMov.data
         ? new Map(
-            somarPedidosAosMovimentos(
-              somarVendasDeOutro(consultaMov.data, vendasDoOutro),
-              itensAbertos,
-              considerados
+            somarBonificacoes(
+              somarPedidosAosMovimentos(
+                somarVendasDeOutro(consultaMov.data, vendasDoOutro),
+                itensAbertos,
+                considerados
+              ),
+              bonificacoes
             ).map((m) => [m.key, descontarRetorno ? m : { ...m, retorno: 0 }] as const)
           )
         : SEM_MAPA,
-    [comMovimento, consultaMov.data, vendasDoOutro, itensAbertos, considerados, descontarRetorno]
+    [
+      comMovimento,
+      consultaMov.data,
+      vendasDoOutro,
+      itensAbertos,
+      considerados,
+      bonificacoes,
+      descontarRetorno,
+    ]
   );
 
   /** Não trava a conferência: sem os números das notas, a conta é a mesma. */
   const consultaNotas = useErpNotasQuery(params);
   const consultaNotasOutro = useErpNotasQuery(paramsOutro);
+  const consultaNotasBonificacao = useErpNotasQuery(paramsBonificacao);
   const notasDoPeriodo = useMemo(() => {
     const todasNotas = (params && consultaNotas.data) || SEM_NOTAS;
     // Retorno fora da conta: as notas dele também saem, senão a lista diria outra coisa.
@@ -629,13 +687,21 @@ export function ConferirContagem({
       outro && paramsOutro && consultaNotasOutro.data
         ? notasDeVendaDoOutro(consultaNotasOutro.data, outro.nome)
         : SEM_NOTAS;
-    return pedidos.length || doOutro.length ? [...notas, ...doOutro, ...pedidos] : notas;
+    const bonificadas =
+      paramsBonificacao && consultaNotasBonificacao.data
+        ? notasDeBonificacao(consultaNotasBonificacao.data)
+        : SEM_NOTAS;
+    return pedidos.length || doOutro.length || bonificadas.length
+      ? [...notas, ...doOutro, ...bonificadas, ...pedidos]
+      : notas;
   }, [
     params,
     consultaNotas.data,
     outro,
     paramsOutro,
     consultaNotasOutro.data,
+    paramsBonificacao,
+    consultaNotasBonificacao.data,
     itensAbertos,
     considerados,
     descontarRetorno,
@@ -646,17 +712,29 @@ export function ConferirContagem({
     return new Map([...por].map(([chave, notas]) => [chave, textoDasNotas(notas)] as const));
   }, [notasDoPeriodo]);
 
-  const codigosSemContagem = useMemo(
-    () => (movPorChave.size ? codigosSoMovimento(linhas, movPorChave, movPorChave) : []),
-    [linhas, movPorChave]
-  );
+  const codigosSemContagem = useMemo(() => {
+    const doMovimento = movPorChave.size
+      ? codigosSoMovimento(linhas, movPorChave, movPorChave)
+      : [];
+    if (saldoDoAcerto.length === 0) return doMovimento;
+    // A peça que só está no saldo do acerto também precisa de preço e marca.
+    const contadas = new Set(linhas.map((l) => normalizarCodigoErp(l.codigo_auxiliar)));
+    const doSaldo = saldoDoAcerto.filter((s) => !contadas.has(s.key) && !movPorChave.has(s.key));
+    return [...doMovimento, ...doSaldo.map((s) => s.codigo_auxiliar)].sort();
+  }, [linhas, movPorChave, saldoDoAcerto]);
   const consultaFichas = useFichasProdutosQuery(codigosSemContagem);
   const fichas = consultaFichas.data ?? SEM_FICHAS;
 
   /** Ordem e recorte saem do número GRAVADO: corrigir uma linha não a faz pular de lugar. */
   const todas = useMemo(
     () =>
-      reconciliarLinhas(linhas, movPorChave, movPorChave, fichas, movPorChave)
+      reconciliarLinhas(
+        saldoDoAcerto.length ? comSaldoDoAcerto(linhas, saldoDoAcerto, fichas) : linhas,
+        movPorChave,
+        movPorChave,
+        fichas,
+        movPorChave
+      )
         .map(
           (l): LinhaTela => ({
             ...l,
@@ -664,7 +742,7 @@ export function ConferirContagem({
           })
         )
         .sort(ordenar),
-    [linhas, movPorChave, fichas, notasPorChave]
+    [linhas, saldoDoAcerto, movPorChave, fichas, notasPorChave]
   );
 
   const carregandoMovimento =
@@ -672,11 +750,17 @@ export function ConferirContagem({
     (consultaRegras.isLoading ||
       consultaMov.isLoading ||
       consultaMovOutro.isLoading ||
+      consultaBonificacao.isLoading ||
       consultaFichas.isLoading ||
       // O pedido marcado muda a conta: aprovar antes de ele chegar aprovaria outro número.
       consultaAbertos.isLoading ||
       consultaConsiderados.isLoading);
-  const erroMovimento = comMovimento ? (consultaRegras.error ?? consultaMov.error ?? consultaMovOutro.error) : null;
+  const erroMovimento = comMovimento
+    ? (consultaRegras.error ??
+      consultaMov.error ??
+      consultaMovOutro.error ??
+      consultaBonificacao.error)
+    : null;
   // Data inválida no meio da digitação: sem isto a tela mostraria "deveria = tinha",
   // como se não houvesse remessa nem venda.
   const pronto =
@@ -980,9 +1064,11 @@ export function ConferirContagem({
 
   const rotuloAnterior = anterior
     ? diaCurto(anterior.data_inventario)
-    : partidaVazia
-      ? 'Início'
-      : 'Antes';
+    : partidaAcerto && acerto
+      ? diaLongo(`${acerto.data}T12:00:00`)
+      : partidaVazia
+        ? 'Início'
+        : 'Antes';
   const rotuloAtual = atual ? diaCurto(atual.data_inventario) : 'Agora';
   /** PDF para o representante conferir sozinho: a mala inteira, sem o recorte de marca. */
   const enviarExtrato = useEnviarExtrato();
@@ -993,7 +1079,9 @@ export function ConferirContagem({
       ate: janela.ate,
       partida: anterior
         ? `contagem de ${rotuloAnterior}`
-        : `mala vazia em ${diaCurto(`${janela.de}T12:00:00`)}`,
+        : partidaAcerto
+          ? `saldo do Ciclone em ${rotuloAnterior}`
+          : `mala vazia em ${diaCurto(`${janela.de}T12:00:00`)}`,
       chegada: atual ? `contagem de ${rotuloAtual}` : 'hoje',
       linhas: todas.map(comEdicao),
       notas: notasDoPeriodo,
@@ -1276,7 +1364,12 @@ export function ConferirContagem({
       .filter(
         (l) =>
           casaNota(l) &&
-          (!termo || CAMPOS_BUSCA.some((c) => String(l[c] ?? '').toLowerCase().includes(termo)))
+          (!termo ||
+            CAMPOS_BUSCA.some((c) =>
+              String(l[c] ?? '')
+                .toLowerCase()
+                .includes(termo)
+            ))
       )
       .map(comEdicao);
     if (!atual || linhasDoExcel.length === 0) {
@@ -1317,6 +1410,7 @@ export function ConferirContagem({
           venda: l.venda - (vendaOutroPorChave.get(normalizarCodigoErp(l.codigo_auxiliar)) ?? 0),
           venda_outro: vendaOutroPorChave.get(normalizarCodigoErp(l.codigo_auxiliar)) ?? 0,
           retorno: l.retorno,
+          bonificacao: l.bonificacao,
           esperado: l.esperado,
           quantidade_b: l.quantidade_b,
           diferenca: l.diferenca,
@@ -1324,26 +1418,32 @@ export function ConferirContagem({
         })),
         rotuloA: dataA,
         rotuloB: dataB,
-        tituloBandaA: anterior ? `Contagem ${dataA}` : `Mala vazia em ${dataA}`,
+        tituloBandaA: anterior
+          ? `Contagem ${dataA}`
+          : partidaAcerto
+            ? `Saldo do Ciclone em ${rotuloAnterior}`
+            : `Mala vazia em ${dataA}`,
         tituloBandaB:
           totalEdicoes > 0 ? `Contagem ${dataB} (com correções não salvas)` : `Contagem ${dataB}`,
         comMovimentos: movimentoNaTela,
         comRemessas: true,
         comVendas: true,
         comRetorno: descontarRetorno,
+        comBonificacao: descontarBonificacao,
         comVendaDeOutro: !!outro,
-        semInicio: partidaVazia,
+        semInicio: partidaVazia && !partidaAcerto,
         comNotas: true,
         janelaRemessa: janela,
         janelaVenda: janela,
         titulos: {
           codigo_auxiliar: 'Código',
           nome_produto: 'Produto',
-          quantidade_a: anterior ? 'Tinha' : 'Início',
+          quantidade_a: anterior || partidaAcerto ? 'Tinha' : 'Início',
           remessa: `+ ${ROTULO_FLUXO.remessa}`,
           venda: `− ${ROTULO_FLUXO.venda}${outro ? ` ${primeiroNome}` : ''}`,
           venda_outro: `− ${ROTULO_FLUXO.venda} ${outro?.nome ?? ''}`,
           retorno: `− ${ROTULO_FLUXO.retorno}`,
+          bonificacao: `− ${ROTULO_FLUXO.bonificacao}`,
           esperado: '= Deveria ter',
           quantidade_b: 'Contou',
           diferenca: 'Diferença',
@@ -1428,9 +1528,11 @@ export function ConferirContagem({
     {
       texto: anterior
         ? `Desde a contagem de ${diaLongo(anterior.data_inventario)}`
-        : partidaVazia && janela
-          ? `Desde a mala vazia em ${dataLonga(janela.de)}`
-          : 'Sem ponto de partida',
+        : partidaAcerto
+          ? `Desde o acerto de ${rotuloAnterior}`
+          : partidaVazia && janela
+            ? `Desde a mala vazia em ${dataLonga(janela.de)}`
+            : 'Sem ponto de partida',
       // Fora do padrão = qualquer partida que não seja a contagem anterior (ou, sem ela,
       // a mala vazia na 1ª venda).
       mudada: partida !== (contagemAnterior ? 'anterior' : 'venda'),
@@ -1449,6 +1551,7 @@ export function ConferirContagem({
     ...(vendaCarteira ? [{ texto: 'Com venda da carteira', mudada: true }] : []),
     ...(outro ? [{ texto: `Com as vendas de ${outro.nome}`, mudada: true }] : []),
     ...(!descontarRetorno ? [{ texto: 'Retorno fora da conta', mudada: true }] : []),
+    ...(descontarBonificacao ? [{ texto: 'Descontando bonificações', mudada: true }] : []),
   ];
 
   return (
@@ -1543,6 +1646,11 @@ export function ConferirContagem({
                         Mala vazia na 1ª remessa
                         {primeiraRemessa ? ` (${dataLonga(primeiraRemessa)})` : ''}
                       </SelectItem>
+                      {acertoServe && acerto && (
+                        <SelectItem value="acerto">
+                          Último acerto de estoque ({dataLonga(acerto.data)})
+                        </SelectItem>
+                      )}
                       <SelectItem value="personalizado">Outra contagem ou datas…</SelectItem>
                     </SelectContent>
                   </Select>
@@ -1603,6 +1711,14 @@ export function ConferirContagem({
                   </Select>
                 </Campo>
               </div>
+
+              <CaixaDeMarcacao
+                marcado={descontarBonificacao}
+                onMarcado={setDescontarBonificacao}
+                descricao="Tira da mala o que saiu de graça para o cliente. Marque só se a peça saiu da mala, e não do depósito."
+              >
+                Descontar bonificações
+              </CaixaDeMarcacao>
 
               {partida === 'personalizado' && (
                 <div className="flex flex-wrap items-end gap-x-4 gap-y-3">
@@ -1712,6 +1828,7 @@ export function ConferirContagem({
                 if (consultaRegras.isError) void consultaRegras.refetch();
                 if (consultaMov.isError) void consultaMov.refetch();
                 if (consultaMovOutro.isError) void consultaMovOutro.refetch();
+                if (consultaBonificacao.isError) void consultaBonificacao.refetch();
               }}
             >
               Tentar de novo
@@ -1901,7 +2018,9 @@ export function ConferirContagem({
           itensDe={itensDoXml}
           periodo={
             janela && !periodoInvalido
-              ? `${dataLonga(janela.de)} a ${dataLonga(janela.ate)}`
+              ? `${dataLonga(janela.de)} a ${dataLonga(janela.ate)}${
+                  partidaAcerto ? `, partindo do saldo do Ciclone em ${rotuloAnterior}` : ''
+                }`
               : undefined
           }
           // Sempre dito, mesmo sem vendedor somado: a falta de aviso não provaria nada.
@@ -1911,7 +2030,7 @@ export function ConferirContagem({
               : vendaCarteira
                 ? ' e as de outros vendedores a clientes dele'
                 : ''
-          }`}
+          }${descontarBonificacao ? ', mais as bonificacoes' : ''}`}
           filtro={temSelecao(selecao) ? valoresDaSelecao(selecao).join(', ') : undefined}
           situacaoConta={situacaoXml}
           onFechar={() => setXmlAberto(null)}
@@ -1963,10 +2082,16 @@ export function ConferirContagem({
               linhas={daMarca.map(comEdicao)}
               itens={notasVisiveis}
               comMovimento={movimentoNaTela}
-              rotuloAnterior={rotuloAnterior}
+              rotuloPartida={
+                partidaAcerto
+                  ? `Tinha no Ciclone em ${rotuloAnterior}`
+                  : partidaVazia
+                    ? 'Mala vazia no início'
+                    : `Tinha em ${rotuloAnterior}`
+              }
               rotuloAtual={rotuloAtual}
-              partidaVazia={partidaVazia}
               retornoForaDaConta={!descontarRetorno}
+              comBonificacao={descontarBonificacao}
               tipo="todos"
               marcasAtivas={selecao.marca ?? []}
               onMarca={(m) => {
@@ -2275,7 +2400,13 @@ export function ConferirContagem({
               linha={comEdicao(pecaAberta)}
               notas={notasDaPeca}
               comMovimento={movimentoNaTela}
-              rotuloAnterior={partidaVazia ? 'Mala vazia' : `Contou ${rotuloAnterior}`}
+              rotuloAnterior={
+                partidaAcerto
+                  ? `Tinha no Ciclone em ${rotuloAnterior}`
+                  : partidaVazia
+                    ? 'Mala vazia'
+                    : `Contou ${rotuloAnterior}`
+              }
               rotuloAtual={rotuloAtual}
             />
           )}
@@ -2766,6 +2897,16 @@ function DetalhePeca({
             valor: l.retorno,
             dica: NOME_CICLONE.retorno,
           },
+          ...(l.bonificacao
+            ? [
+                {
+                  sinal: '−',
+                  rotulo: ROTULO_FLUXO.bonificacao,
+                  valor: l.bonificacao,
+                  dica: NOME_CICLONE.bonificacao,
+                },
+              ]
+            : []),
           { sinal: '=', rotulo: 'Deveria ter', valor: l.esperado, forte: true },
         ]
       : []),

@@ -4,9 +4,10 @@ export const ROTULO_TIPO: Record<NotaDoMovimento['tipo'], string> = {
   remessa: 'Remessa',
   venda: 'Venda',
   retorno: 'Retorno',
+  bonificacao: 'Bonificação',
 };
-/** A ordem da conta: + remessa, − venda, − retorno. */
-const ORDEM: readonly NotaDoMovimento['tipo'][] = ['remessa', 'venda', 'retorno'];
+/** A ordem da conta: + remessa, − venda, − retorno, − bonificação. */
+const ORDEM: readonly NotaDoMovimento['tipo'][] = ['remessa', 'venda', 'retorno', 'bonificacao'];
 
 export const diaDaNota = (iso: string) => iso.slice(5, 10).split('-').reverse().join('/');
 

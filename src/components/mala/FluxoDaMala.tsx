@@ -36,9 +36,14 @@ import { ROTULO_FLUXO, type FiltroTipo, type TipoFluxo } from '@/lib/fluxoMala';
 
 type Tipo = TipoFluxo;
 const ROTULO = ROTULO_FLUXO;
-const VARIANTE = { remessa: 'secondary', venda: 'info', retorno: 'warning' } as const;
+const VARIANTE = {
+  remessa: 'secondary',
+  venda: 'info',
+  retorno: 'warning',
+  bonificacao: 'info',
+} as const;
 /** Na conta: a remessa soma, a venda e o retorno tiram da mala. */
-const SINAL: Record<Tipo, 1 | -1> = { remessa: 1, venda: -1, retorno: -1 };
+const SINAL: Record<Tipo, 1 | -1> = { remessa: 1, venda: -1, retorno: -1, bonificacao: -1 };
 
 const fmt = (n: number) => n.toLocaleString('pt-BR');
 const comSinal = (n: number) => (n > 0 ? `+${fmt(n)}` : fmt(n));

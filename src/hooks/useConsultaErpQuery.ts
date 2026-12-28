@@ -112,6 +112,8 @@ export interface MovimentoErp {
    * gateway anterior a 2026-12-10 não o devolve.
    */
   retorno?: number;
+  /** Só na ficha da mala, com "Descontar bonificações" marcado (`lib/partidaAcerto`). */
+  bonificacao?: number;
 }
 
 export interface ParametrosMovimentos {
@@ -256,7 +258,7 @@ export function opcoesMovimentos(parametros: ParametrosMovimentos | null) {
 export interface NotaDoMovimento {
   /** A mesma chave do `MovimentoErp`. */
   key: string;
-  tipo: 'remessa' | 'venda' | 'retorno';
+  tipo: 'remessa' | 'venda' | 'retorno' | 'bonificacao';
   /** O número da nota se repete entre as lojas. */
   loja: number;
   nota: string;
@@ -374,6 +376,23 @@ export interface PrimeirosMovimentos {
   venda: string | null;
   /** A 1ª venda contando também a de outros a clientes da carteira dele. */
   vendaCarteira: string | null;
+  /** O último acerto de estoque; `null` para quem nunca teve (ou gateway antigo). */
+  acerto: UltimoAcerto | null;
+}
+
+/** O dia do último acerto de estoque e o saldo da mala no Ciclone no fim dele. */
+export interface UltimoAcerto {
+  data: string;
+  saldo: SaldoNoAcerto[];
+}
+
+export interface SaldoNoAcerto {
+  /** A mesma chave do `MovimentoErp`. */
+  key: string;
+  codigo_auxiliar: string;
+  nome: string;
+  /** Pode ser negativa: é o que o Ciclone tinha. */
+  quantidade: number;
 }
 
 /** A 1ª remessa e a 1ª venda faturadas do representante: os "desde" da conferência. */
@@ -391,8 +410,14 @@ export function opcoesPrimeirosMovimentos(vendedor: number | null) {
         data: string | null;
         venda?: string | null;
         venda_carteira?: string | null;
+        acerto?: UltimoAcerto | null;
       }>('primeira-remessa', { vendedor });
-      return { remessa: r.data, venda: r.venda ?? null, vendaCarteira: r.venda_carteira ?? null };
+      return {
+        remessa: r.data,
+        venda: r.venda ?? null,
+        vendaCarteira: r.venda_carteira ?? null,
+        acerto: r.acerto ?? null,
+      };
     },
     enabled: vendedor !== null && Number.isFinite(vendedor),
     // Os começos não mudam: uma consulta por sessão basta.

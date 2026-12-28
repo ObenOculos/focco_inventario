@@ -752,6 +752,8 @@ def primeira_remessa_(
     """A primeira remessa e a primeira venda do representante: os "desde" da conferência.
 
     `data` continua sendo a remessa, para quem já lia esta rota; a venda vem em `venda`.
+    `acerto` é o último acerto de estoque, com o saldo da mala naquele dia (ver focco.py), ou
+    nulo. Vem aqui, e não em rota própria, por ser outro "desde" da mesma tela.
     """
     try:
         with _fila_erp("/primeira-remessa"):
@@ -759,11 +761,12 @@ def primeira_remessa_(
             venda = pedidos_abertos.primeira_venda(vendedor, empresas, tipos_venda)
             carteira = pedidos_abertos.primeira_venda(vendedor, empresas, tipos_venda,
                                                       carteira=True)
+            acerto = focco.ultimo_acerto(vendedor, empresas)
     except Exception as exc:
         raise _erro_erp(exc)
     iso = lambda d: d.isoformat() if d else None  # noqa: E731
     return {"vendedor": vendedor, "data": iso(dia), "venda": iso(venda),
-            "venda_carteira": iso(carteira)}
+            "venda_carteira": iso(carteira), "acerto": acerto}
 
 
 @app.get("/saidas", dependencies=PROTEGIDO)

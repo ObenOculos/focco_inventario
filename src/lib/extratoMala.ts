@@ -68,6 +68,7 @@ export function montarExtratoMala(dados: {
   const recebeu = soma((l) => l.remessa);
   const vendeu = soma((l) => l.venda);
   const devolveu = soma((l) => l.retorno);
+  const bonificou = soma((l) => l.bonificacao);
   const deveria = soma((l) => l.esperado);
   const contou = soma((l) => l.quantidade_b);
   const dif = contou - deveria;
@@ -82,6 +83,7 @@ export function montarExtratoMala(dados: {
         ['+ Recebeu do depósito', recebeu],
         ['− Vendeu', vendeu],
         ['− Devolveu ao depósito', devolveu],
+        ...(bonificou ? [['− Deu em bonificação', bonificou]] : []),
         ['= Deveria terminar com', deveria],
         [`Contou (${dados.chegada})`, contou],
       ],
@@ -114,6 +116,7 @@ export function montarExtratoMala(dados: {
 
   const vendas = porDocumento(notas, 'venda');
   const retornos = porDocumento(notas, 'retorno');
+  const bonificacoes = porDocumento(notas, 'bonificacao');
   const saidas = [
     ...vendas.map(
       (d) => [dia(d.data), documento(d.nota), 'Venda', d.cliente || 'Cliente', d.unidades] as const
@@ -121,13 +124,19 @@ export function montarExtratoMala(dados: {
     ...retornos.map(
       (d) => [dia(d.data), documento(d.nota), 'Devolução', 'Depósito Focco', d.unidades] as const
     ),
+    ...bonificacoes.map(
+      (d) =>
+        [dia(d.data), documento(d.nota), 'Bonificação', d.cliente || 'Cliente', d.unidades] as const
+    ),
   ].sort((a, b) =>
     a[0].split('/').reverse().join('').localeCompare(b[0].split('/').reverse().join(''))
   );
   secoes.push({
     titulo: 'O que saiu',
     nota: saidas.length
-      ? 'Vendas (para o cliente) e devoluções (para o depósito).'
+      ? bonificacoes.length
+        ? 'Vendas e bonificações (para o cliente) e devoluções (para o depósito).'
+        : 'Vendas (para o cliente) e devoluções (para o depósito).'
       : 'Nenhuma saída no período.',
     colunas: ['Data', 'Documento', 'Motivo', 'Para onde', 'Unidades'],
     numericas: [4],
@@ -200,7 +209,7 @@ export function montarExtratoMala(dados: {
         l.codigo_auxiliar,
         l.quantidade_a,
         l.remessa,
-        l.venda + l.retorno,
+        l.venda + l.retorno + l.bonificacao,
         l.esperado,
         l.quantidade_b,
         d > 0 ? `+${fmt(d)}` : fmt(d),

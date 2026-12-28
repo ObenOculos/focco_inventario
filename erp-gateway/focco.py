@@ -22,6 +22,7 @@ from collections import defaultdict
 from datetime import date, datetime, timedelta
 
 import db
+import movimentos
 
 TIPOS_OCULOS = (2, 3)  # 2 = receituário, 3 = solar (os mesmos do catálogo, em main.py)
 DIAS_DE_VENDA = 30
@@ -477,3 +478,93 @@ def retornos(vendedor: int, de: date, ate: date, empresas: list[int] | None = No
         linhas.append({"codigo_auxiliar": _texto(cod), "nome": _texto(nome),
                        "retorno": float(qtd), "loja": int(loja), "nota": _texto(nota), "data": data})
     return linhas
+
+
+# Acerto de estoque com terceiro (59494/69494, tipo de pedido 99). A venda da mala baixa do
+# DEPOSITO no Ciclone; o acerto tira depois a mesma peca da mala e a devolve ao deposito. Por
+# isso ele NAO entra na conta como saida: a venda ja esta la e a peca contaria duas vezes
+# (1.296 das 1.507 un do Michel). Serve de PONTO DE PARTIDA, com o saldo que o Ciclone tinha
+# no fim daquele dia (Erick, 28/12/2026).
+#
+# O tipo 99 fica no filtro porque ha remessa (tipo 7) emitida com a mesma operacao.
+OPERACOES_ACERTO = (59494, 69494)
+TIPO_PEDIDO_ACERTO = 99
+
+_SQL_ULTIMO_ACERTO = """
+SELECT MAX(n.vdnfs_datamovimento)
+FROM vd_notafiscalsaida n
+JOIN vd_pedidovenda p
+      ON  n.pgemp_codigo = p.pgemp_codigo
+      AND n.pgfll_codigo = p.pgfll_codigo
+      AND n.vdpdv_codigo = p.vdpdv_codigo
+WHERE n.pgemp_codigo = ANY(%(empresas)s)
+  AND n.pgcln_codigo = %(vendedor)s
+  AND n.pgopr_codigo = ANY(%(operacoes)s)
+  AND p.vdtpo_codigo = %(tipo)s
+  AND n.vdnfs_situacao <> 'C'
+"""
+
+# Saldo da mala no fim do dia, somando o kardex. O codigo da peca sai da grade como em
+# `_SQL_RETORNOS` (a observacao vem nas duas ordens). Saldo negativo FICA: e o que o Ciclone
+# tinha, e esconde-lo faria o total diferir do saldo oficial daquele dia.
+_SQL_SALDO_MALA_NO_DIA = """
+WITH s AS (
+    SELECT k.pgemp_codigo, k.eqpdg_codigo,
+           REGEXP_REPLACE(TRIM(k.eqpdm_observacao), '\\s+', ' ', 'g') AS obs,
+           SUM(CASE WHEN k.eqpdm_entradasaida = 'E' THEN k.eqpdm_quantidademovimentada
+                    ELSE -k.eqpdm_quantidademovimentada END) AS qtd
+    FROM eq_produtoespecificomovimento k
+    WHERE k.pgemp_codigo = ANY(%(empresas)s)
+      AND k.eqpdm_data <= %(dia)s
+      AND k.eqpdm_tipoestoquemovimento = 'E'
+      AND SPLIT_PART(k.eqpdm_documento, ' / ', 1) = %(vendedor)s
+    GROUP BY 1, 2, 3
+)
+SELECT COALESCE(
+           (SELECT est.eqpee_referenciaauxiliargrade
+            FROM eq_produtoespecificoestoque est
+            WHERE est.eqpdg_codigo = s.eqpdg_codigo AND est.pgemp_codigo = s.pgemp_codigo
+              AND CONCAT(TRIM(est.eqpee_cor), ' ', TRIM(est.eqpee_tamanho)) = s.obs
+            LIMIT 1),
+           (SELECT est.eqpee_referenciaauxiliargrade
+            FROM eq_produtoespecificoestoque est
+            WHERE est.eqpdg_codigo = s.eqpdg_codigo AND est.pgemp_codigo = s.pgemp_codigo
+              AND CONCAT(TRIM(est.eqpee_tamanho), ' ', TRIM(est.eqpee_cor)) = s.obs
+            LIMIT 1),
+           (SELECT est.eqpee_referenciaauxiliargrade
+            FROM eq_produtoespecificoestoque est
+            WHERE est.eqpdg_codigo = s.eqpdg_codigo AND est.pgemp_codigo = s.pgemp_codigo
+              AND est.eqpee_cor = REGEXP_REPLACE(s.obs, '\\s+\\S+$', '')
+            LIMIT 1),
+           CONCAT(s.eqpdg_codigo, ' ', REGEXP_REPLACE(s.obs, '\\s+\\S+$', ''))),
+       gen.eqpdg_nome, s.qtd
+FROM s
+JOIN eq_produtogenerico gen
+  ON gen.pgemp_codigo = s.pgemp_codigo AND gen.eqpdg_codigo = s.eqpdg_codigo
+WHERE s.qtd <> 0
+"""
+
+
+def ultimo_acerto(vendedor: int, empresas: list[int] | None = None) -> dict | None:
+    """O dia do ultimo acerto da mala e o saldo dela no Ciclone no fim desse dia, por peca.
+
+    None para quem nunca teve acerto: a tela nem oferece a opcao.
+    """
+    emp = list(empresas or db.EMPRESAS_PADRAO)
+    dia = _consultar(_SQL_ULTIMO_ACERTO, {
+        "empresas": emp, "vendedor": int(vendedor), "operacoes": list(OPERACOES_ACERTO),
+        "tipo": TIPO_PEDIDO_ACERTO})[0][0]
+    if dia is None:
+        return None
+    pecas: dict[str, dict] = {}
+    for cod, nome, qtd in _consultar(_SQL_SALDO_MALA_NO_DIA, {
+            "empresas": emp, "vendedor": str(vendedor), "dia": dia}):
+        codigo = _texto(cod)
+        if movimentos.eh_acessorio(codigo):
+            continue
+        chave = movimentos.normalizar_codigo(codigo)
+        peca = pecas.setdefault(chave, {"key": chave, "codigo_auxiliar": codigo,
+                                        "nome": _texto(nome), "quantidade": 0.0})
+        peca["quantidade"] += float(qtd)
+    return {"data": dia.isoformat()[:10],
+            "saldo": [p for p in pecas.values() if p["quantidade"]]}

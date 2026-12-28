@@ -50,6 +50,8 @@ export type LinhaExibida = LinhaComparacao & {
   remessa: number;
   /** Voltou da mala para o depósito; zero nas telas que não mostram o retorno. */
   retorno: number;
+  /** Bonificação descontada da mala; zero sem o checkbox da ficha da mala. */
+  bonificacao: number;
   venda: number;
   esperado: number;
   /** Produto que só tem movimento no ERP: não foi contado em A nem em B. */
