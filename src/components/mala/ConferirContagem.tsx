@@ -100,6 +100,7 @@ import {
   SEM_NOTAS_DEPOIS,
 } from '@/hooks/usePerguntasDasMalas';
 import {
+  bonificacoesDaMala,
   comSaldoDoAcerto,
   notasDeBonificacao,
   paramsDasBonificacoes,
@@ -610,7 +611,18 @@ export function ConferirContagem({
     [params, descontarBonificacao]
   );
   const consultaBonificacao = useErpMovimentosQuery(paramsBonificacao);
-  const bonificacoes = (paramsBonificacao && consultaBonificacao.data) || SEM_MOVIMENTOS;
+  const bonificacoes = useMemo(
+    () =>
+      paramsBonificacao && consultaBonificacao.data
+        ? bonificacoesDaMala(
+            consultaBonificacao.data,
+            linhas,
+            saldoDoAcerto,
+            consultaMov.data ?? SEM_MOVIMENTOS
+          )
+        : SEM_MOVIMENTOS,
+    [paramsBonificacao, consultaBonificacao.data, linhas, saldoDoAcerto, consultaMov.data]
+  );
   /** Venda do outro por produto: a planilha a mostra em coluna separada. */
   const vendaOutroPorChave = useMemo(
     () => new Map(vendasDoOutro.map((m) => [m.key, m.venda] as const)),
@@ -689,7 +701,7 @@ export function ConferirContagem({
         : SEM_NOTAS;
     const bonificadas =
       paramsBonificacao && consultaNotasBonificacao.data
-        ? notasDeBonificacao(consultaNotasBonificacao.data)
+        ? notasDeBonificacao(consultaNotasBonificacao.data, bonificacoes)
         : SEM_NOTAS;
     return pedidos.length || doOutro.length || bonificadas.length
       ? [...notas, ...doOutro, ...bonificadas, ...pedidos]
@@ -702,6 +714,7 @@ export function ConferirContagem({
     consultaNotasOutro.data,
     paramsBonificacao,
     consultaNotasBonificacao.data,
+    bonificacoes,
     itensAbertos,
     considerados,
     descontarRetorno,
@@ -1715,7 +1728,7 @@ export function ConferirContagem({
               <CaixaDeMarcacao
                 marcado={descontarBonificacao}
                 onMarcado={setDescontarBonificacao}
-                descricao="Tira da mala o que saiu de graça para o cliente. Marque só se a peça saiu da mala, e não do depósito."
+                descricao="Tira o que saiu de graça para o cliente, só de peças que passaram pela mala. Marque se saíram da mala, e não do depósito."
               >
                 Descontar bonificações
               </CaixaDeMarcacao>

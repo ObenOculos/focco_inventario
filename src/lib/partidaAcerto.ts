@@ -74,6 +74,25 @@ export function paramsDasBonificacoes(p: ParametrosMovimentos): ParametrosMovime
   };
 }
 
+/**
+ * Só a bonificação de peça que passou pela mala: estava nela no início, foi remetida ou foi
+ * contada. Sem isto, 201 das 399 do Michel eram expositor e um código genérico de brinde
+ * ("OCULOS DE SOL ACETATO"), que nunca estiveram com ele e viravam sobra falsa.
+ */
+export function bonificacoesDaMala(
+  bonificacoes: readonly MovimentoErp[],
+  linhas: readonly LinhaComparacao[],
+  saldo: readonly SaldoNoAcerto[],
+  movimentos: readonly MovimentoErp[]
+): MovimentoErp[] {
+  const naMala = new Set([
+    ...linhas.map((l) => normalizarCodigoErp(l.codigo_auxiliar)),
+    ...saldo.map((s) => s.key),
+    ...movimentos.filter((m) => m.remessa > 0).map((m) => m.key),
+  ]);
+  return bonificacoes.filter((b) => b.venda && naMala.has(b.key));
+}
+
 /** Junta a bonificação aos movimentos, em campo próprio, separada da venda. */
 export function somarBonificacoes(
   movimentos: readonly MovimentoErp[],
@@ -88,5 +107,13 @@ export function somarBonificacoes(
   return [...por.values()];
 }
 
-export const notasDeBonificacao = (notas: readonly NotaDoMovimento[]): NotaDoMovimento[] =>
-  notas.filter((n) => n.tipo === 'venda').map((n) => ({ ...n, tipo: 'bonificacao' }));
+/** As notas das bonificações que entraram na conta (`bonificacoesDaMala`). */
+export function notasDeBonificacao(
+  notas: readonly NotaDoMovimento[],
+  contadas: readonly MovimentoErp[]
+): NotaDoMovimento[] {
+  const chaves = new Set(contadas.map((b) => b.key));
+  return notas
+    .filter((n) => n.tipo === 'venda' && chaves.has(n.key))
+    .map((n) => ({ ...n, tipo: 'bonificacao' }));
+}
