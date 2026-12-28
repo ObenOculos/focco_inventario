@@ -413,6 +413,55 @@ WHERE k.pgemp_codigo = ANY(%(empresas)s)
 GROUP BY k.eqpdg_codigo, k.eqpdm_observacao, k.pgemp_codigo, 5, k.eqpdm_data
 """
 
+# Retorno emitido em operacao que NAO baixa a mala no Ciclone. Em 07 e 10/08/2026 sairam 25
+# notas assim (3.385 un, cinco representantes): a 29043/19043 ("C/T") SOMA no estoque em
+# terceiro em vez de baixar, e a 29121 (demonstracao) nao mexe nele. A nota existe e a remessa
+# foi devolvida, mas a consulta acima, que le o movimento de estoque, nao as enxerga; por isso
+# aqui a leitura e pela nota de entrada.
+#
+# O NOT EXISTS evita contar em dobro se o Ciclone reprocessar a nota e ela passar a baixar. Se
+# o acerto deles vier em OUTRA nota de retorno (29041/19041), estas operacoes saem da lista.
+OPERACOES_RETORNO_SEM_BAIXA = (29043, 19043, 29121)
+
+_SQL_RETORNOS_SEM_BAIXA = """
+SELECT COALESCE(
+           (SELECT est.eqpee_referenciaauxiliargrade
+            FROM eq_produtoespecificoestoque est
+            WHERE est.eqpdg_codigo = p.eqpdg_codigo AND est.pgemp_codigo = p.pgemp_codigo
+              AND TRIM(est.eqpee_cor) = TRIM(p.eqcor_codigo)
+              AND TRIM(est.eqpee_tamanho) = TRIM(p.eqtam_codigo)
+            LIMIT 1),
+           CONCAT(p.eqpdg_codigo, ' ', TRIM(p.eqcor_codigo))),
+       MAX(p.eqnfp_nomeproduto),
+       SUM(p.eqnfp_quantidade),
+       n.pgemp_codigo, CAST(n.eqnfe_numeronotafiscal AS TEXT), n.eqnfe_datamovimento
+FROM eq_notafiscalentrada n
+JOIN eq_notafiscalentradaproduto p
+  ON p.pgemp_codigo = n.pgemp_codigo AND p.pgfll_codigo = n.pgfll_codigo
+ AND p.eqnfe_sequencianotafiscal = n.eqnfe_sequencianotafiscal
+WHERE n.pgemp_codigo = ANY(%(empresas)s)
+  AND n.eqnfe_datamovimento BETWEEN %(de)s AND %(ate)s
+  AND CAST(n.pgfor_codigo AS TEXT) = %(vendedor)s
+  AND n.pgopr_codigo = ANY(%(operacoes)s)
+  AND n.eqnfe_situacao = 'A'
+  AND n.eqnfe_sequenciacancelamento = (
+        SELECT MAX(v.eqnfe_sequenciacancelamento)
+        FROM eq_notafiscalentrada v
+        WHERE v.pgemp_codigo = n.pgemp_codigo AND v.pgfll_codigo = n.pgfll_codigo
+          AND v.pgopr_codigo = n.pgopr_codigo AND v.pgfor_codigo = n.pgfor_codigo
+          AND v.eqnfe_numeronotafiscal = n.eqnfe_numeronotafiscal
+          AND v.eqnfe_serienotafiscal = n.eqnfe_serienotafiscal)
+  AND NOT EXISTS (
+        SELECT 1 FROM eq_produtoespecificomovimento k
+        WHERE k.pgemp_codigo = n.pgemp_codigo AND k.pgfll_codigo = n.pgfll_codigo
+          AND k.eqpdg_codigo = p.eqpdg_codigo
+          AND k.eqpdm_documento = CONCAT(n.pgfor_codigo, ' / ', n.eqnfe_numeronotafiscal)
+          AND k.eqpdm_data = n.eqnfe_datamovimento
+          AND k.eqpdm_funcao = 'O'
+          AND k.eqpdm_tipoestoquemovimento = 'E' AND k.eqpdm_entradasaida = 'S')
+GROUP BY p.eqpdg_codigo, p.eqcor_codigo, p.eqtam_codigo, p.pgemp_codigo, n.pgemp_codigo, 5, 6
+"""
+
 
 def retornos(vendedor: int, de: date, ate: date, empresas: list[int] | None = None) -> list[dict]:
     """O que saiu da mala do representante e voltou ao deposito, por nota, referencia e cor.
@@ -420,10 +469,11 @@ def retornos(vendedor: int, de: date, ate: date, empresas: list[int] | None = No
     A data e a da NOTA. Quando a peca volta antes de a nota ser feita, o retorno cai no
     periodo seguinte: em 2026-12 o Danilson contou dia 2 ja sem as pecas da nota do dia 7.
     """
+    params = {"empresas": empresas or list(db.EMPRESAS_PADRAO), "de": de, "ate": ate,
+              "vendedor": str(vendedor), "operacoes": list(OPERACOES_RETORNO_SEM_BAIXA)}
     linhas = []
-    for cod, nome, qtd, loja, nota, data in _consultar(_SQL_RETORNOS, {
-            "empresas": empresas or list(db.EMPRESAS_PADRAO), "de": de, "ate": ate,
-            "vendedor": str(vendedor)}):
+    for cod, nome, qtd, loja, nota, data in (
+            _consultar(_SQL_RETORNOS, params) + _consultar(_SQL_RETORNOS_SEM_BAIXA, params)):
         linhas.append({"codigo_auxiliar": _texto(cod), "nome": _texto(nome),
                        "retorno": float(qtd), "loja": int(loja), "nota": _texto(nota), "data": data})
     return linhas
