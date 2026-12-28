@@ -110,6 +110,26 @@ export function gerarXmlRetornoCiclone({
   return xml;
 }
 
+/**
+ * O nome do arquivo, na ordem em que se procura na pasta de downloads: o que é, de quem,
+ * de quando, loja e preço. Ex.: `So-o-que-faltou_Diego-Silva-65_contagem-21-12-2026_loja-2_preco-venda`.
+ *
+ * Sem acento, espaço nem símbolo: o arquivo passa pelo Windows e pelo importador do Ciclone.
+ */
+export function nomeArquivoXml(...partes: (string | false | null | undefined)[]): string {
+  return partes
+    .filter((p): p is string => !!p)
+    .map((p) =>
+      p
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .replace(/[^A-Za-z0-9]+/g, '-')
+        .replace(/^-+|-+$/g, '')
+    )
+    .filter(Boolean)
+    .join('_');
+}
+
 export function downloadXml(xmlContent: string, fileName: string) {
   const blob = new Blob([xmlContent], { type: 'application/xml' });
   const url = URL.createObjectURL(blob);

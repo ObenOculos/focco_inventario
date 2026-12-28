@@ -1,6 +1,5 @@
 import { useMemo, useState } from 'react';
-import { Link } from 'react-router-dom';
-import { supabase } from '@/integrations/supabase/client';
+import { Link, useNavigate } from 'react-router-dom';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Label } from '@/components/ui/label';
@@ -13,21 +12,14 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
-} from '@/components/ui/dialog';
 import { RefetchIndicator } from '@/components/RefetchIndicator';
 import { Pagination } from '@/components/Pagination';
 import { usePagination } from '@/hooks/usePagination';
 import { useFiltroAno } from '@/hooks/useFiltroAno';
-import { FileCode, Loader2, Package, Store, X, TriangleAlert } from 'lucide-react';
+import { FileCode, Package, X } from 'lucide-react';
 import { format } from 'date-fns';
-import { toast } from 'sonner';
-import { gerarXmlRetornoCiclone, downloadXml, downloadXmlsAsZip, LOJAS } from '@/lib/gerarXmlCiclone';
+import { DialogGerarXml } from '@/components/DialogGerarXml';
+import { buscarItensContados } from '@/lib/xmlConferencia';
 import {
   useInventariosParaXmlQuery,
   type InventarioXml,
@@ -48,6 +40,7 @@ const moeda = (v: number) => v.toLocaleString('pt-BR', { style: 'currency', curr
  * moram DENTRO do cartão de resultado, em vez de flutuarem soltos na página.
  */
 export function XmlPorInventarioTab() {
+  const navigate = useNavigate();
   const { data: inventarios = [], isLoading, isFetching } = useInventariosParaXmlQuery();
 
   const { anos, ano, setAno, itensDoAno } = useFiltroAno(inventarios);
@@ -55,9 +48,6 @@ export function XmlPorInventarioTab() {
   const [vendedorFilter, setVendedorFilter] = useState<string>('todos');
 
   const [xmlInv, setXmlInv] = useState<InventarioXml | null>(null);
-  const [xmlTabela, setXmlTabela] = useState<'venda' | 'remessa'>('venda');
-  const [xmlSegmentos, setXmlSegmentos] = useState<number>(1);
-  const [xmlLoading, setXmlLoading] = useState(false);
 
   // Vendedores e status são apurados DENTRO do ano: oferecer opção que não existe no
   // recorte atual leva o usuário a um resultado vazio sem explicação.
@@ -107,122 +97,6 @@ export function XmlPorInventarioTab() {
     setAno(novo);
     setStatusFilter('todos');
     setVendedorFilter('todos');
-  };
-
-  const handleGerarXml = async (loja: { codigo: number; nome: string }) => {
-    if (!xmlInv) return;
-    setXmlLoading(true);
-    try {
-      // Itens do inventário selecionado (paginado)
-      const itensInv: {
-        codigo_auxiliar: string;
-        quantidade_fisica: number;
-        nome_produto: string | null;
-      }[] = [];
-      const BATCH = 1000;
-      let from = 0;
-
-      while (true) {
-        const { data, error } = await supabase
-          .from('itens_inventario')
-          .select('codigo_auxiliar, quantidade_fisica, nome_produto')
-          .eq('inventario_id', xmlInv.id)
-          // Ordem fixa: sem ela, páginas podem repetir ou pular itens no XML.
-          .order('id', { ascending: true })
-          .range(from, from + BATCH - 1);
-        if (error) throw error;
-        if (!data || data.length === 0) break;
-        itensInv.push(
-          ...data.map((d) => ({
-            codigo_auxiliar: d.codigo_auxiliar,
-            quantidade_fisica: Number(d.quantidade_fisica) || 0,
-            nome_produto: d.nome_produto,
-          }))
-        );
-        if (data.length < BATCH) break;
-        from += BATCH;
-      }
-
-      const itensValidos = itensInv.filter((i) => i.quantidade_fisica > 0);
-      if (itensValidos.length === 0) {
-        toast.error('Inventário sem itens com quantidade para gerar XML.');
-        return;
-      }
-
-      // Preços e nomes na tabela produtos
-      const codigos = Array.from(new Set(itensValidos.map((i) => i.codigo_auxiliar)));
-      const prodMap = new Map<
-        string,
-        { nome_produto: string; valor_produto: number; valor_remessa: number }
-      >();
-      for (let i = 0; i < codigos.length; i += 500) {
-        const lote = codigos.slice(i, i + 500);
-        const { data: prods } = await supabase
-          .from('produtos')
-          .select('codigo_auxiliar, nome_produto, valor_produto, valor_remessa')
-          .in('codigo_auxiliar', lote);
-        prods?.forEach((p) =>
-          prodMap.set(p.codigo_auxiliar, {
-            nome_produto: p.nome_produto,
-            valor_produto: Number(p.valor_produto) || 0,
-            valor_remessa: Number(p.valor_remessa) || 0,
-          })
-        );
-      }
-
-      const itensXml = itensValidos.map((it) => {
-        const p = prodMap.get(it.codigo_auxiliar);
-        return {
-          codigo_auxiliar: it.codigo_auxiliar,
-          nome_produto: p?.nome_produto || it.nome_produto || it.codigo_auxiliar,
-          quantidade: it.quantidade_fisica,
-          valor_unitario: xmlTabela === 'remessa' ? p?.valor_remessa || 0 : p?.valor_produto || 0,
-        };
-      });
-
-      const requested = Math.max(1, Math.min(10, xmlSegmentos));
-      const effectiveSegmentos = Math.min(requested, itensXml.length);
-      if (effectiveSegmentos < requested) {
-        toast.warning(
-          `Só há ${itensXml.length} item(ns). Gerando ${effectiveSegmentos} pedido(s).`
-        );
-      }
-
-      const buckets: (typeof itensXml)[] = Array.from({ length: effectiveSegmentos }, () => []);
-      itensXml.forEach((item, idx) => buckets[idx % effectiveSegmentos].push(item));
-
-      const dataIso = new Date().toISOString().split('T')[0];
-      const arquivos = buckets.map((bucket, i) => {
-        const xml = gerarXmlRetornoCiclone({
-          codigoVendedor: xmlInv.codigo_vendedor,
-          nomeVendedor: xmlInv.nome_vendedor,
-          codigoLoja: loja.codigo,
-          itens: bucket,
-          sequencia: effectiveSegmentos > 1 ? i + 1 : undefined,
-        });
-        const sufixo = effectiveSegmentos > 1 ? `-parte${i + 1}-de-${effectiveSegmentos}` : '';
-        const nome = `retorno-ciclone-${xmlTabela}-loja${loja.codigo}-${xmlInv.codigo_vendedor}${sufixo}-${dataIso}.xml`;
-        return { nome, conteudo: xml };
-      });
-
-      if (effectiveSegmentos > 1) {
-        const zipName = `retorno-ciclone-${xmlTabela}-loja${loja.codigo}-${xmlInv.codigo_vendedor}-${effectiveSegmentos}partes-${dataIso}.zip`;
-        await downloadXmlsAsZip(arquivos, zipName);
-        toast.success(`ZIP gerado com ${effectiveSegmentos} XMLs.`);
-      } else {
-        downloadXml(arquivos[0].conteudo, arquivos[0].nome);
-        toast.success('XML gerado com sucesso.');
-      }
-      setXmlInv(null);
-      setXmlSegmentos(1);
-    } catch (err) {
-      console.error(err);
-      toast.error('Falha ao gerar XML.', {
-        description: err instanceof Error ? err.message : 'Erro desconhecido',
-      });
-    } finally {
-      setXmlLoading(false);
-    }
   };
 
   return (
@@ -412,107 +286,21 @@ export function XmlPorInventarioTab() {
         </Card>
       )}
 
-      <Dialog
-        open={!!xmlInv}
-        onOpenChange={(open) => {
-          if (!open && !xmlLoading) {
-            setXmlInv(null);
-            setXmlSegmentos(1);
+      {xmlInv && (
+        <DialogGerarXml
+          codigoVendedor={xmlInv.codigo_vendedor}
+          nomeVendedor={xmlInv.nome_vendedor}
+          dataInventario={xmlInv.data_inventario}
+          status={xmlInv.status}
+          itensDe={() => buscarItensContados(xmlInv.id)}
+          onConferir={(recorte) =>
+            navigate(
+              `/central/mala/${xmlInv.codigo_vendedor}?aba=conferir&inventario=${xmlInv.id}&xml=${recorte}`
+            )
           }
-        }}
-      >
-        <DialogContent className="sm:max-w-md">
-          <DialogHeader>
-            <DialogTitle className="flex items-center gap-2">
-              <Store className="h-5 w-5" />
-              Gerar XML Ciclone
-            </DialogTitle>
-            <DialogDescription>
-              Inventário de <strong>{xmlInv?.nome_vendedor}</strong>
-              {xmlInv && ` · ${format(new Date(xmlInv.data_inventario), 'dd/MM/yyyy')}`}. Gerar
-              apenas produz o arquivo — não altera o inventário nem registra nada, então pode
-              ser repetido quantas vezes precisar.
-            </DialogDescription>
-          </DialogHeader>
-
-          {xmlInv && xmlInv.status !== 'aprovado' && (
-            <div className="flex gap-2 rounded-xl border border-warning/30 bg-warning-subtle p-3 text-xs">
-              <TriangleAlert className="h-4 w-4 shrink-0 text-warning-strong" />
-              <p className="text-warning-strong">
-                Este inventário está como <strong>{rotuloStatusInventario(xmlInv.status)}</strong>,
-                não aprovado. As quantidades podem ainda mudar na conferência.
-              </p>
-            </div>
-          )}
-
-          <div className="space-y-2 py-2">
-            <p className="text-sm font-medium">Tabela de Preço</p>
-            <div className="grid grid-cols-2 gap-2">
-              <Button
-                type="button"
-                variant={xmlTabela === 'venda' ? 'default' : 'outline'}
-                onClick={() => setXmlTabela('venda')}
-              >
-                Venda
-              </Button>
-              <Button
-                type="button"
-                variant={xmlTabela === 'remessa' ? 'default' : 'outline'}
-                onClick={() => setXmlTabela('remessa')}
-              >
-                Remessa
-              </Button>
-            </div>
-            <p className="text-xs text-muted-foreground">
-              Valores unitários virão da tabela{' '}
-              <strong>
-                {xmlTabela === 'venda' ? 'de venda (valor_produto)' : 'de remessa (valor_remessa)'}
-              </strong>
-              .
-            </p>
-          </div>
-
-          <div className="space-y-2 py-2">
-            <p className="text-sm font-medium">Segmentar em quantos pedidos?</p>
-            <Select value={String(xmlSegmentos)} onValueChange={(v) => setXmlSegmentos(Number(v))}>
-              <SelectTrigger id="segmentos-xml">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                {Array.from({ length: 10 }, (_, i) => i + 1).map((n) => (
-                  <SelectItem key={n} value={String(n)}>
-                    {n === 1 ? '1 pedido (sem segmentação)' : `${n} pedidos`}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-            <p className="text-xs text-muted-foreground">
-              Itens distribuídos em <strong>{xmlSegmentos}</strong>{' '}
-              {xmlSegmentos === 1 ? 'pedido' : 'pedidos'}. Cada segmento gera um arquivo separado.
-            </p>
-          </div>
-
-          <p className="pt-2 text-sm font-medium">Loja</p>
-          <div className="grid grid-cols-2 gap-3 py-2">
-            {LOJAS.map((loja) => (
-              <Button
-                key={loja.codigo}
-                variant="outline"
-                className="flex h-20 flex-col gap-2"
-                disabled={xmlLoading}
-                onClick={() => handleGerarXml(loja)}
-              >
-                {xmlLoading ? (
-                  <Loader2 className="h-5 w-5 animate-spin" />
-                ) : (
-                  <Store className="h-5 w-5" />
-                )}
-                {loja.nome}
-              </Button>
-            ))}
-          </div>
-        </DialogContent>
-      </Dialog>
+          onFechar={() => setXmlInv(null)}
+        />
+      )}
     </div>
   );
 }

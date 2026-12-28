@@ -14,7 +14,7 @@ import { paramsDaConferencia } from '@/hooks/usePerguntasDasMalas';
 import { normalizarCodigoErp } from '@/lib/codigoErp';
 import { dataBr, nomeCurto, reais } from '@/lib/faturamentoFocco';
 import { fmt } from '@/lib/formatoEstoque';
-import { downloadXml, gerarXmlRetornoCiclone } from '@/lib/gerarXmlCiclone';
+import { downloadXml, gerarXmlRetornoCiclone, nomeArquivoXml } from '@/lib/gerarXmlCiclone';
 import { montarRemessas, type Remessa } from '@/lib/remessasMala';
 
 const TH = 'px-3 py-3 text-right font-semibold';
@@ -154,7 +154,13 @@ export function RemessasRetornos() {
       });
       downloadXml(
         xml,
-        `retorno_${escolhido}_loja${loja}_${format(new Date(), 'yyyyMMdd_HHmm')}.xml`
+        `${nomeArquivoXml(
+          'Retorno de remessa',
+          `${nomeMala} ${escolhido}`,
+          // Com hora: é comum tirar mais de um retorno parcial no mesmo dia.
+          format(new Date(), "dd-MM-yyyy HH'h'mm"),
+          `loja ${loja}`
+        )}.xml`
       );
     }
     toast.success(

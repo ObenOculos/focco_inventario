@@ -22,6 +22,7 @@ import { Alert, AlertDescription } from '@/components/ui/alert';
 import { XmlPorReposicaoTab } from '@/components/XmlPorReposicaoTab';
 import { ConferirContagem } from '@/components/mala/ConferirContagem';
 import { useInventariosOpcoesQuery } from '@/hooks/useCompararInventariosQuery';
+import { ehRecorteXml } from '@/lib/xmlConferencia';
 import { useVendedoresQuery } from '@/hooks/useVendedoresQuery';
 import { DIAS_ATENCAO, DIAS_VENCIDA, linkPedirContagem } from '@/lib/centralEstoque';
 
@@ -77,10 +78,13 @@ export default function FichaMala() {
     const p = new URLSearchParams(searchParams);
     p.set('aba', nova);
     if (inventario) p.set('inventario', inventario);
+    p.delete('xml');
     setSearchParams(p, { replace: true });
   };
 
   const pedida = searchParams.get('inventario');
+  /** `?xml=falta`: vindo de Contagens, já abre o diálogo do XML neste recorte. */
+  const xmlPedido = searchParams.get('xml');
 
   if (carregandoOpcoes) return <PageLoader />;
 
@@ -178,6 +182,7 @@ export default function FichaMala() {
             telefone={vendedor?.telefone ?? null}
             contagens={contagens}
             inventarioInicial={pedida}
+            xmlInicial={ehRecorteXml(xmlPedido) ? xmlPedido : null}
             onAprovada={() => irPara('repor')}
             onContagem={(id) => id !== pedida && irPara('conferir', id)}
           />

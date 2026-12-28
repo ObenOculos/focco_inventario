@@ -80,7 +80,13 @@ import {
   type SituacaoLinha,
 } from '@/lib/reposicaoMala';
 import { exportarReposicaoExcel } from '@/lib/exportarReposicaoExcel';
-import { downloadXml, downloadXmlsAsZip, gerarXmlRetornoCiclone, LOJAS } from '@/lib/gerarXmlCiclone';
+import {
+  downloadXml,
+  downloadXmlsAsZip,
+  gerarXmlRetornoCiclone,
+  LOJAS,
+  nomeArquivoXml,
+} from '@/lib/gerarXmlCiclone';
 
 /**
  * Reposição da mala — o que mandar para o representante, pela venda dele.
@@ -389,7 +395,13 @@ export function XmlPorReposicaoTab({
       const baldes: (typeof itens)[] = Array.from({ length: pedidos }, () => []);
       itens.forEach((item, i) => baldes[i % pedidos].push(item));
 
-      const dataIso = new Date().toISOString().split('T')[0];
+      const base = nomeArquivoXml(
+        'Reposicao da mala',
+        `${inventario.nome_vendedor} ${inventario.codigo_vendedor}`,
+        format(new Date(), 'dd-MM-yyyy'),
+        `loja ${consulta.loja}`,
+        `preco ${tabela}`
+      );
       const arquivos = baldes.map((balde, i) => {
         const xml = gerarXmlRetornoCiclone({
           codigoVendedor: inventario.codigo_vendedor,
@@ -397,10 +409,13 @@ export function XmlPorReposicaoTab({
           codigoLoja: consulta.loja,
           itens: balde,
           sequencia: pedidos > 1 ? i + 1 : undefined,
+          observacao: `REPOSICAO DA MALA: pecas a ENVIAR ao vendedor, para repor o que ele vendeu nos ultimos ${diasDeVenda} dias.${
+            pedidos > 1 ? ` Parte ${i + 1} de ${pedidos}.` : ''
+          }`.toUpperCase(),
         });
-        const sufixo = pedidos > 1 ? `-parte${i + 1}-de-${pedidos}` : '';
+        const sufixo = pedidos > 1 ? `_parte-${i + 1}-de-${pedidos}` : '';
         return {
-          nome: `reposicao-${tabela}-loja${consulta.loja}-${inventario.codigo_vendedor}${sufixo}-${dataIso}.xml`,
+          nome: `${base}${sufixo}.xml`,
           conteudo: xml,
         };
       });
@@ -408,7 +423,7 @@ export function XmlPorReposicaoTab({
       if (pedidos > 1) {
         await downloadXmlsAsZip(
           arquivos,
-          `reposicao-${tabela}-loja${consulta.loja}-${inventario.codigo_vendedor}-${pedidos}partes-${dataIso}.zip`
+          `${base}_${pedidos}-partes.zip`
         );
         toast.success(`ZIP gerado com ${pedidos} XMLs.`);
       } else {

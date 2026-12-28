@@ -39,6 +39,7 @@ import {
   ChevronDown,
   CheckCircle2,
   Download,
+  FileCode,
   FileText,
   Info,
   Loader2,
@@ -149,6 +150,8 @@ import {
   type SelecaoCategorias,
 } from '@/lib/categoriasProduto';
 import { FiltroCategorias } from '@/components/FiltroCategorias';
+import { DialogGerarXml } from '@/components/DialogGerarXml';
+import { buscarItensContados, itensDaDiferenca, type RecorteXml } from '@/lib/xmlConferencia';
 
 /** Os pontos de partida prontos do passo 2. */
 type Partida = 'anterior' | 'inicio' | 'venda' | 'personalizado';
@@ -295,6 +298,7 @@ export function ConferirContagem({
   telefone,
   contagens,
   inventarioInicial,
+  xmlInicial,
   onAprovada,
   onContagem,
 }: {
@@ -306,6 +310,8 @@ export function ConferirContagem({
   contagens: InventarioOpcao[];
   /** Abre nesta contagem (link `?inventario=`); sem ela, na que espera aprovação. */
   inventarioInicial: string | null;
+  /** Já abre o diálogo do XML neste recorte (link `?xml=`). */
+  xmlInicial: RecorteXml | null;
   /** Depois de aprovar: a página oferece o próximo passo, repor. */
   onAprovada: () => void;
   /** Avisa a página que a contagem à mostra mudou (ela destaca na lista e guarda no link). */
@@ -1365,6 +1371,27 @@ export function ConferirContagem({
     }
   };
 
+  // ── XML: a contagem, só as faltas ou só as sobras ──
+  const [xmlAberto, setXmlAberto] = useState<RecorteXml | null>(xmlInicial);
+  /** Segue o filtro de categoria, como o Resultado: os números do arquivo são os da tela. */
+  const itensDoXml = async (recorte: RecorteXml) => {
+    if (recorte !== 'contagem') return itensDaDiferenca(daMarca, recorte);
+    const contados = await buscarItensContados(idAtual);
+    if (!temSelecao(selecao)) return contados;
+    const chaves = new Set(daMarca.map((l) => normalizarCodigoErp(l.codigo_auxiliar)));
+    return contados.filter((i) => chaves.has(normalizarCodigoErp(i.codigo_auxiliar)));
+  };
+  // Enquanto a 1ª venda não chega, a mala vazia parte de 1º de janeiro: falta e sobra
+  // sairiam de um período que não é o da conta.
+  const situacaoXml =
+    erroMovimento || comparacao.error || periodoInvalido
+      ? 'indisponivel'
+      : !pronto || (partidaVazia && consultaPrimeira.isLoading)
+        ? 'carregando'
+        : movimentoNaTela
+          ? 'pronta'
+          : 'indisponivel';
+
   const ocupado = gravando !== null;
   /** O fluxo segue os mesmos filtros dos cartões: só os documentos das peças à mostra. */
   const notasVisiveis = useMemo(() => {
@@ -1827,6 +1854,18 @@ export function ConferirContagem({
                 <MaisAcoes atual={atual} onDesfazer={() => setRevertendo(true)} />
               </div>
             ) : null}
+            {atual && (
+              <Button
+                variant="outline"
+                onClick={() => setXmlAberto('contagem')}
+                // O XML sai do que está gravado: com correção pendente, sairia outro número.
+                disabled={ocupado || totalEdicoes > 0}
+                title={totalEdicoes > 0 ? 'Salve ou desfaça as correções antes' : undefined}
+              >
+                <FileCode className="mr-2 h-4 w-4" />
+                Gerar XML
+              </Button>
+            )}
             {pronto && temBase && comMovimento && (
               <div className="flex flex-wrap gap-2">
                 <Button variant="outline" className="flex-1" onClick={gerarExtrato}>
@@ -1851,6 +1890,33 @@ export function ConferirContagem({
           </div>
         </CardContent>
       </Card>
+
+      {xmlAberto && atual && (
+        <DialogGerarXml
+          codigoVendedor={codigo}
+          nomeVendedor={nome}
+          dataInventario={atual.data_inventario}
+          status={atual.status}
+          recorteInicial={xmlAberto}
+          itensDe={itensDoXml}
+          periodo={
+            janela && !periodoInvalido
+              ? `${dataLonga(janela.de)} a ${dataLonga(janela.ate)}`
+              : undefined
+          }
+          // Sempre dito, mesmo sem vendedor somado: a falta de aviso não provaria nada.
+          vendas={`${nome} (${codigo})${
+            outro
+              ? ` e ${outro.nome} (${outro.codigo})`
+              : vendaCarteira
+                ? ' e as de outros vendedores a clientes dele'
+                : ''
+          }`}
+          filtro={temSelecao(selecao) ? valoresDaSelecao(selecao).join(', ') : undefined}
+          situacaoConta={situacaoXml}
+          onFechar={() => setXmlAberto(null)}
+        />
+      )}
 
       <PerguntaRepresentante nome={nome} telefone={telefone} perguntas={perguntas} />
 

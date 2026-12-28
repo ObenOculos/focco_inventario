@@ -1,5 +1,6 @@
 import { useMemo, useRef, useState } from 'react';
 import * as XLSX from 'xlsx';
+import { format } from 'date-fns';
 import { toast } from 'sonner';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -27,6 +28,7 @@ import {
   downloadXml,
   downloadXmlsAsZip,
   LOJAS,
+  nomeArquivoXml,
 } from '@/lib/gerarXmlCiclone';
 
 interface ItemLido {
@@ -191,9 +193,15 @@ export function XmlPorExcelTab() {
       const buckets: ItemLido[][] = Array.from({ length: effectiveSegmentos }, () => []);
       itens.forEach((item, idx) => buckets[idx % effectiveSegmentos].push(item));
 
-      const dataIso = new Date().toISOString().slice(0, 10);
+      const base = nomeArquivoXml(
+        'Planilha importada',
+        `${nomeVendedor} ${codigoVendedor}`,
+        format(new Date(), 'dd-MM-yyyy'),
+        `loja ${loja.codigo}`,
+        `preco ${tabela}`
+      );
       const arquivos = buckets.map((bucket, i) => {
-        const sufixo = effectiveSegmentos > 1 ? `-parte${i + 1}` : '';
+        const sufixo = effectiveSegmentos > 1 ? `_parte-${i + 1}-de-${effectiveSegmentos}` : '';
         const xml = gerarXmlRetornoCiclone({
           codigoVendedor: codigoVendedor.trim(),
           nomeVendedor: nomeVendedor.trim(),
@@ -205,13 +213,16 @@ export function XmlPorExcelTab() {
             valor_unitario: it.valor_unitario,
           })),
           sequencia: effectiveSegmentos > 1 ? i + 1 : undefined,
+          observacao: `RETORNO DE ESTOQUE - PECAS E QUANTIDADES DE UMA PLANILHA IMPORTADA, SEM CONFERENCIA COM A CONTAGEM.${
+            effectiveSegmentos > 1 ? ` PARTE ${i + 1} DE ${effectiveSegmentos}.` : ''
+          }`,
         });
-        const nome = `retorno-ciclone-${tabela}-loja${loja.codigo}-${codigoVendedor.trim()}${sufixo}-${dataIso}.xml`;
+        const nome = `${base}${sufixo}.xml`;
         return { nome, conteudo: xml };
       });
 
       if (arquivos.length > 1) {
-        const zipName = `retorno-ciclone-${tabela}-loja${loja.codigo}-${codigoVendedor.trim()}-${effectiveSegmentos}partes-${dataIso}.zip`;
+        const zipName = `${base}_${effectiveSegmentos}-partes.zip`;
         await downloadXmlsAsZip(arquivos, zipName);
         toast.success(`ZIP gerado com ${effectiveSegmentos} XMLs.`);
       } else {
