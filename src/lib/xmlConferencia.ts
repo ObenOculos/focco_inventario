@@ -54,11 +54,17 @@ export function itensDaDiferenca(
  * @param periodo de onde até onde vai a conta (só falta e sobra dependem dele)
  * @param vendas de quem são as vendas descontadas (só falta e sobra dependem delas)
  * @param filtro marcas/categorias, quando o arquivo não é da mala inteira
+ * @param complemento o que o gerente digitou; vai no fim, sem substituir o texto automático
  */
 export function observacaoDoRecorte(
   recorte: RecorteXml,
   dataContagem: string,
-  { periodo, vendas, filtro }: { periodo?: string; vendas?: string; filtro?: string } = {}
+  {
+    periodo,
+    vendas,
+    filtro,
+    complemento,
+  }: { periodo?: string; vendas?: string; filtro?: string; complemento?: string } = {}
 ): string {
   const texto = {
     contagem: `RETORNO DE ESTOQUE - O QUE BATEU E AS SOBRAS: tudo o que foi contado na mala em ${dataContagem}. O que faltou nao esta neste pedido.`,
@@ -71,11 +77,23 @@ export function observacaoDoRecorte(
       recorte !== 'contagem' && periodo ? `Conta de ${periodo}.` : '',
       recorte !== 'contagem' && vendas ? `Vendas descontadas: ${vendas}.` : '',
       filtro ? `Somente: ${filtro}.` : '',
+      complemento ? soAscii(complemento) : '',
     ]
       .filter(Boolean)
       .join(' ')
   );
 }
+
+/** Texto digitado ou colado traz "nº", travessão e aspas curvas, que `semAcento` não troca. */
+const soAscii = (s: string) =>
+  s
+    .replace(/[\u2013\u2014]/g, '-')
+    .replace(/[\u201c\u201d]/g, '"')
+    .replace(/[\u2018\u2019]/g, "'")
+    .normalize('NFKD')
+    .replace(/\s+/g, ' ')
+    .replace(/[^\x20-\x7e]/g, '')
+    .trim();
 
 const semAcento = (s: string) =>
   s

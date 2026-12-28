@@ -10,6 +10,8 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
 import {
   Select,
   SelectContent,
@@ -75,12 +77,13 @@ export function DialogGerarXml({
   onFechar: () => void;
 }) {
   const [recorte, setRecorte] = useState<RecorteXml>(recorteInicial);
-  const [tabela, setTabela] = useState<'venda' | 'remessa'>('venda');
+  const [tabela, setTabela] = useState<'venda' | 'remessa'>('remessa');
   const [segmentos, setSegmentos] = useState(1);
+  const [complemento, setComplemento] = useState('');
   const [gerando, setGerando] = useState(false);
 
   const data = format(new Date(dataInventario), 'dd/MM/yyyy');
-  const observacao = observacaoDoRecorte(recorte, data, { periodo, vendas, filtro });
+  const observacao = observacaoDoRecorte(recorte, data, { periodo, vendas, filtro, complemento });
   const dependeDaConta = recorte !== 'contagem';
   const irConferir = dependeDaConta && !!onConferir;
   const contaFalta = dependeDaConta && !onConferir && situacaoConta !== 'pronta';
@@ -147,7 +150,7 @@ export function DialogGerarXml({
 
   return (
     <Dialog open onOpenChange={(aberto) => !aberto && !gerando && onFechar()}>
-      <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-md">
+      <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-2xl">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
             <Store className="h-5 w-5" />
@@ -169,21 +172,70 @@ export function DialogGerarXml({
           </div>
         )}
 
-        <div className="space-y-2">
-          <p className="text-sm font-medium">O que vai no XML</p>
-          <Select value={recorte} onValueChange={(v) => setRecorte(v as RecorteXml)}>
-            <SelectTrigger aria-label="O que vai no XML">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              {RECORTES_XML.map((r) => (
-                <SelectItem key={r} value={r}>
-                  {ROTULO_RECORTE_XML[r]}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-          <p className="text-xs text-muted-foreground">{EXPLICACAO_RECORTE_XML[recorte]}</p>
+        {/* Lado a lado para o modal caber na tela sem rolar; no celular, empilha. */}
+        <div className="grid gap-4 sm:grid-cols-2">
+          <div className="space-y-2">
+            <p className="text-sm font-medium">O que vai no XML</p>
+            <Select value={recorte} onValueChange={(v) => setRecorte(v as RecorteXml)}>
+              <SelectTrigger aria-label="O que vai no XML">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {RECORTES_XML.map((r) => (
+                  <SelectItem key={r} value={r}>
+                    {ROTULO_RECORTE_XML[r]}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            <p className="text-xs text-muted-foreground">{EXPLICACAO_RECORTE_XML[recorte]}</p>
+          </div>
+          {!irConferir && (
+            <>
+              <div className="space-y-2">
+                <p className="text-sm font-medium">Segmentar em quantos pedidos?</p>
+                <Select value={String(segmentos)} onValueChange={(v) => setSegmentos(Number(v))}>
+                  <SelectTrigger aria-label="Segmentar em quantos pedidos">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {Array.from({ length: 10 }, (_, i) => i + 1).map((n) => (
+                      <SelectItem key={n} value={String(n)}>
+                        {n === 1 ? '1 pedido (sem segmentação)' : `${n} pedidos`}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+              <div className="space-y-2">
+                <p className="text-sm font-medium">Tabela de preço</p>
+                <div className="grid grid-cols-2 gap-2">
+                  {(['venda', 'remessa'] as const).map((t) => (
+                    <Button
+                      key={t}
+                      type="button"
+                      variant={tabela === t ? 'default' : 'outline'}
+                      aria-pressed={tabela === t}
+                      onClick={() => setTabela(t)}
+                    >
+                      {t === 'venda' ? 'Venda' : 'Remessa'}
+                    </Button>
+                  ))}
+                </div>
+              </div>
+              <div className="space-y-2">
+                <Label htmlFor="complemento-observacao">Acrescentar à observação (opcional)</Label>
+                <Input
+                  id="complemento-observacao"
+                  value={complemento}
+                  onChange={(e) => setComplemento(e.target.value)}
+                  placeholder="Ex.: referente à NF 1234"
+                  maxLength={200}
+                  disabled={gerando}
+                />
+              </div>
+            </>
+          )}
         </div>
 
         {irConferir ? (
@@ -196,42 +248,9 @@ export function DialogGerarXml({
           </div>
         ) : (
           <>
-            <div className="space-y-2">
-              <p className="text-sm font-medium">Tabela de preço</p>
-              <div className="grid grid-cols-2 gap-2">
-                {(['venda', 'remessa'] as const).map((t) => (
-                  <Button
-                    key={t}
-                    type="button"
-                    variant={tabela === t ? 'default' : 'outline'}
-                    aria-pressed={tabela === t}
-                    onClick={() => setTabela(t)}
-                  >
-                    {t === 'venda' ? 'Venda' : 'Remessa'}
-                  </Button>
-                ))}
-              </div>
-            </div>
-
-            <div className="space-y-2">
-              <p className="text-sm font-medium">Segmentar em quantos pedidos?</p>
-              <Select value={String(segmentos)} onValueChange={(v) => setSegmentos(Number(v))}>
-                <SelectTrigger aria-label="Segmentar em quantos pedidos">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {Array.from({ length: 10 }, (_, i) => i + 1).map((n) => (
-                    <SelectItem key={n} value={String(n)}>
-                      {n === 1 ? '1 pedido (sem segmentação)' : `${n} pedidos`}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-
             <div className="space-y-1 rounded-xl bg-muted p-3 text-xs">
               <p className="font-semibold">Observação que vai no pedido</p>
-              <p className="text-muted-foreground">{observacao}</p>
+              <p className="break-words text-muted-foreground">{observacao}</p>
             </div>
 
             {contaFalta && (
@@ -249,7 +268,7 @@ export function DialogGerarXml({
                   <Button
                     key={loja.codigo}
                     variant="outline"
-                    className="flex h-20 flex-col gap-2"
+                    className="gap-2"
                     disabled={gerando || contaFalta}
                     onClick={() => gerar(loja.codigo)}
                   >
