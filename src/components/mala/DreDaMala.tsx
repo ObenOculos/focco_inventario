@@ -13,6 +13,7 @@ import { categoriaDa, SEM_CATEGORIA, type ComCategorias } from '@/lib/categorias
 import { normalizarCodigoErp } from '@/lib/codigoErp';
 import { NOME_CICLONE, ROTULO_FLUXO, type FiltroTipo, type TipoFluxo } from '@/lib/fluxoMala';
 import { diaComAno } from '@/lib/notasMala';
+import { Button } from '@/components/ui/button';
 import { Segmentado } from '@/components/comparativo/Segmentado';
 
 /**
@@ -91,6 +92,8 @@ type Expansivel = TipoFluxo | 'diferenca';
 export function DreDaMala({
   linhas,
   itens,
+  situacaoNotas,
+  onBuscarNotas,
   comMovimento,
   rotuloAtual,
   rotuloPartida,
@@ -104,6 +107,9 @@ export function DreDaMala({
   linhas: readonly LinhaDre[];
   /** Notas e pedidos marcados; o pai já cortou os que não são das linhas filtradas. */
   itens: readonly NotaDoMovimento[];
+  /** A lista de notas vem à parte da conta: pode ainda estar vindo, ou ter falhado. */
+  situacaoNotas: 'buscando' | 'falhou' | 'pronta';
+  onBuscarNotas: () => void;
   comMovimento: boolean;
   /** A 1ª linha da conta: "Tinha em 11/09", "Mala vazia no início"… */
   rotuloPartida: string;
@@ -232,9 +238,10 @@ export function DreDaMala({
   const qtdSinal = (n: number) => (emPecas ? qtd(n) : `${n > 0 ? '+' : ''}${qtd(n)}`);
   const docsDe = (t: TipoFluxo) => documentos.filter((x) => x.tipo === t);
   /** Tipo cujos documentos não somam o que está na conta: a lista de notas não veio inteira. */
-  const descasados = comMovimento
-    ? tipos.filter((t) => docsDe(t).reduce((s, x) => s + x.valores.total, 0) !== d.v[t].total)
-    : [];
+  const descasados =
+    comMovimento && situacaoNotas !== 'buscando'
+      ? tipos.filter((t) => docsDe(t).reduce((s, x) => s + x.valores.total, 0) !== d.v[t].total)
+      : [];
 
   const colunas = marcas.length + 2;
   const ctx: Ctx = { marcas, marcasAtivas, aberta, alternar, qtd, semSinal: emPecas };
@@ -245,7 +252,7 @@ export function DreDaMala({
         <TableRow>
           <TableCell />
           <TableCell colSpan={colunas - 1} className="pl-12 text-sm text-muted-foreground">
-            Nenhum documento no período.
+            {situacaoNotas === 'buscando' ? 'Buscando as notas…' : 'Nenhum documento no período.'}
           </TableCell>
         </TableRow>
       );
@@ -307,13 +314,22 @@ export function DreDaMala({
         />
       </div>
       {descasados.length > 0 && (
-        <p className="flex items-start gap-2 rounded-xl bg-warning-subtle p-3 text-sm text-warning-strong">
-          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
-          <span>
-            As notas não fecham com a conta em {descasados.map((t) => ROTULO_FLUXO[t]).join(', ')}.
-            A lista de notas pode não ter carregado; a conta vale.
+        <div className="flex flex-wrap items-center gap-3 rounded-xl bg-warning-subtle p-3 text-sm text-warning-strong">
+          <AlertTriangle className="h-4 w-4 shrink-0" aria-hidden="true" />
+          <span className="min-w-0 flex-1">
+            {situacaoNotas === 'falhou'
+              ? 'A lista de notas não carregou.'
+              : `A lista de notas não fecha com a conta: ${descasados
+                  .map((t) => {
+                    const notas = docsDe(t).reduce((s, x) => s + x.valores.total, 0);
+                    return `${ROTULO_FLUXO[t]}, ${fmt(d.v[t].total)} na conta e ${fmt(notas)} nas notas`;
+                  })
+                  .join('; ')}.`}
           </span>
-        </p>
+          <Button variant="outline" onClick={onBuscarNotas}>
+            Buscar de novo
+          </Button>
+        </div>
       )}
       <div className="overflow-x-auto rounded-xl border">
         <Table>

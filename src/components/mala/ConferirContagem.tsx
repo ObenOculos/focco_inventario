@@ -691,6 +691,33 @@ export function ConferirContagem({
   const consultaNotas = useErpNotasQuery(params);
   const consultaNotasOutro = useErpNotasQuery(paramsOutro);
   const consultaNotasBonificacao = useErpNotasQuery(paramsBonificacao);
+  /**
+   * A conta e a lista de notas são consultas separadas ao ERP. Enquanto uma ainda busca, as
+   * duas não batem mesmo, e o aviso de "não fecham" apareceria sem haver erro nenhum.
+   */
+  const consultasDaConta = [
+    consultaMov,
+    consultaMovOutro,
+    consultaBonificacao,
+    consultaAbertos,
+    consultaNotas,
+    consultaNotasOutro,
+    consultaNotasBonificacao,
+  ];
+  const situacaoNotas = consultasDaConta.some((c) => c.isFetching)
+    ? 'buscando'
+    : consultaNotas.isError || consultaNotasOutro.isError || consultaNotasBonificacao.isError
+      ? 'falhou'
+      : 'pronta';
+  /** Tudo junto: buscar só as notas as deixaria mais novas que a conta. */
+  const buscarNotasDeNovo = () => {
+    // `refetch` ignora o `enabled`: a consulta sem parâmetros iria ao ERP com vendedor nenhum.
+    if (params) void Promise.all([consultaMov.refetch(), consultaNotas.refetch()]);
+    if (paramsOutro) void Promise.all([consultaMovOutro.refetch(), consultaNotasOutro.refetch()]);
+    if (paramsBonificacao)
+      void Promise.all([consultaBonificacao.refetch(), consultaNotasBonificacao.refetch()]);
+    if (paramsAbertos) void consultaAbertos.refetch();
+  };
   const notasDoPeriodo = useMemo(() => {
     const todasNotas = (params && consultaNotas.data) || SEM_NOTAS;
     // Retorno fora da conta: as notas dele também saem, senão a lista diria outra coisa.
@@ -2145,6 +2172,8 @@ export function ConferirContagem({
             <DreDaMala
               linhas={daMarca.map(comEdicao)}
               itens={notasVisiveis}
+              situacaoNotas={situacaoNotas}
+              onBuscarNotas={buscarNotasDeNovo}
               comMovimento={movimentoNaTela}
               rotuloPartida={
                 partidaAcerto
